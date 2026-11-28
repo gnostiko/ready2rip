@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=ready2rip
-Comment=Secure CD ripper for Linux — AccurateRip, MusicBrainz, and modern tagging
+Comment=Secure CD ripper for Linux
 Exec=ready2rip
 Icon=@APPLICATION_ID@
 Terminal=false

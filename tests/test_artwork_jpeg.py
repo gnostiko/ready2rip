@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 import pytest
 
@@ -17,10 +18,28 @@ from ready2rip.artwork.fetch import (
     encode_jpeg_baseline,
     jpeg_as_baseline,
 )
+from ready2rip.rip.artwork_prep import prepare_artwork, scaled_embed
+from ready2rip.rip.engine_types import RipJob
 
 
 def _rgb_image(size: int = 64, *, color=(40, 80, 120)) -> Image.Image:
     return Image.new('RGB', (size, size), color)
+
+
+def _png_noise(size: int = 900) -> bytes:
+    """Large PNG so JPEG Q90 embed is clearly smaller than the folder cover."""
+    import random
+
+    rng = random.Random(42)
+    im = Image.new('RGB', (size, size))
+    pix = im.load()
+    assert pix is not None
+    for y in range(size):
+        for x in range(size):
+            pix[x, y] = (rng.randint(0, 255), rng.randint(0, 255), rng.randint(0, 255))
+    buf = io.BytesIO()
+    im.save(buf, format='PNG')
+    return buf.getvalue()
 
 
 def _is_baseline_jpeg(data: bytes) -> bool:
@@ -86,6 +105,72 @@ def test_resize_always_reencodes_baseline_q90() -> None:
     out = ArtworkFetcher().resize(src, 600)
     assert out.width == 200
     assert out.height == 200
+    assert out.mime == 'image/jpeg'
     assert _is_baseline_jpeg(out.data)
     # Quality is not stored as a readable field; size should exceed Q50 progressive.
     assert len(out.data) > len(src.data) // 2
+
+
+def test_resize_png_under_max_edge_is_jpeg_q90_not_original() -> None:
+    """900px PNG with 1200px lossless cap must still become JPEG Q90, not PNG."""
+    png = _png_noise(900)
+    src = ArtworkImage(
+        data=png,
+        mime='image/png',
+        width=900,
+        height=900,
+        source='caa',
+    )
+    out = ArtworkFetcher().resize(src, 1200)
+    assert out.mime == 'image/jpeg'
+    assert out.width == 900
+    assert out.height == 900
+    assert _is_baseline_jpeg(out.data)
+    assert out.data != png
+    assert len(out.data) < len(png)
+
+
+def test_scaled_embed_never_returns_source_bytes() -> None:
+    png = _png_noise(64)
+    src = ArtworkImage(
+        data=png, mime='image/png', width=64, height=64, source='test'
+    )
+    out = scaled_embed(src, 1200)
+    assert out is not None
+    assert out.data != png
+    assert out.mime == 'image/jpeg'
+
+
+def test_prepare_artwork_folder_original_embeds_jpeg(tmp_path: Path) -> None:
+    """Folder cover keeps original bytes; embeds are always JPEG Q90."""
+    png = _png_noise(900)
+    folder = ArtworkImage(
+        data=png, mime='image/png', width=900, height=900, source='caa'
+    )
+    job = RipJob(
+        device='/dev/null',
+        output_directory=tmp_path,
+        track_numbers=[1],
+        embed_artwork=True,
+        embed_artwork_lossless=True,
+        artwork_max_size=600,
+        artwork_max_size_lossless=1200,
+        folder_artwork=folder,
+        save_cover_file=True,
+    )
+    embeds, folder_art, cover_path, _notes = prepare_artwork(job, tmp_path)
+    assert folder_art is not None
+    assert folder_art.data == png
+    assert cover_path == tmp_path / 'cover.png'
+    assert cover_path is not None and cover_path.read_bytes() == png
+
+    assert embeds.lossy is not None
+    assert embeds.lossless is not None
+    assert embeds.lossy.mime == 'image/jpeg'
+    assert embeds.lossless.mime == 'image/jpeg'
+    assert embeds.lossy.width == 600
+    assert embeds.lossless.width == 900  # under 1200 → keep pixels, still JPEG
+    assert embeds.lossless.data != png
+    assert len(embeds.lossless.data) < len(png)
+    assert _is_baseline_jpeg(embeds.lossy.data)
+    assert _is_baseline_jpeg(embeds.lossless.data)

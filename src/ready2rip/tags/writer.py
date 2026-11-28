@@ -371,6 +371,11 @@ class TagWriter:
     ) -> None:
         if not image_bytes:
             return
+        # Defense in depth: tags always get baseline JPEG Q90, never PNG /
+        # progressive / raw folder-cover bytes that slipped past prep.
+        image_bytes, mime = _ensure_jpeg_embed_bytes(image_bytes, mime)
+        if not image_bytes:
+            return
         suffix = path.suffix.lower()
         if suffix == '.flac':
             from mutagen.flac import FLAC, Picture
@@ -394,8 +399,7 @@ class TagWriter:
 
             audio = WavPack(path)
             # APEv2 cover: ``filename\\0`` + image bytes.
-            ext = 'png' if mime == 'image/png' else 'jpg'
-            payload = f'cover.{ext}'.encode() + b'\x00' + image_bytes
+            payload = b'cover.jpg\x00' + image_bytes
             audio['Cover Art (front)'] = APEBinaryValue(payload)
             audio.save()
         elif suffix == '.mp3':
@@ -421,8 +425,7 @@ class TagWriter:
             from mutagen.mp4 import MP4, MP4Cover
 
             audio = MP4(path)
-            fmt = MP4Cover.FORMAT_PNG if mime == 'image/png' else MP4Cover.FORMAT_JPEG
-            audio['covr'] = [MP4Cover(image_bytes, imageformat=fmt)]
+            audio['covr'] = [MP4Cover(image_bytes, imageformat=MP4Cover.FORMAT_JPEG)]
             audio.save()
         elif suffix in {'.aiff', '.aif', '.wav'}:
             self._embed_id3_artwork(path, image_bytes, mime, container=suffix)
@@ -985,6 +988,35 @@ def _image_size(image_bytes: bytes) -> tuple[int, int]:
             return int(img.width), int(img.height)
     except Exception:
         return 0, 0
+
+
+def _ensure_jpeg_embed_bytes(image_bytes: bytes, mime: str) -> tuple[bytes, str]:
+    """Ensure tag artwork is JPEG; convert PNG/etc. to baseline JPEG Q90.
+
+    Prep already emits JPEG Q90 — trust those bytes. Only re-encode when the
+    payload is clearly not JPEG so folder-cover PNG never lands in tags.
+    """
+    mime_l = (mime or '').strip().lower()
+    if mime_l in {'image/jpeg', 'image/jpg'} and image_bytes[:3] == b'\xff\xd8\xff':
+        return image_bytes, 'image/jpeg'
+
+    from ready2rip.artwork.fetch import ArtworkFetcher, ArtworkImage
+
+    width, height = _image_size(image_bytes)
+    src = ArtworkImage(
+        data=image_bytes,
+        mime=mime or 'application/octet-stream',
+        width=width or 1,
+        height=height or 1,
+        source='embed',
+    )
+    try:
+        # max_edge=0 → keep pixel size; encode baseline JPEG Q90.
+        out = ArtworkFetcher().resize(src, 0)
+    except ValueError:
+        log.warning('Skipping artwork embed: could not encode JPEG', exc_info=True)
+        return b'', 'image/jpeg'
+    return out.data, 'image/jpeg'
 
 
 def _disc_numbers(

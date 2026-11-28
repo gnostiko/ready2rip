@@ -13,11 +13,23 @@ log = logging.getLogger(__name__)
 
 
 def scaled_embed(source: ArtworkImage | None, max_edge: int) -> ArtworkImage | None:
-    """Return *source* as baseline JPEG Q90, scaled to at most *max_edge*."""
-    if source is None:
+    """Return *source* as baseline JPEG Q90, scaled to at most *max_edge*.
+
+    Always re-encodes — never returns the original folder-cover bytes. On
+    encode failure logs and returns None so tags skip artwork rather than
+    embedding an uncompressed PNG / progressive JPEG.
+    """
+    if source is None or not source.data:
         return None
-    # Always re-encode so progressive source JPEGs never land in tags.
-    return ArtworkFetcher().resize(source, max_edge)
+    try:
+        out = ArtworkFetcher().resize(source, max_edge)
+    except ValueError as exc:
+        log.warning('Could not prepare JPEG embed artwork: %s', exc)
+        return None
+    if out.mime != 'image/jpeg':
+        log.warning('Embed encode produced non-JPEG mime %s; skipping', out.mime)
+        return None
+    return out
 
 
 def prepare_artwork(
@@ -27,17 +39,22 @@ def prepare_artwork(
     """Save full-size cover to the album folder; return lossy/lossless embeds.
 
     Called **before** track extraction begins. Folder cover keeps the original
-    downloaded bytes (no re-encode). Tag embeds are baseline JPEG Q90.
+    downloaded bytes (no re-encode — full size, PNG or source JPEG as-is).
+    Tag embeds are always baseline JPEG at ``JPEG_EMBED_QUALITY`` (90), even
+    when the source is already at or under the chosen max edge.
     """
 
     notes: list[str] = []
-    candidates = [
-        img for img in (job.folder_artwork, job.artwork, job.artwork_lossless) if img is not None
-    ]
-    folder_art = max(candidates, key=lambda img: img.max_edge) if candidates else None
+    # Prefer the dedicated full-res source; never use pre-scaled embed fields
+    # as the folder cover (those are JPEG Q90 and may be smaller).
+    folder_art = job.folder_artwork
+    if folder_art is None:
+        candidates = [
+            img for img in (job.artwork, job.artwork_lossless) if img is not None
+        ]
+        folder_art = max(candidates, key=lambda img: img.max_edge) if candidates else None
 
     cover_path: Path | None = None
-    embeds = EmbedArtworkSet()
     if job.save_cover_file and folder_art is not None and folder_art.data:
         if folder_art.mime == 'image/png':
             cover_path = album_dir / 'cover.png'
@@ -67,17 +84,17 @@ def prepare_artwork(
 
 
 def embed_set_from_job(job: RipJob, folder_art: ArtworkImage | None) -> EmbedArtworkSet:
-    """Build lossy/lossless embed images from job fields + folder source."""
+    """Build lossy/lossless embed images as JPEG Q90 from the full-res source.
+
+    Prefer *folder_art* (original download) so embeds are always freshly
+    compressed rather than reusing bytes that might match the folder cover.
+    """
+    # Full-res original first; fall back to any job artwork field.
+    source = folder_art or job.artwork or job.artwork_lossless
     lossy: ArtworkImage | None = None
     lossless: ArtworkImage | None = None
     if job.embed_artwork:
-        lossy = scaled_embed(
-            job.artwork or folder_art,
-            int(job.artwork_max_size),
-        )
+        lossy = scaled_embed(source, int(job.artwork_max_size))
     if job.embed_artwork_lossless:
-        lossless = scaled_embed(
-            job.artwork_lossless or folder_art,
-            int(job.artwork_max_size_lossless),
-        )
+        lossless = scaled_embed(source, int(job.artwork_max_size_lossless))
     return EmbedArtworkSet(lossy=lossy, lossless=lossless)
