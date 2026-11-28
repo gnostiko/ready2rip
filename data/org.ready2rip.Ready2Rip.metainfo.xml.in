@@ -26,7 +26,15 @@
     <name>gnostiko</name>
   </developer>
   <releases>
-    <release version="@APPLICATION_VERSION@" date="2026-11-24">
+    <release version="@APPLICATION_VERSION@" date="2026-11-28">
+      <description>
+        <p>
+          0.4.77: Always embed artwork as JPEG Q90; folder cover stays
+          original full-size; shorten desktop description for Gear Lever.
+        </p>
+      </description>
+    </release>
+    <release version="0.4.76" date="2026-11-24">
       <description>
         <p>
           0.4.76: Remove CTDB; AccurateRip-only verification.

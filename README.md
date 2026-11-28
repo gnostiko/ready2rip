@@ -34,13 +34,13 @@ The optical device defaults to `/dev/sr0`.
 
 ## Install
 
-Builds for the current release are on the [Releases](https://github.com/gnostiko/ready2rip/releases) page. 0.4.76 ships an AppImage, a deb, and an rpm, each for x86_64 and aarch64.
+Builds for the current release are on the [Releases](https://github.com/gnostiko/ready2rip/releases) page. 0.4.77 ships an AppImage, a deb, and an rpm, each for x86_64 and aarch64.
 
 ### AppImage
 
 ```bash
-chmod +x ready2rip-0.4.76-x86_64.AppImage   # or …-aarch64.AppImage
-./ready2rip-0.4.76-x86_64.AppImage
+chmod +x ready2rip-0.4.77-x86_64.AppImage   # or …-aarch64.AppImage
+./ready2rip-0.4.77-x86_64.AppImage
 ```
 
 You need a matching CPU arch, glibc 2.43 or newer (the image is built on Ubuntu 26.04), permission to use the optical drive (usually the `cdrom` group), FUSE (`fusermount3`), and a normal graphics stack. [Gear Lever](https://github.com/mijorus/gearlever) can add a menu icon and updates if you want that. On older hosts, use the deb or rpm, an earlier AppImage, or run from source.
@@ -54,7 +54,7 @@ sudo apt install fuse3
 If the image fails to mount with `Permission denied` on Ubuntu 25.10 or later, try:
 
 ```bash
-./ready2rip-0.4.76-x86_64.AppImage --appimage-extract-and-run
+./ready2rip-0.4.77-x86_64.AppImage --appimage-extract-and-run
 ```
 
 Or, if AppArmor is blocking the FUSE helper: `sudo aa-complain fusermount3`.
@@ -62,13 +62,13 @@ Or, if AppArmor is blocking the FUSE helper: `sudo aa-complain fusermount3`.
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ready2rip_0.4.76-1_amd64.deb   # or _arm64.deb
+sudo apt install ./ready2rip_0.4.77-1_amd64.deb   # or _arm64.deb
 ```
 
 ### Fedora / RPM
 
 ```bash
-sudo dnf install ./ready2rip-0.4.76-1.x86_64.rpm   # or .aarch64.rpm
+sudo dnf install ./ready2rip-0.4.77-1.x86_64.rpm   # or .aarch64.rpm
 ```
 
 ## From source

@@ -104,12 +104,14 @@ def build_metadata_rows(window: Ready2RipWindow, settings: Any) -> None:
         window,
         title='Embed in lossy',
         tooltip=(
-            'Embed cover art into MP3 / M4A / Opus '
+            'Embed cover art into MP3 / M4A / Opus as JPEG at 90% quality '
             '(no loose cover.jpg beside lossy files)'
         ),
         enabled=settings.embed_artwork,
         size=settings.artwork_max_size,
-        size_tooltip='Longest edge for lossy embeds (300–800 px). Default 600.',
+        size_tooltip=(
+            'Longest edge for lossy embeds (300–800 px), JPEG Q90. Default 600.'
+        ),
         sizes=ARTWORK_SIZES,
         on_toggle=window._on_embed_lossy_toggled,
         on_size=window._on_art_size_lossy_changed,
@@ -118,12 +120,15 @@ def build_metadata_rows(window: Ready2RipWindow, settings: Any) -> None:
         window,
         title='Embed in lossless',
         tooltip=(
-            'Embed cover art into FLAC / WAV / AIFF / WavPack / ALAC. '
-            'Folder cover.jpg stays full resolution'
+            'Embed cover art into FLAC / WAV / AIFF / WavPack / ALAC as '
+            'JPEG at 90% quality. Folder cover stays the original full-size file'
         ),
         enabled=settings.embed_artwork_lossless,
         size=settings.artwork_max_size_lossless,
-        size_tooltip='Longest edge for lossless embeds (300–1200 px). Default 600.',
+        size_tooltip=(
+            'Longest edge for lossless embeds (300–1200 px), JPEG Q90. '
+            'Default 600.'
+        ),
         sizes=ARTWORK_SIZES_LOSSLESS,
         on_toggle=window._on_embed_lossless_toggled,
         on_size=window._on_art_size_lossless_changed,

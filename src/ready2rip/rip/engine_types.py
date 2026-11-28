@@ -109,11 +109,11 @@ class RipJob:
     embed_artwork: bool = True
     # Embed cover into FLAC / WAV / AIFF.
     embed_artwork_lossless: bool = False
-    # Lossy embed-sized image (MP3 / M4A / Opus).
+    # Lossy embed-sized preview (MP3 / M4A / Opus); prepare re-encodes JPEG Q90.
     artwork: ArtworkImage | None = None
-    # Lossless embed-sized image (FLAC / WAV / AIFF).
+    # Lossless embed-sized preview (FLAC / WAV / AIFF); prepare re-encodes JPEG Q90.
     artwork_lossless: ArtworkImage | None = None
-    # Full-resolution image for folder cover.jpg (lossless dirs only).
+    # Full-resolution original for folder cover (lossless dirs; never re-encoded).
     folder_artwork: ArtworkImage | None = None
     album: AlbumMetadata | None = None
     filename_template: str = DEFAULT_FILENAME_TEMPLATE

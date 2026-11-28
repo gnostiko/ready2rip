@@ -550,10 +550,18 @@ class MetadataActionsMixin:
             return
         settings = self.store.get()
         fetcher = ArtworkFetcher()
-        self._artwork_embed = fetcher.resize(self._artwork, settings.artwork_max_size)
-        self._artwork_embed_lossless = fetcher.resize(
-            self._artwork, settings.artwork_max_size_lossless
-        )
+        # Preview-sized embeds for the UI; rip prepare_artwork re-encodes from
+        # the full-res folder source so tags always get fresh JPEG Q90.
+        try:
+            self._artwork_embed = fetcher.resize(self._artwork, settings.artwork_max_size)
+        except ValueError:
+            self._artwork_embed = None
+        try:
+            self._artwork_embed_lossless = fetcher.resize(
+                self._artwork, settings.artwork_max_size_lossless
+            )
+        except ValueError:
+            self._artwork_embed_lossless = None
 
 
     def _show_artwork(self, image: ArtworkImage, *, announce: bool = False) -> None:

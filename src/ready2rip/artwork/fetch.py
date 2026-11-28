@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 CAA_RELEASE = 'https://coverartarchive.org/release/{mbid}'
 ITUNES_SEARCH = 'https://itunes.apple.com/search'
 
-# Embeds + folder cover.jpg: baseline (not progressive) JPEG at a fixed quality.
+# Tag embeds only: baseline (not progressive) JPEG at a fixed quality.
+# Folder cover.jpg/png keeps the original downloaded bytes (full size, no re-encode).
 # Progressive JPEGs break some car/DAP tag parsers; Q90 is the library sweet spot.
 JPEG_EMBED_QUALITY = 90
 
@@ -240,29 +241,34 @@ class ArtworkFetcher:
     def resize(self, image: ArtworkImage, max_edge: int) -> ArtworkImage:
         """Scale longest edge to at most *max_edge* and encode baseline JPEG Q90.
 
-        Always re-encodes (even when already small enough) so embeds never keep
-        a progressive source JPEG. ``max_edge <= 0`` keeps original dimensions.
+        Always re-encodes (even when already small enough / already JPEG) so
+        tag embeds never keep progressive, PNG, or high-quality source bytes.
+        ``max_edge <= 0`` keeps original dimensions. Never returns *image*
+        unchanged — failures raise ``ValueError``.
         """
         try:
             from PIL import Image
         except ImportError:
             return self._resize_gdk(image, max_edge)
 
-        with Image.open(io.BytesIO(image.data)) as im:
-            rgb = _pil_rgb(im)
-            if max_edge > 0 and max(rgb.size) > max_edge:
-                rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
-            width, height = rgb.size
-            data = encode_jpeg_baseline(rgb)
-            label = f'embed-{max_edge}' if max_edge > 0 else 'embed'
-            return ArtworkImage(
-                data=data,
-                mime='image/jpeg',
-                width=width,
-                height=height,
-                source=f'{image.source}/{label}',
-                url=image.url,
-            )
+        try:
+            with Image.open(io.BytesIO(image.data)) as im:
+                rgb = _pil_rgb(im)
+                if max_edge > 0 and max(rgb.size) > max_edge:
+                    rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+                width, height = rgb.size
+                data = encode_jpeg_baseline(rgb)
+        except Exception as exc:
+            raise ValueError(f'Could not encode artwork as JPEG Q{JPEG_EMBED_QUALITY}') from exc
+        label = f'embed-{max_edge}' if max_edge > 0 else 'embed'
+        return ArtworkImage(
+            data=data,
+            mime='image/jpeg',
+            width=width,
+            height=height,
+            source=f'{image.source}/{label}',
+            url=image.url,
+        )
 
     def _resize_gdk(self, image: ArtworkImage, max_edge: int) -> ArtworkImage:
         import gi
@@ -274,11 +280,11 @@ class ArtworkFetcher:
         try:
             loader.write(image.data)
             loader.close()
-        except GLib.Error:
-            return image
+        except GLib.Error as exc:
+            raise ValueError('Could not decode artwork for JPEG embed') from exc
         pixbuf = loader.get_pixbuf()
         if pixbuf is None:
-            return image
+            raise ValueError('Could not decode artwork for JPEG embed')
 
         w, h = pixbuf.get_width(), pixbuf.get_height()
         if max_edge > 0 and max(w, h) > max_edge:
@@ -286,7 +292,7 @@ class ArtworkFetcher:
             nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
             scaled = pixbuf.scale_simple(nw, nh, GdkPixbuf.InterpType.BILINEAR)
             if scaled is None:
-                return image
+                raise ValueError('Could not scale artwork for JPEG embed')
             pixbuf = scaled
             nw, nh = scaled.get_width(), scaled.get_height()
         else:
@@ -295,8 +301,8 @@ class ArtworkFetcher:
         ok, buf = pixbuf.save_to_bufferv(
             'jpeg', ['quality'], [str(JPEG_EMBED_QUALITY)]
         )
-        if not ok:
-            return image
+        if not ok or not buf:
+            raise ValueError(f'Could not encode artwork as JPEG Q{JPEG_EMBED_QUALITY}')
         label = f'embed-{max_edge}' if max_edge > 0 else 'embed'
         return ArtworkImage(
             data=bytes(buf),
@@ -426,11 +432,15 @@ def jpeg_as_baseline(
     *,
     quality: int = JPEG_EMBED_QUALITY,
 ) -> ArtworkImage:
-    """Re-encode *image* to baseline JPEG at *quality* (no resize)."""
+    """Re-encode *image* to baseline JPEG at *quality* (no resize).
+
+    Never returns *image* unchanged — used when tag embeds must be JPEG Q90
+    regardless of source format or prior encode.
+    """
     try:
         from PIL import Image
-    except ImportError:
-        return image
+    except ImportError as exc:
+        raise ValueError('Pillow is required to encode JPEG artwork') from exc
     with Image.open(io.BytesIO(image.data)) as im:
         rgb = _pil_rgb(im)
         width, height = rgb.size
