@@ -29,6 +29,14 @@
     <release version="@APPLICATION_VERSION@" date="2026-11-29">
       <description>
         <p>
+          0.5.4: Richer rip logs (drive/disc IDs, Gaps, also-encode paths,
+          Copy Image block); start-align Verify icons under the caption.
+        </p>
+      </description>
+    </release>
+    <release version="0.5.3" date="2026-11-29">
+      <description>
+        <p>
           0.5.3: Require libcdio-paranoia (cd-paranoia); center Verify
           icons in the track strip column.
         </p>

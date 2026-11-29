@@ -24,6 +24,28 @@ from ready2rip.settings_defs import (
     rip_log_qaac_quality,
 )
 
+_ENGLISH_MONTHS = (
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+)
+
+
+def _format_log_time(when: datetime) -> str:
+    """Local wall time with timezone offset; English month for portable logs."""
+    aware = when.astimezone() if when.tzinfo is None else when
+    month = _ENGLISH_MONTHS[aware.month - 1]
+    return f'{aware.day}. {month} {aware.year}, {aware.strftime("%H:%M %z")}'
+
 
 @dataclass
 class TrackLogEntry:
@@ -31,6 +53,8 @@ class TrackLogEntry:
     title: str = ''
     filename: str = ''
     output_path: Path | None = None
+    # Secondary encodes (also-encode / extra formats); not the primary Filename.
+    extra_outputs: list[Path] = field(default_factory=list)
     # Human mode: e.g. "secure (test & copy)", "burst (full-disc after CRC mismatch)"
     extract_mode: str = 'secure'
     extract_seconds: float | None = None
@@ -61,9 +85,20 @@ class RipLog:
     """Builds a human-readable extraction log for secure rips."""
 
     def __init__(self) -> None:
-        self.started_at = datetime.now()
+        self.started_at = datetime.now().astimezone()
         self.finished_at: datetime | None = None
         self.device: str = ''
+        # Vendor + model from udev/sysfs when available (path alone is weak).
+        self.drive_model: str = ''
+        self.freedb_id: str = ''
+        self.musicbrainz_discid: str = ''
+        self.accuraterip_disc_id: str = ''
+        # Copy Image session block (path after encode; CRCs from extract WAV).
+        self.image_path: Path | None = None
+        self.image_extract_mode: str = ''
+        self.image_test_crc: str = ''
+        self.image_copy_crc: str = ''
+        self.image_crc_matched: bool | None = None
         self.sample_offset: int = 0
         self.offset_configured: bool = False
         self.overread_label: str = 'No'
@@ -119,6 +154,33 @@ class RipLog:
 
     def configure_from_job(self, job) -> None:
         self.device = job.device
+        self.drive_model = ''
+        try:
+            from ready2rip.disc.drive_info import probe_drive
+
+            # udev/sysfs only — never cdparanoia on configure.
+            drive = probe_drive(job.device, allow_optical=False)
+            if drive.display_name and drive.display_name != drive.device:
+                self.drive_model = drive.display_name
+        except Exception:
+            pass
+        self.freedb_id = ''
+        self.musicbrainz_discid = ''
+        self.accuraterip_disc_id = ''
+        disc = job.disc_info
+        if disc is not None:
+            try:
+                from ready2rip.accuraterip import disc_ids_from_info
+                from ready2rip.disc.discid_util import identifiers_from_disc
+
+                ids = identifiers_from_disc(disc)
+                self.freedb_id = (ids.freedb_id or disc.freedb_id or '') or ''
+                self.musicbrainz_discid = (ids.musicbrainz_discid or '') or ''
+                ar_ids = disc_ids_from_info(disc)
+                if ar_ids is not None:
+                    self.accuraterip_disc_id = ar_ids.disc_id_string
+            except Exception:
+                self.freedb_id = (getattr(disc, 'freedb_id', None) or '') or ''
         self.sample_offset = job.sample_offset
         self.offset_configured = bool(getattr(job, 'offset_configured', False))
         overread = getattr(job, 'overread', None)
@@ -184,7 +246,7 @@ class RipLog:
         self.outcome_summary = (summary or '').strip()
 
     def finish(self, *, error: str | None = None, cancelled: bool = False) -> None:
-        self.finished_at = datetime.now()
+        self.finished_at = datetime.now().astimezone()
         self.error = error
         self.cancelled = cancelled
 
@@ -192,9 +254,9 @@ class RipLog:
         lines: list[str] = []
         app = config.APPLICATION_NAME
         ver = config.APPLICATION_VERSION
-        started = self.started_at.strftime('%d. %B %Y, %H:%M')
+        started = _format_log_time(self.started_at)
         if self.finished_at is not None:
-            finished = self.finished_at.strftime('%d. %B %Y, %H:%M')
+            finished = _format_log_time(self.finished_at)
             lines.append(f'{app} {ver} — {started} → {finished}')
         else:
             lines.append(f'{app} {ver} — {started}')
@@ -207,12 +269,24 @@ class RipLog:
         if self.album and self.album.date:
             meta_bits.append(self.album.date)
         if self.album and self.album.musicbrainz_release_id:
-            meta_bits.append(f'MB {self.album.musicbrainz_release_id}')
+            meta_bits.append(f'MB release {self.album.musicbrainz_release_id}')
         if meta_bits:
             lines.append(' · '.join(meta_bits))
+        id_bits: list[str] = []
+        if self.freedb_id:
+            id_bits.append(f'FreeDB {self.freedb_id}')
+        if self.musicbrainz_discid:
+            id_bits.append(f'MB disc {self.musicbrainz_discid}')
+        if self.accuraterip_disc_id:
+            id_bits.append(f'AccurateRip {self.accuraterip_disc_id}')
+        if id_bits:
+            lines.append(' · '.join(id_bits))
         lines.append('')
 
-        lines.append(f'Drive: {self.device or "unknown"}')
+        if self.drive_model:
+            lines.append(f'Drive: {self.device or "unknown"} ({self.drive_model})')
+        else:
+            lines.append(f'Drive: {self.device or "unknown"}')
         offset_note = (
             'calibrated' if self.offset_configured else 'NOT CALIBRATED — AccurateRip may mismatch'
         )
@@ -264,8 +338,20 @@ class RipLog:
             read_bits.append('no data tracks')
         lines.append(' · '.join(read_bits))
         lines.append(f'Read: {read_cmd}')
-        if self.disc is not None and getattr(self.disc, 'pregap_source', ''):
-            lines.append(f'Pregap: {self.disc.pregap_source}')
+        gap_bits: list[str] = []
+        if self.disc is not None:
+            src = (getattr(self.disc, 'pregap_source', '') or '').strip()
+            if src:
+                gap_bits.append(src)
+            gap_tracks = sum(
+                1
+                for t in self.disc.tracks
+                if int(getattr(t, 'pregap_sectors', 0) or 0) > 0
+            )
+            if gap_tracks:
+                gap_bits.append(f'{gap_tracks} track(s) with INDEX 00')
+        if gap_bits:
+            lines.append('Gaps: ' + ' · '.join(gap_bits))
         lines.append('')
 
         fmt = (self.encode_format or '').strip().lower()
@@ -331,8 +417,9 @@ class RipLog:
             )
 
         tag_bits = [
-            f'Encoded by {"yes" if self.add_ripper_tag else "no"}',
-            'Encoder yes',
+            # Encoded by = Ready2Rip version; Encoder = codec tool string.
+            f'Encoded by (ripper) {"yes" if self.add_ripper_tag else "no"}',
+            'Encoder (codec) yes',
         ]
         if not self.embed_lyrics:
             tag_bits.append('lyrics no')
@@ -394,12 +481,38 @@ class RipLog:
                 )
             lines.append('')
 
+        if (
+            self.image_path is not None
+            or self.image_extract_mode
+            or self.image_copy_crc
+            or self.image_test_crc
+        ):
+            lines.append('Disc image')
+            if self.image_path is not None:
+                lines.append(f'     Filename {self.image_path}')
+            if self.image_extract_mode:
+                lines.append(f'     Extract  {self.image_extract_mode}')
+            if self.image_test_crc and self.image_copy_crc:
+                lines.append(f'     Test CRC {self.image_test_crc.upper()}')
+                lines.append(f'     Copy CRC {self.image_copy_crc.upper()}')
+                if self.image_crc_matched is True:
+                    lines.append('     CRCs matched')
+                elif self.image_crc_matched is False:
+                    lines.append('     WARNING: Test and Copy CRCs differ')
+            elif self.image_copy_crc:
+                lines.append(f'     Audio CRC {self.image_copy_crc.upper()}')
+            lines.append('')
+
         for entry in self.tracks:
             lines.append(f'Track {entry.number:2d}')
             if entry.output_path is not None:
                 lines.append(f'     Filename {entry.output_path}')
             elif entry.filename:
                 lines.append(f'     Filename {entry.filename}')
+            elif self.image_path is not None:
+                lines.append(f'     Source   disc image ({self.image_path.name})')
+            for extra in entry.extra_outputs:
+                lines.append(f'     Also     {extra}')
             if entry.title:
                 lines.append(f'     Title    {entry.title}')
             stats: list[str] = []
@@ -443,9 +556,7 @@ class RipLog:
                 lines.append(f'     Audio CRC {entry.copy_crc.upper()} (single-pass)')
             if entry.accuraterip is not None:
                 lines.append(f'     {_format_ar_line(entry.accuraterip)}')
-            elif self.verify_accuraterip and not (entry.extract_mode or '').lower().startswith(
-                'raw'
-            ):
+            elif self.verify_accuraterip and _expect_accuraterip_result(entry):
                 lines.append('     AccurateRip result missing')
             # Error correction block (skip duplicate quality line).
             for ec in entry.error_correction_lines:
@@ -456,10 +567,7 @@ class RipLog:
                 lines.append(f'     Attempt: {line}')
             for note in entry.notes:
                 lines.append(f'     Note: {note}')
-            if entry.had_errors and entry.status.upper() in ('OK', 'FINISHED'):
-                lines.append('     Copy finished with errors')
-            else:
-                lines.append(f'     Copy {entry.status}')
+            lines.append(f'     {_format_copy_status(entry)}')
             lines.append('')
 
         # Summary
@@ -679,6 +787,30 @@ def _msf_from_sectors(sectors: int) -> str:
     total_sec = sectors // 75
     minutes, seconds = divmod(total_sec, 60)
     return f'{minutes:2d}:{seconds:02d}.{frames:02d}'
+
+
+def _expect_accuraterip_result(entry: TrackLogEntry) -> bool:
+    """True when a missing AR line would be a real omission (not skip/raw/data)."""
+    mode = (entry.extract_mode or '').strip().lower()
+    status = (entry.status or '').strip().lower()
+    if mode.startswith('raw') or 'data' in mode:
+        return False
+    if 'skip' in status or 'silence' in status:
+        return False
+    return not status.startswith('verify failed')
+
+
+def _format_copy_status(entry: TrackLogEntry) -> str:
+    """Normalize Copy status wording for the per-track footer."""
+    status = (entry.status or '').strip()
+    lower = status.lower()
+    if entry.had_errors or 'error' in lower:
+        return 'Copy finished with errors'
+    if 'skip' in lower:
+        return f'Copy {status}'
+    if lower in ('ok', 'finished', ''):
+        return 'Copy OK'
+    return f'Copy {status}'
 
 
 def _format_ar_line(ar: AccurateRipResult) -> str:

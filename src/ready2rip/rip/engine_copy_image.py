@@ -496,14 +496,35 @@ class CopyImageMixin:
                         notes.append(crc_note)
                         if rip_log is not None:
                             rip_log.notes.append(crc_note)
+                            rip_log.image_test_crc = test_crc
+                            rip_log.image_copy_crc = copy_crc
+                            rip_log.image_crc_matched = bool(session.matched)
                     self._unlink_quiet(test_wav)
                     use_wav = copy_wav
+                elif rip_log is not None:
+                    # Single-pass / burst image: still record PCM CRC for the log.
+                    single_crc = wav_pcm_crc(use_wav)
+                    if single_crc:
+                        rip_log.image_copy_crc = single_crc
 
                 for line in img_stats.summary_lines(length_sectors=total_sectors):
                     notes.append(line)
                 if mode == 'burst' and not job.burst_mode:
                     notes.append('Burst fallback (-Z) used for disc image')
                 if rip_log is not None:
+                    rip_log.image_extract_mode = (
+                        'burst (-Z)'
+                        if mode == 'burst'
+                        else (
+                            'secure (test & copy)'
+                            if job.test_and_copy and not job.burst_mode
+                            else 'secure'
+                        )
+                    )
+                    if mode == 'burst' and not job.burst_mode:
+                        rip_log.history.append(
+                            'Disc image: secure pass superseded by burst (-Z) recovery'
+                        )
                     for line in img_stats.summary_lines(length_sectors=total_sectors):
                         rip_log.notes.append(f'Image: {line}')
                     if mode == 'burst':
@@ -645,6 +666,13 @@ class CopyImageMixin:
                             archival_ok=False,
                             secure_ok=not burst_tracks and not job.burst_mode,
                         )
+
+                if rip_log is not None and dests and output_files:
+                    primary_img = next(
+                        (p for d, p in zip(dests, output_files, strict=True) if d.primary),
+                        output_files[0],
+                    )
+                    rip_log.image_path = primary_img
 
                 album_dirs = unique_album_dirs(output_files, dests[0].meta_dir)
                 data_pairs, data_paths = self._rip_data_tracks(

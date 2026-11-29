@@ -393,7 +393,9 @@ class VerifyMixin:
             log.warning('PCM load failed for track %s: %s', track_no, exc)
 
         if pcm is not None and log_entry is not None:
-            _crc, peak = analyze_pcm_for_log(pcm)
+            crc, peak = analyze_pcm_for_log(pcm)
+            if crc:
+                log_entry.copy_crc = crc
             if peak is not None:
                 log_entry.peak_percent = peak
 

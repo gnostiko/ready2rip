@@ -257,9 +257,9 @@ class ExtractMixin:
                 expected_bytes=extracted.expected_wav_bytes,
                 test_and_copy=bool(job.test_and_copy and not job.burst_mode),
                 intentional_burst=intentional_burst,
+                rip_log=rip_log,
             )
-            log_entry.output_path = primary_out
-            log_entry.filename = primary_out.name
+            self._fill_log_entry_outputs(log_entry, dests, htoa_outputs)
             log_entry.notes.append('Hidden Track One Audio (non-silent pregap)')
 
         self._unlink_quiet(test_wav, copy_wav)
@@ -511,8 +511,11 @@ class ExtractMixin:
                                     album_dir = dest.meta_dir
                         self._unlink_quiet(job_pending.test_wav, job_pending.copy_wav)
                         if job_pending.log_entry is not None and primary_out is not None:
-                            job_pending.log_entry.output_path = primary_out
-                            job_pending.log_entry.filename = primary_out.name
+                            self._fill_log_entry_outputs(
+                                job_pending.log_entry,
+                                job_pending.dests,
+                                written,
+                            )
                             if job_pending.log_entry.status != 'finished with errors':
                                 job_pending.log_entry.status = 'OK'
                         return album_dir
@@ -565,8 +568,11 @@ class ExtractMixin:
                             album_dir = dest.meta_dir
                 self._unlink_quiet(job_pending.test_wav, job_pending.copy_wav)
                 if job_pending.log_entry is not None and primary_out is not None:
-                    job_pending.log_entry.output_path = primary_out
-                    job_pending.log_entry.filename = primary_out.name
+                    self._fill_log_entry_outputs(
+                        job_pending.log_entry,
+                        job_pending.dests,
+                        written,
+                    )
                     if job_pending.log_entry.status != 'finished with errors':
                         job_pending.log_entry.status = 'OK'
                 done_extra = ''
@@ -719,6 +725,7 @@ class ExtractMixin:
                     expected_bytes=expected,
                     test_and_copy=job.test_and_copy,
                     intentional_burst=bool(job.burst_mode),
+                    rip_log=rip_log,
                 )
 
                 def _verify_tick(*, _tn=track_no, _idx=idx) -> None:
@@ -1303,6 +1310,26 @@ class ExtractMixin:
         )
 
     @staticmethod
+    def _fill_log_entry_outputs(log_entry, dests, written: list[Path]) -> None:
+        """Primary path → Filename; non-primary also-encode paths → Also."""
+        if log_entry is None:
+            return
+        primary: Path | None = None
+        extras: list[Path] = []
+        for dest, out_path in zip(dests, written, strict=True):
+            if dest.primary and primary is None:
+                primary = out_path
+            else:
+                extras.append(out_path)
+        if primary is None and written:
+            primary = written[0]
+            extras = list(written[1:])
+        if primary is not None:
+            log_entry.output_path = primary
+            log_entry.filename = primary.name
+        log_entry.extra_outputs = extras
+
+    @staticmethod
     def _apply_extract_to_log(
         log_entry,
         *,
@@ -1311,6 +1338,7 @@ class ExtractMixin:
         expected_bytes: int | None,
         test_and_copy: bool,
         intentional_burst: bool = False,
+        rip_log=None,
     ) -> None:
         if log_entry is None:
             return
@@ -1358,6 +1386,10 @@ class ExtractMixin:
             log_entry.notes.append('Burst mode (-Z); paranoia disabled')
         elif extracted.mode == 'burst':
             log_entry.notes.append('Secure paranoia failed — burst (-Z) used for final audio')
+        if recovered_burst and rip_log is not None:
+            rip_log.history.append(
+                f'Track {log_entry.number}: secure pass superseded by burst (-Z) recovery'
+            )
         if (
             log_entry.expected_wav_bytes > 0
             and log_entry.wav_bytes > 0
