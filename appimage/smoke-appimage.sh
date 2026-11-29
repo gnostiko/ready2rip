@@ -105,7 +105,7 @@ if ! grep -REq 'libpixbufloader[_-]svg' "$LIBDIR"/gdk-pixbuf-2.0/*/loaders.cache
 fi
 echo "    OK: SVG pixbuf loader present"
 
-# Host bash must work under AppDir LD_LIBRARY_PATH (qaac wrappers use bash).
+# Host bash must work under AppDir LD_LIBRARY_PATH.
 if LD_LIBRARY_PATH="$LIBDIR" /bin/bash -c 'echo ok' >/dev/null 2>&1; then
   echo "    OK: host bash runs under AppDir LD_LIBRARY_PATH"
 else

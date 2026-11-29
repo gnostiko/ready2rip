@@ -14,7 +14,6 @@ from ready2rip.settings_defs import (
     normalize_also_encode_format,
     normalize_existing_files_policy,
     normalize_lyrics_save_mode,
-    normalize_qaac_quality,
     normalize_rip_mode,
     normalize_wavpack_level,
 )
@@ -63,7 +62,6 @@ def job_from_settings(
         mp3_quality=settings.mp3_quality,
         aac_quality=settings.aac_quality,
         aac_bitrate=settings.aac_bitrate,
-        qaac_quality=normalize_qaac_quality(settings.qaac_quality),
         opus_bitrate=settings.opus_bitrate,
         also_encode=bool(settings.also_encode),
         also_encode_format=normalize_also_encode_format(settings.also_encode_format),

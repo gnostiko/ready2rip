@@ -21,7 +21,6 @@ from ready2rip.rip.encode import encode_command_summary
 from ready2rip.settings_defs import (
     rip_log_aac_quality,
     rip_log_mp3_quality,
-    rip_log_qaac_quality,
 )
 
 _ENGLISH_MONTHS = (
@@ -108,7 +107,6 @@ class RipLog:
         self.mp3_quality: str = 'v0'
         self.aac_quality: str = 'cbr256'
         self.aac_bitrate: int = 256
-        self.qaac_quality: str = 'cvbr256'
         self.opus_bitrate: int = 160
         self.also_encode: bool = False
         self.also_encode_format: str = 'mp3'
@@ -193,7 +191,6 @@ class RipLog:
             f'cbr{int(job.aac_bitrate)}' if getattr(job, 'aac_bitrate', 0) else 'cbr256'
         )
         self.aac_bitrate = job.aac_bitrate
-        self.qaac_quality = getattr(job, 'qaac_quality', None) or 'cvbr256'
         self.opus_bitrate = job.opus_bitrate
         self.also_encode = bool(getattr(job, 'also_encode', False))
         self.also_encode_format = getattr(job, 'also_encode_format', None) or 'mp3'
@@ -383,16 +380,14 @@ class RipLog:
                 wavpack_compression=self.wavpack_compression,
                 mp3_quality=self.mp3_quality,
                 aac_quality=self.aac_quality,
-                qaac_quality=self.qaac_quality,
                 opus_bitrate=self.opus_bitrate,
             )
         )
         if self.also_encode:
             also_fmt = (self.also_encode_format or 'mp3').strip().lower()
             also_label = {
-                'mp3': 'LAME MP3',
-                'aac': 'FDK AAC',
-                'qaac': 'QAAC',
+                'mp3': 'MP3',
+                'aac': 'AAC',
                 'opus': 'Opus',
             }.get(also_fmt, also_fmt.upper())
             layout = self.also_encode_folder or 'format_subdir'
@@ -401,8 +396,12 @@ class RipLog:
             else:
                 layout_note = layout
             also_bits = [also_label, layout_note]
-            if also_fmt == 'qaac':
-                also_bits.append(rip_log_qaac_quality(self.qaac_quality))
+            if also_fmt == 'aac':
+                also_bits.append(rip_log_aac_quality(self.aac_quality))
+            elif also_fmt == 'mp3':
+                also_bits.append(rip_log_mp3_quality(self.mp3_quality))
+            elif also_fmt == 'opus':
+                also_bits.append(f'{self.opus_bitrate} kBit/s VBR')
             lines.append(f'Also encode: {" · ".join(also_bits)}')
             lines.append(
                 'Lossy encoder: '
@@ -411,7 +410,6 @@ class RipLog:
                     flac_compression=self.flac_compression,
                     mp3_quality=self.mp3_quality,
                     aac_quality=self.aac_quality,
-                    qaac_quality=self.qaac_quality,
                     opus_bitrate=self.opus_bitrate,
                 )
             )

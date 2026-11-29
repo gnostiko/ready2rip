@@ -46,8 +46,6 @@ from ready2rip.settings_defs import (
     OPUS_BITRATES,
     PROGRESS_FILL_MODE_IDS,
     PROGRESS_FILL_MODES,
-    QAAC_QUALITIES,
-    QAAC_QUALITY_IDS,
     RIP_MODE_IDS,
     RIP_MODES,
     WAVPACK_LEVEL_IDS,
@@ -68,13 +66,11 @@ from ready2rip.settings_defs import (
     normalize_lyrics_save_mode,
     normalize_mp3_quality,
     normalize_progress_fill,
-    normalize_qaac_quality,
     normalize_rip_mode,
     normalize_wavpack_level,
     opus_bitrate_label,
     rip_log_aac_quality,
     rip_log_mp3_quality,
-    rip_log_qaac_quality,
     rip_log_wavpack_level,
     rip_mode_subtitle,
     rip_mode_tooltip,
@@ -114,8 +110,6 @@ __all__ = [
     'OPUS_BITRATES',
     'PROGRESS_FILL_MODES',
     'PROGRESS_FILL_MODE_IDS',
-    'QAAC_QUALITIES',
-    'QAAC_QUALITY_IDS',
     'RIP_MODES',
     'RIP_MODE_IDS',
     'SCHEMA_ID',
@@ -142,13 +136,11 @@ __all__ = [
     'normalize_lyrics_save_mode',
     'normalize_mp3_quality',
     'normalize_progress_fill',
-    'normalize_qaac_quality',
     'normalize_rip_mode',
     'normalize_wavpack_level',
     'opus_bitrate_label',
     'rip_log_aac_quality',
     'rip_log_mp3_quality',
-    'rip_log_qaac_quality',
     'rip_log_wavpack_level',
     'rip_mode_subtitle',
     'rip_mode_tooltip',
@@ -169,7 +161,6 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'mp3_quality': ('mp3-quality', 'string'),
     'aac_quality': ('aac-quality', 'string'),
     'aac_bitrate': ('aac-bitrate', 'int'),
-    'qaac_quality': ('qaac-quality', 'string'),
     'opus_bitrate': ('opus-bitrate', 'int'),
     'also_encode': ('also-encode', 'bool'),
     'also_encode_format': ('also-encode-format', 'string'),
@@ -329,56 +320,35 @@ class AppSettings:
     encode_format: str = 'flac'
     flac_compression: int = 5
     wavpack_compression: str = 'high'
-    # LAME preset id: v0–v5 or cbr128/192/256/320.
     mp3_quality: str = 'v0'
     aac_quality: str = 'cbr256'
-    # Legacy mirror of CBR aac_quality for older code paths; prefer aac_quality.
+    # Legacy mirror of CBR aac_quality; prefer aac_quality.
     aac_bitrate: int = 256
-    # qaac (Apple AAC / Wine) — popular TVBR / CVBR / CBR presets.
-    qaac_quality: str = 'cvbr256'
     opus_bitrate: int = 160
-    # Optional second encode from the same verified WAV (lossy companion).
     also_encode: bool = False
     also_encode_format: str = 'mp3'
     also_encode_folder: str = 'format_subdir'
-    # Second output root when also_encode_folder is custom_folder.
     also_encode_directory: str = ''
     apply_replaygain: bool = True
-    # iTunNORM Sound Check on iPod-compatible formats (MP3/M4A/AIFF/WAV).
     write_sound_check: bool = True
-    # Write Ready2Rip + version into Encoded by (Ripper tag).
-    # Encoder / ENCODER / TSSE / ©too always uses the codec tool + version.
     add_ripper_tag: bool = True
-    # Fetch lyrics from LRCLIB after a successful album match.
     fetch_lyrics: bool = False
-    # Save lyrics with lossless rips (master switch).
     embed_lyrics: bool = True
-    # How to store them: both | embed | sidecar.
     lyrics_save_mode: str = DEFAULT_LYRICS_SAVE_MODE
-    # Embed cover into MP3 / M4A / Opus.
     embed_artwork: bool = True
-    # Embed cover into FLAC / WAV / AIFF (off by default; folder cover still written).
     embed_artwork_lossless: bool = False
     fetch_artwork: bool = True
     artwork_source_itunes: bool = True
     artwork_source_caa: bool = True
-    # Longest edge for embeds into lossy files (MP3 / M4A / Opus).
     artwork_max_size: int = DEFAULT_ARTWORK_MAX_SIZE
-    # Longest edge for embeds into lossless files (FLAC / WAV / AIFF).
     artwork_max_size_lossless: int = DEFAULT_ARTWORK_MAX_SIZE
     use_musicbrainz: bool = True
-    # Import Work/movement/production/performers/ensemble/Style from MusicBrainz.
     rich_credits: bool = True
-    # Rip banner fill: theme (Adwaita success) | album-art (cover accent wash).
     progress_fill: str = DEFAULT_PROGRESS_FILL
     auto_lookup_metadata: bool = True
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
-    # Multi-disc albums use {disc_folder} (CD1, CD2, …); track files stay 01…
     album_folder_template: str = DEFAULT_ALBUM_FOLDER_TEMPLATE
-    # How multi-artist strings appear in filenames/tags: semicolon | slash | feat.
-    # feat. → "Primary feat. Guests" on the artist field (title unchanged).
     artist_style: str = DEFAULT_ARTIST_STYLE
-    # Force feat. artist string on M4A/AAC/ALAC/QAAC for Apple/iPod players.
     m4a_feat_artists: bool = True
     verify_accuraterip: bool = True
     # Fail archival when AccurateRip is enabled but zero tracks MATCH.
@@ -515,9 +485,6 @@ def _normalize_string_setting(
         current = replace(current, aac_quality=value)
         if value.startswith('cbr') and value[3:].isdigit():
             current = replace(current, aac_bitrate=int(value[3:]))
-    elif attr == 'qaac_quality':
-        value = normalize_qaac_quality(value)
-        current = replace(current, qaac_quality=value)
     elif attr == 'artist_style':
         value = normalize_artist_style(value)
         current = replace(current, artist_style=value)
@@ -592,7 +559,6 @@ class SettingsStore:
                     if aq.startswith('cbr') and aq[3:].isdigit()
                     else _get_int(s, 'aac-bitrate', 256)
                 ),
-                qaac_quality=normalize_qaac_quality(_get_string(s, 'qaac-quality', 'cvbr256')),
                 opus_bitrate=s.get_int('opus-bitrate'),
                 also_encode=_get_bool(s, 'also-encode', False),
                 also_encode_format=normalize_also_encode_format(
@@ -701,6 +667,15 @@ class SettingsStore:
             if snap.encode_format != stored_fmt:
                 try:
                     s.set_string('encode-format', snap.encode_format)
+                except Exception:
+                    pass
+            try:
+                stored_also = (s.get_string('also-encode-format') or '').strip().lower()
+            except Exception:
+                stored_also = ''
+            if stored_also == 'qaac' or snap.also_encode_format != stored_also:
+                try:
+                    s.set_string('also-encode-format', snap.also_encode_format)
                 except Exception:
                     pass
 

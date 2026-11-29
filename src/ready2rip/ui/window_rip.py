@@ -443,17 +443,11 @@ class RipActionsMixin:
         if also is not None:
             also.set_sensitive(not copy_on)
             if copy_on:
-                also.set_subtitle('Unavailable while Copy image is on (Ripping)')
-                also.set_tooltip_text(
-                    'Also encode is skipped when Copy image is on '
-                    '(Ripping → Extras — one continuous disc image only)'
-                )
+                also.set_subtitle('Unavailable while Copy image is on')
+                also.set_tooltip_text('Skipped when Copy image is on')
             else:
                 also.set_subtitle('')
-                also.set_tooltip_text(
-                    'Encode a second lossy copy from the same verified rip. '
-                    'Unavailable while Copy image is on (Ripping → Extras)'
-                )
+                also.set_tooltip_text('Second lossy copy from the same rip')
 
     def _set_ripping_ui(self, active: bool) -> None:
         idle = not active

@@ -79,7 +79,7 @@ def paranoia_backend(path: str | None) -> str:
 # AppImage / host subprocess environment
 # ---------------------------------------------------------------------------
 # AppRun exports LD_LIBRARY_PATH (and friends) for the bundled GTK/Python stack.
-# Host tools (Wine/qaac wrappers, udevadm, cdrdao, …) must not inherit that
+# Host tools (udevadm, cdrdao, …) must not inherit that
 # view — Ubuntu 22.04 libreadline under Solus bash is the canonical failure:
 # ``undefined symbol: rl_trim_arg_from_keyseq``.
 
@@ -204,8 +204,8 @@ def subprocess_env_for(
 ) -> dict[str, str]:
     """Env for ``subprocess``: scrub AppDir linker paths for host binaries.
 
-    Bundled AppDir tools keep the full AppRun environment. Host tools (Wine,
-    qaac wrappers, udevadm, …) get AppDir removed from ``LD_LIBRARY_PATH`` and
+    Bundled AppDir tools keep the full AppRun environment. Host tools
+    (udevadm, cdrdao, …) get AppDir removed from ``LD_LIBRARY_PATH`` and
     related variables so they load the host library stack.
     """
     env = dict(os.environ if base is None else base)

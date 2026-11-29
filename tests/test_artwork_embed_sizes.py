@@ -34,7 +34,6 @@ def test_normalize_artwork_max_size_lossless() -> None:
 def test_should_embed_artwork_for_format() -> None:
     assert should_embed_artwork_for_format('mp3', embed_lossy=True, embed_lossless=False)
     assert should_embed_artwork_for_format('aac', embed_lossy=True, embed_lossless=False)
-    assert should_embed_artwork_for_format('qaac', embed_lossy=True, embed_lossless=False)
     assert not should_embed_artwork_for_format('flac', embed_lossy=True, embed_lossless=False)
     assert should_embed_artwork_for_format('flac', embed_lossy=False, embed_lossless=True)
     assert should_embed_artwork_for_format('wav', embed_lossy=True, embed_lossless=True)

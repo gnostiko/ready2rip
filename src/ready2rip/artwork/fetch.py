@@ -64,7 +64,7 @@ class ArtworkFetcher:
     """Fetch cover art from enabled sources and pick the highest quality.
 
     Candidates (when enabled):
-    1. Apple Music / iTunes (high-res URL rewrite)
+    1. iTunes (high-res URL rewrite)
     2. Cover Art Archive original (MusicBrainz release)
     3. Any direct cover_url already on the album record
     """
@@ -203,7 +203,7 @@ class ArtworkFetcher:
         return self._download_image(image_url, source='coverartarchive')
 
     def fetch_from_itunes(self, artist: str, album: str) -> ArtworkImage | None:
-        """Search iTunes / Apple Music catalog and download high-res artwork."""
+        """Search the iTunes catalog and download high-res artwork."""
         term = ' '.join(p for p in (artist, album) if p).strip()
         if not term:
             return None

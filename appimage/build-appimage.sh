@@ -321,7 +321,7 @@ is_host_provided_lib() {
     libglapi.so*|libnvidia*.so*|libcuda*.so*|libvulkan.so*|libVkLayer*.so*)
       return 0
       ;;
-    # Shell / TTY (host bash + qaac wrappers)
+    # Shell / TTY (host bash)
     libreadline.so*|libhistory.so*|libtinfo.so*|libncurses*.so*)
       return 0
       ;;

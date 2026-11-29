@@ -5,20 +5,19 @@ from __future__ import annotations
 
 # Primary rip formats — lossless / PCM only.
 ENCODERS = (
-    ('wav', 'WAV (Uncompressed)'),
-    ('aiff', 'AIFF (Uncompressed)'),
-    ('flac', 'FLAC (Lossless)'),
-    ('wavpack', 'WavPack (Lossless)'),
-    ('alac', 'ALAC (Lossless)'),
+    ('wav', 'WAV'),
+    ('aiff', 'AIFF'),
+    ('flac', 'FLAC'),
+    ('wavpack', 'WavPack'),
+    ('alac', 'ALAC'),
 )
 
 ENCODER_IDS = frozenset(e[0] for e in ENCODERS)
 
-# Secondary “Also encode lossy” codecs (lossy companions to a primary encode).
+# Secondary “Also encode lossy” codecs.
 ALSO_ENCODERS = (
-    ('mp3', 'LAME MP3'),
-    ('aac', 'FDK AAC'),
-    ('qaac', 'QAAC'),
+    ('mp3', 'MP3'),
+    ('aac', 'AAC'),
     ('opus', 'Opus'),
 )
 
@@ -50,7 +49,6 @@ def normalize_lyrics_save_mode(value: str | None) -> str:
     return DEFAULT_LYRICS_SAVE_MODE
 
 
-# Rip banner fill: Adwaita success green vs album-art accent wash.
 PROGRESS_FILL_MODES: tuple[tuple[str, str], ...] = (
     ('theme', 'Theme green'),
     ('album-art', 'Album art'),
@@ -77,6 +75,9 @@ def lyrics_mode_writes_sidecar(mode: str | None) -> bool:
 def normalize_also_encode_format(value: str | None) -> str:
     """Secondary encode is always a lossy companion codec."""
     raw = (value or '').strip().lower()
+    # Legacy qaac preference → AAC.
+    if raw == 'qaac':
+        return 'aac'
     if raw in ALSO_ENCODER_IDS:
         return raw
     return 'mp3'
@@ -129,8 +130,7 @@ def rip_log_wavpack_level(level: str) -> str:
     return key
 
 
-# LAME presets: VBR (-V n) and CBR (-b n) — lowest quality → highest.
-# (LAME V5 is the lowest VBR quality here; V0 is the highest.)
+# MP3 presets: VBR (-V n) and CBR (-b n) — lowest quality → highest.
 MP3_QUALITIES = (
     ('v5', 'V5 (VBR)'),
     ('v4', 'V4 (VBR)'),
@@ -149,8 +149,7 @@ MP3_QUALITY_IDS = frozenset(q[0] for q in MP3_QUALITIES)
 # Opus VBR target bitrates (kbps) — lowest → highest.
 OPUS_BITRATES = (96, 128, 160, 192, 256)
 
-# Fraunhofer FDK AAC presets (VBR 1–5) + CBR — lowest quality → highest.
-# Native ffmpeg ``aac`` uses ``-q:a`` for VBR presets when FDK is absent.
+# AAC presets (VBR 1–5) + CBR — lowest quality → highest.
 AAC_QUALITIES = (
     ('vbr1', 'VBR 1'),
     ('vbr2', 'VBR 2'),
@@ -164,17 +163,6 @@ AAC_QUALITIES = (
 )
 
 AAC_QUALITY_IDS = frozenset(q[0] for q in AAC_QUALITIES)
-
-# Popular qaac presets (Apple AAC via Wine) — lowest → highest within each mode.
-QAAC_QUALITIES = (
-    ('tvbr82', 'TVBR 82 (~192 kbps)'),
-    ('tvbr91', 'TVBR 91 (~224 kbps)'),
-    ('tvbr100', 'TVBR 100 (~256 kbps)'),
-    ('cvbr256', 'CVBR 256 kbps'),
-    ('cbr256', 'CBR 256 kbps'),
-)
-
-QAAC_QUALITY_IDS = frozenset(q[0] for q in QAAC_QUALITIES)
 
 
 def normalize_mp3_quality(value: str | None) -> str:
@@ -211,7 +199,7 @@ def rip_log_mp3_quality(quality: str) -> str:
     """Human-readable MP3 setting for the rip log."""
     q = normalize_mp3_quality(quality)
     if q.startswith('v') and q[1:].isdigit():
-        return f'LAME -V{q[1:]} (VBR)'
+        return f'-V{q[1:]} (VBR)'
     if q.startswith('cbr') and q[3:].isdigit():
         return f'{q[3:]} kBit/s CBR'
     return q.upper()
@@ -241,29 +229,10 @@ def rip_log_aac_quality(quality: str) -> str:
     """Human-readable AAC setting for the rip log."""
     q = normalize_aac_quality(quality)
     if q.startswith('vbr') and q[3:].isdigit():
-        return f'FDK AAC VBR {q[3:]}'
+        return f'VBR {q[3:]}'
     if q.startswith('cbr') and q[3:].isdigit():
-        return f'{q[3:]} kBit/s CBR AAC'
+        return f'{q[3:]} kBit/s CBR'
     return q.upper()
-
-
-def normalize_qaac_quality(value: str | None) -> str:
-    raw = (value or '').strip().lower()
-    if raw in QAAC_QUALITY_IDS:
-        return raw
-    return 'cvbr256'
-
-
-def rip_log_qaac_quality(quality: str) -> str:
-    """Human-readable QAAC setting for the rip log."""
-    q = normalize_qaac_quality(quality)
-    if q.startswith('tvbr') and q[4:].isdigit():
-        return f'qaac TVBR {q[4:]}'
-    if q.startswith('cvbr') and q[4:].isdigit():
-        return f'qaac CVBR {q[4:]} kBit/s'
-    if q.startswith('cbr') and q[3:].isdigit():
-        return f'qaac CBR {q[3:]} kBit/s'
-    return f'qaac {q.upper()}'
 
 
 def opus_bitrate_label(bitrate: int) -> str:
@@ -288,25 +257,21 @@ def normalize_existing_files_policy(value: str | None) -> str:
     return DEFAULT_EXISTING_FILES_POLICY
 
 
-# Extraction profile: archival (secure+test&copy), normal (paranoia+repair), burst (-Z).
-# Combo labels stay short; subtitles/tooltips explain that “Secure OK” is an
-# Archival outcome, not the Normal mode name.
 RIP_MODES = (
     ('archival', 'Archival'),
     ('normal', 'Normal'),
     ('burst', 'Burst'),
 )
 RIP_MODE_SUBTITLES = {
-    'archival': 'Secure dual-pass → can report Secure OK',
+    'archival': 'Secure dual-pass → Secure OK',
     'normal': 'Single-pass with repair (not Secure OK)',
-    'burst': 'Fast -Z; paranoia off (not Secure OK)',
+    'burst': 'Fast -Z (not Secure OK)',
 }
 RIP_MODE_TOOLTIP = (
-    'Three extract profiles (not verification outcomes).\n'
-    'Archival: secure paranoia (-X) + test & copy; a clean rip can be Secure OK.\n'
-    'Normal: single-pass paranoia with repair/interpolation; never Secure OK.\n'
-    'Burst: single-pass -Z (paranoia disabled); never Secure OK.\n'
-    'AccurateRip “DB verified” is separate from Secure OK.'
+    'Archival: secure dual-pass; can be Secure OK.\n'
+    'Normal: single-pass with repair; never Secure OK.\n'
+    'Burst: fast -Z; never Secure OK.\n'
+    'AccurateRip DB verified is separate.'
 )
 RIP_MODE_IDS = frozenset(m[0] for m in RIP_MODES)
 DEFAULT_RIP_MODE = 'archival'
@@ -352,7 +317,7 @@ def derive_extract_flags(rip_mode: str | None) -> tuple[str, bool, bool]:
     return mode, mode == 'burst', mode == 'archival'
 
 
-# Embed sizes. Lossy caps at 800 px; lossless allows up to 1200 (Roon-friendly).
+# Embed sizes. Lossy caps at 800 px; lossless allows up to 1200.
 DEFAULT_ARTWORK_MAX_SIZE = 600
 ARTWORK_SIZES = (
     (300, '300 px'),

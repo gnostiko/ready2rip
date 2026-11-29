@@ -28,7 +28,7 @@
       <summary>Primary encoder / output format (lossless only)</summary>
       <description>
         The first rip is always lossless (FLAC, WAV, AIFF, WavPack, or ALAC).
-        Use Also encode lossy for LAME MP3 / FDK AAC / QAAC / Opus companions.
+        Use Also encode lossy for MP3 / AAC / Opus companions.
       </description>
     </key>
 
@@ -69,7 +69,7 @@
         <choice value="cbr320"/>
       </choices>
       <default>'v0'</default>
-      <summary>MP3 quality (LAME VBR -Vn or CBR; lowest → highest)</summary>
+      <summary>MP3 quality (VBR -Vn or CBR; lowest → highest)</summary>
     </key>
 
     <!-- Legacy; migrated to mp3-quality on read. -->
@@ -92,25 +92,13 @@
         <choice value="cbr320"/>
       </choices>
       <default>'cbr256'</default>
-      <summary>AAC quality preset (FDK VBR 1–5 or CBR; lowest → highest)</summary>
+      <summary>AAC quality preset (VBR 1–5 or CBR; lowest → highest)</summary>
     </key>
 
     <key name="aac-bitrate" type="i">
       <range min="64" max="320"/>
       <default>256</default>
       <summary>Deprecated AAC CBR bitrate (kbps); prefer aac-quality</summary>
-    </key>
-
-    <key name="qaac-quality" type="s">
-      <choices>
-        <choice value="tvbr82"/>
-        <choice value="tvbr91"/>
-        <choice value="tvbr100"/>
-        <choice value="cvbr256"/>
-        <choice value="cbr256"/>
-      </choices>
-      <default>'cvbr256'</default>
-      <summary>QAAC quality (Apple AAC via Wine; popular TVBR / CVBR / CBR)</summary>
     </key>
 
     <key name="opus-bitrate" type="i">
@@ -128,7 +116,6 @@
       <choices>
         <choice value="mp3"/>
         <choice value="aac"/>
-        <choice value="qaac"/>
         <choice value="opus"/>
       </choices>
       <default>'mp3'</default>
@@ -167,7 +154,7 @@
 
     <key name="artwork-source-itunes" type="b">
       <default>true</default>
-      <summary>Use Apple Music / iTunes for cover art</summary>
+      <summary>Use iTunes for cover art</summary>
     </key>
 
     <key name="artwork-source-caa" type="b">
@@ -202,11 +189,10 @@
 
     <key name="write-sound-check" type="b">
       <default>true</default>
-      <summary>Write iTunes Sound Check (iTunNORM) on iPod-compatible formats</summary>
+      <summary>Write Sound Check on MP3, M4A, AIFF, and WAV</summary>
       <description>
-        Converts ReplayGain loudness to iTunNORM for MP3, M4A, AIFF, and WAV.
-        FLAC, WavPack, and Opus are skipped. Requires loudness analysis (same
-        pass as ReplayGain when that option is also on).
+        Converts ReplayGain loudness to Sound Check for MP3, M4A, AIFF, and WAV.
+        FLAC, WavPack, and Opus are skipped.
       </description>
     </key>
 
@@ -222,7 +208,7 @@
 
     <key name="fetch-lyrics" type="b">
       <default>false</default>
-      <summary>Fetch lyrics from LRCLIB after metadata lookup</summary>
+      <summary>Fetch lyrics after metadata lookup</summary>
       <description>
         Looks up plain and synced lyrics per track using artist, title, album,
         and CD duration. Off by default.
@@ -254,13 +240,9 @@
 
     <key name="rich-credits" type="b">
       <default>true</default>
-      <summary>Show Style and track credit extras; import them from MusicBrainz</summary>
+      <summary>Show Style and track credit extras</summary>
       <description>
-        When enabled, the Album Style field and per-track credit chevrons are
-        shown. MusicBrainz lookups import Work, movement, producers, engineers,
-        mixers, performers, ensemble/orchestra, and secondary genres (Style).
-        Disable for a minimal title/artist/album/genre tag set.
-        Applies on the next lookup; tag writes honor the current setting.
+        Import work, movement, producers, performers, and style on lookup.
       </description>
     </key>
 
@@ -268,9 +250,8 @@
       <default>'theme'</default>
       <summary>Rip progress bar fill style</summary>
       <description>
-        theme — Adwaita success green wash (default).
-        album-art — soft accent derived from the current cover (falls back to
-        theme green when no artwork is loaded).
+        theme — theme green wash (default).
+        album-art — accent from the current cover (falls back to theme green).
       </description>
     </key>
 
@@ -322,10 +303,9 @@
       <default>true</default>
       <summary>Use feat. artists for M4A / AAC</summary>
       <description>
-        When enabled, M4A/AAC/ALAC/QAAC files get a single artist string
-        "Primary feat. Guests" for iPod and Apple Music compatibility, even
-        if Multiple artists is set to semicolon or slash. FLAC and other
-        formats keep the Multiple artists style.
+        When enabled, M4A/AAC/ALAC files get a single artist string
+        "Primary feat. Guests", even if Multiple artists is set to
+        semicolon or slash. Other formats keep the Multiple artists style.
       </description>
     </key>
 

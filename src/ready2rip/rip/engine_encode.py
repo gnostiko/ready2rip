@@ -21,11 +21,6 @@ class EncodeMixin:
             return 'lame encoder not found'
         if fmt == 'aac' and not shutil.which('ffmpeg'):
             return 'ffmpeg required for AAC'
-        if fmt == 'qaac' and not qaac_available():
-            return (
-                'qaac not found — install Wine + qaac.exe + Apple AAC codecs '
-                '(or set READY2RIP_QAAC)'
-            )
         if fmt == 'aiff' and not shutil.which('ffmpeg'):
             return 'ffmpeg required for AIFF'
         if fmt == 'opus' and not shutil.which('opusenc') and not shutil.which('ffmpeg'):
@@ -348,15 +343,6 @@ class EncodeMixin:
             self._run(
                 aac_encode_argv(wav_path, out_path, quality),
                 what='ffmpeg aac',
-            )
-        elif fmt == 'qaac':
-            self._run(
-                qaac_encode_argv(
-                    wav_path,
-                    out_path,
-                    job.qaac_quality or 'cvbr256',
-                ),
-                what='qaac',
             )
         elif fmt == 'opus':
             if shutil.which('opusenc'):

@@ -26,9 +26,7 @@ if TYPE_CHECKING:
 def build_encoding_settings(window: Ready2RipWindow, settings: Any, ids: list[str]) -> None:
     """Populate Primary format + Companion encode groups."""
     window._encoder_row = Adw.ComboRow(title='Format')
-    window._encoder_row.set_tooltip_text(
-        'Primary format is always lossless (FLAC, WAV, AIFF, WavPack, or ALAC)'
-    )
+    window._encoder_row.set_tooltip_text('Lossless primary encode')
     window._encoder_row.set_model(Gtk.StringList.new([label for _id, label in ENCODERS]))
     window._select_combo(window._encoder_row, ids, settings.encode_format)
     window._encoder_row.connect('notify::selected', window._on_encoder_changed)
@@ -40,16 +38,13 @@ def build_encoding_settings(window: Ready2RipWindow, settings: Any, ids: list[st
 
     window._also_encode_row = window._make_feature_expander(
         title='Also encode lossy',
-        tooltip=(
-            'Encode a second lossy copy from the same verified rip. '
-            'Unavailable while Copy image is on (Ripping → Extras)'
-        ),
+        tooltip='Second lossy copy from the same rip',
         enabled=bool(settings.also_encode),
         handler=window._on_also_encode_toggled,
     )
 
     window._also_format_row = Adw.ComboRow(title='Format')
-    window._also_format_row.set_tooltip_text('Lossy companion: LAME MP3, FDK AAC, QAAC, or Opus')
+    window._also_format_row.set_tooltip_text('MP3, AAC, or Opus')
     window._also_format_row.set_model(Gtk.StringList.new([label for _id, label in ALSO_ENCODERS]))
     window._select_combo(
         window._also_format_row,
@@ -67,11 +62,7 @@ def build_encoding_settings(window: Ready2RipWindow, settings: Any, ids: list[st
     window._also_folder_row.set_model(
         Gtk.StringList.new([label for _id, label in ALSO_FOLDER_LAYOUTS])
     )
-    window._also_folder_row.set_tooltip_text(
-        'Subfolder by format — Album/FLAC and Album/MP3. '
-        'Same album folder — both files together. '
-        'Custom folder — choose a second output root'
-    )
+    window._also_folder_row.set_tooltip_text('Where the lossy copy is written')
     window._select_combo(
         window._also_folder_row,
         window._also_folders,
@@ -85,9 +76,7 @@ def build_encoding_settings(window: Ready2RipWindow, settings: Any, ids: list[st
     window._also_directory_row = Adw.EntryRow(title='Custom folder')
     if also_dir_default:
         window._also_directory_row.set_text(also_dir_default)
-    window._also_directory_row.set_tooltip_text(
-        'Output root for the lossy encode when Location is Custom folder'
-    )
+    window._also_directory_row.set_tooltip_text('Output root when Location is Custom folder')
     window._also_directory_row.connect('changed', window._on_also_directory_changed)
     window._also_directory_row.add_suffix(
         window._folder_browse_button(window._on_choose_also_directory)

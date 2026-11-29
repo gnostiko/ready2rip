@@ -106,7 +106,7 @@ def artist_style_for_container(
         return kind
     ext = (suffix or '').casefold()
     fmt = (encode_format or '').casefold()
-    if ext in {'.m4a', '.mp4', '.aac'} or fmt in {'aac', 'qaac', 'alac'}:
+    if ext in {'.m4a', '.mp4', '.aac'} or fmt in {'aac', 'alac'}:
         return ARTIST_STYLE_FEAT
     return kind
 

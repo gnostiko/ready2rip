@@ -64,7 +64,7 @@ def test_artist_style_for_container_m4a_override() -> None:
     assert (
         artist_style_for_container(
             ARTIST_STYLE_SLASH,
-            encode_format='qaac',
+            encode_format='aac',
             m4a_feat_artists=True,
         )
         == ARTIST_STYLE_FEAT

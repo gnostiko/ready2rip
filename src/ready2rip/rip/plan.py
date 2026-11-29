@@ -18,7 +18,6 @@ ENCODE_EXTENSIONS: dict[str, str] = {
     'alac': '.m4a',
     'mp3': '.mp3',
     'aac': '.m4a',
-    'qaac': '.m4a',
     'opus': '.opus',
     'wav': '.wav',
     'aiff': '.aiff',
@@ -96,8 +95,8 @@ def unique_album_dirs(outputs: list[Path], album_dir: Path | None) -> list[Path]
         dirs.append(album_dir)
         seen.add(album_dir)
     skip = {'.cue', '.log', '.jpg', '.jpeg', '.png', '.bin'}
-    # AAC/QAAC also-encode folders share ``.m4a`` with ALAC — skip by name.
-    lossy_folders = {format_folder_name(f) for f in ('mp3', 'aac', 'qaac', 'opus')}
+    # AAC also-encode folders share ``.m4a`` with ALAC — skip by name.
+    lossy_folders = {format_folder_name(f) for f in ('mp3', 'aac', 'opus')}
     for path in outputs:
         suffix = path.suffix.lower()
         if suffix in skip:

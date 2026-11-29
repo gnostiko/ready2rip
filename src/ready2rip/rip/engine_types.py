@@ -96,7 +96,6 @@ class RipJob:
     mp3_quality: str = 'v0'  # LAME v0–v5 or cbr128/192/256/320
     aac_quality: str = 'cbr256'  # FDK VBR 1–5 or cbr128/192/256/320
     aac_bitrate: int = 256  # legacy; prefer aac_quality
-    qaac_quality: str = 'cvbr256'  # popular TVBR / CVBR / CBR
     opus_bitrate: int = 160
     # Optional second (lossy) encode from the same verified WAV.
     also_encode: bool = False
@@ -121,7 +120,7 @@ class RipJob:
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
     album_folder_template: str = DEFAULT_ALBUM_FOLDER_TEMPLATE
     artist_style: str = DEFAULT_ARTIST_STYLE
-    # Force "Primary feat. Guests" on M4A/AAC/ALAC/QAAC for Apple/iPod.
+    # Force "Primary feat. Guests" on M4A/AAC/ALAC.
     m4a_feat_artists: bool = True
     save_cover_file: bool = True
     verify_accuraterip: bool = True

@@ -72,8 +72,6 @@ from ready2rip.rip.encode import (
     mp3_encode_argv,
     opus_encode_argv,
     opus_ffmpeg_argv,
-    qaac_available,
-    qaac_encode_argv,
     wavpack_encode_argv,
     wavpack_ffmpeg_argv,
 )

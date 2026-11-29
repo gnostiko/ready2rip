@@ -5,14 +5,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ready2rip.settings_defs import ALSO_ENCODER_IDS, ALSO_FOLDER_LAYOUT_IDS
+from ready2rip.settings_defs import (
+    ALSO_FOLDER_LAYOUT_IDS,
+    normalize_also_encode_format,
+)
 
 # Formats / extensions that may receive a .cue sheet (lossless / PCM only).
 # ALAC uses ``.m4a`` (same as AAC); callers that only have a path should treat
 # ``.m4a`` carefully — prefer format ids via ``is_lossless_format``.
 LOSSLESS_FORMATS = frozenset({'flac', 'wav', 'aiff', 'wavpack', 'alac'})
 LOSSLESS_EXTENSIONS = frozenset({'.flac', '.wav', '.aiff', '.aif', '.wv'})
-LOSSY_FORMATS = frozenset({'mp3', 'aac', 'qaac', 'opus'})
+LOSSY_FORMATS = frozenset({'mp3', 'aac', 'opus'})
 
 _FORMAT_FOLDER_NAMES = {
     'flac': 'FLAC',
@@ -22,7 +25,6 @@ _FORMAT_FOLDER_NAMES = {
     'alac': 'ALAC',
     'mp3': 'MP3',
     'aac': 'M4A',
-    'qaac': 'M4A',
     'opus': 'Opus',
 }
 
@@ -84,9 +86,7 @@ def encode_format_list(
     formats = [primary_fmt]
     if not also_encode or not allow_also:
         return formats
-    secondary = (also_format or 'mp3').strip().lower()
-    if secondary not in ALSO_ENCODER_IDS:
-        secondary = 'mp3'
+    secondary = normalize_also_encode_format(also_format)
     # Primary is always lossless; secondary is always lossy — never equal.
     formats.append(secondary)
     return formats

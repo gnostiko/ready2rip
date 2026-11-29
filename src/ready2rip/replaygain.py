@@ -127,16 +127,7 @@ def apply_replaygain(
     write_rg_tags: bool = True,
     write_sound_check: bool = False,
 ) -> list[str]:
-    """Analyze each file once; write ReplayGain and/or iTunes Sound Check.
-
-    Track gain uses per-file ``ebur128=peak=true``. Album gain is measured on
-    the primary (lossless/PCM) set when Also-encode companions are present, then
-    shared across formats. Album peak for companions is the max true peak among
-    that format's tracks.
-
-    Sound Check (iTunNORM) uses **track** gain/peak on iPod-compatible formats
-    (MP3 / M4A / AIFF / WAV).
-    """
+    """Analyze each file once; write ReplayGain and/or Sound Check."""
     if not files:
         return []
     if not write_rg_tags and not write_sound_check:
@@ -214,8 +205,7 @@ def apply_replaygain(
         )
     if write_sound_check:
         notes.append(
-            f'iTunes Sound Check (iTunNORM from track ReplayGain) on '
-            f'{sc_written} iPod-compatible file(s)'
+            f'Sound Check from track ReplayGain on {sc_written} file(s)'
         )
     return notes
 

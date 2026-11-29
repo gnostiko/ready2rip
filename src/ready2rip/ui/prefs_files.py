@@ -44,10 +44,7 @@ def build_files_naming_settings(window: Ready2RipWindow, settings: Any, default_
         Gtk.StringList.new([label for _sid, label in EXISTING_FILE_POLICIES])
     )
     window._existing_files_row.set_tooltip_text(
-        'Overwrite — replace existing files (default). '
-        'Ask — confirm when destinations already exist. '
-        'Skip existing — leave present files unchanged. '
-        'Keep both — write new files as Title (2).ext'
+        'What to do when an output file already exists'
     )
     window._select_combo(
         window._existing_files_row,
@@ -100,31 +97,21 @@ def build_files_naming_settings(window: Ready2RipWindow, settings: Any, default_
         normalize_artist_style(settings.artist_style),
     )
     window._artist_style_row.set_tooltip_text(
-        'How multiple artists appear in filenames and tags. '
-        'semicolon / slash keep native multi-value artist fields. '
-        'feat. writes a single artist string '
-        '(Primary feat. Guest & Other) and leaves the title clean'
+        'How multiple artists appear in filenames and tags'
     )
     window._artist_style_row.connect('notify::selected', window._on_artist_style_changed)
     window._add_pref(window.naming_group, window._artist_style_row)
 
     window._m4a_feat_row = window._make_switch_row(
         title='feat. artists for M4A',
-        tooltip=(
-            'Write a single “Primary feat. Guests” artist string on '
-            'M4A/AAC/ALAC/QAAC for iPod and Apple Music compatibility, '
-            'even when Multiple artists is semicolon or slash. '
-            'FLAC and other formats keep the Multiple artists style'
-        ),
+        tooltip='Use “Primary feat. Guests” on M4A/AAC/ALAC',
         active=settings.m4a_feat_artists,
         handler=window._on_m4a_feat_toggled,
     )
     window._add_pref(window.naming_group, window._m4a_feat_row)
 
     clear_row = Adw.ActionRow(title='Clear cache')
-    clear_row.set_subtitle(
-        'Remove cached metadata and covers (~/.cache/ready2rip/metadata). Preferences are kept.'
-    )
+    clear_row.set_subtitle('Remove cached metadata and covers')
     clear_btn = Gtk.Button(label='Clear…')
     clear_btn.add_css_class('destructive-action')
     clear_btn.set_valign(Gtk.Align.CENTER)

@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""ReplayGain → iTunes Sound Check (iTunNORM) conversion (gi-free)."""
+"""ReplayGain → Sound Check (iTunNORM) conversion (gi-free)."""
 
 from __future__ import annotations
 
-# Classic iPod / iTunes Sound Check containers (not FLAC/Opus).
-IPOD_SOUNDCHECK_SUFFIXES = frozenset({'.mp3', '.m4a', '.mp4', '.aac', '.aiff', '.aif', '.wav'})
+# Sound Check containers (not FLAC/Opus).
+SOUNDCHECK_SUFFIXES = frozenset({'.mp3', '.m4a', '.mp4', '.aac', '.aiff', '.aif', '.wav'})
+
+# Back-compat alias.
+IPOD_SOUNDCHECK_SUFFIXES = SOUNDCHECK_SUFFIXES
 
 
 def supports_sound_check(path_suffix: str) -> bool:
-    """True when *path_suffix* is an iPod-compatible format for iTunNORM."""
-    return path_suffix.lower() in IPOD_SOUNDCHECK_SUFFIXES
+    """True when *path_suffix* supports Sound Check (iTunNORM)."""
+    return path_suffix.lower() in SOUNDCHECK_SUFFIXES
 
 
 def replaygain_to_itunnorm(gain_db: float, peak: float) -> str:

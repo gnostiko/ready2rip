@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""iTunes Sound Check (iTunNORM) conversion helpers (no PyGObject)."""
+"""Sound Check (iTunNORM) conversion helpers (no PyGObject)."""
 
 from __future__ import annotations
 

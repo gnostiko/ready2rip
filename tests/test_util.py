@@ -57,7 +57,7 @@ def test_is_safe_http_url_rejects_private_resolve(
 def test_argv_primary_executable_skips_env_and_stdbuf() -> None:
     assert argv_primary_executable(['flac', '-5', 'a.wav']) == 'flac'
     assert (
-        argv_primary_executable(['env', 'WINEPREFIX=/tmp/w', 'wine', 'qaac64.exe', '-o', 'x.m4a'])
+        argv_primary_executable(['env', 'WINEPREFIX=/tmp/w', 'wine', 'tool.exe', '-o', 'x.out'])
         == 'wine'
     )
     assert argv_primary_executable(['stdbuf', '-oL', '-eL', 'cdparanoia', '-Q']) == ('cdparanoia')
@@ -71,7 +71,7 @@ def test_subprocess_env_for_scrubs_host_tools(
     bundled.parent.mkdir(parents=True)
     bundled.write_text('#!/bin/sh\n')
     bundled.chmod(0o755)
-    host_bin = tmp_path / 'host' / 'qaac'
+    host_bin = tmp_path / 'host' / 'cdrdao'
     host_bin.parent.mkdir(parents=True)
     host_bin.write_text('#!/bin/sh\n')
     host_bin.chmod(0o755)
@@ -81,7 +81,7 @@ def test_subprocess_env_for_scrubs_host_tools(
     monkeypatch.setenv('PYTHONHOME', str(appdir / 'usr'))
     monkeypatch.setenv('GI_TYPELIB_PATH', f'{appdir}/usr/lib/girepository-1.0')
 
-    host_env = subprocess_env_for([str(host_bin), '--tvbr', '90'])
+    host_env = subprocess_env_for([str(host_bin), 'read-cd'])
     assert host_env.get('LD_LIBRARY_PATH') == '/usr/lib'
     assert 'PYTHONHOME' not in host_env
     assert 'GI_TYPELIB_PATH' not in host_env

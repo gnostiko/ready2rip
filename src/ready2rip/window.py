@@ -45,7 +45,6 @@ from ready2rip.paths import (
     scheme_tooltip,
     track_meta_for,
 )
-from ready2rip.rip.encode import qaac_available
 from ready2rip.rip.engine import RipEngine, RipProgress
 from ready2rip.settings import (
     AAC_QUALITIES,
@@ -57,7 +56,6 @@ from ready2rip.settings import (
     FLAC_LEVELS,
     MP3_QUALITIES,
     OPUS_BITRATES,
-    QAAC_QUALITIES,
     WAVPACK_LEVELS,
     SettingsStore,
     default_output_directory,
@@ -65,7 +63,6 @@ from ready2rip.settings import (
     normalize_also_encode_folder,
     normalize_also_encode_format,
     normalize_mp3_quality,
-    normalize_qaac_quality,
     normalize_wavpack_level,
     opus_bitrate_label,
 )
@@ -275,74 +272,28 @@ class Ready2RipWindow(
 
         self._settings_dialog: Adw.Dialog | None = None
         # Preferences pages: Ripping / Output / Metadata / Drive
-        self.verify_group = Adw.PreferencesGroup(
-            title='Verify',
-            description=('Secure = local CRC; AccurateRip = online confirm'),
-        )
-        self.extras_group = Adw.PreferencesGroup(
-            title='Extras',
-            description='Disc image, hidden audio, logs, and CUE sheets',
-        )
-        self.automation_group = Adw.PreferencesGroup(
-            title='Automation',
-            description='Start and finish ripping without extra clicks',
-        )
-        self.destination_group = Adw.PreferencesGroup(
-            title='Destination',
-            description='Root folder and what to do when files already exist',
-        )
+        self.verify_group = Adw.PreferencesGroup(title='Verify')
+        self.extras_group = Adw.PreferencesGroup(title='Extras')
+        self.automation_group = Adw.PreferencesGroup(title='Automation')
+        self.destination_group = Adw.PreferencesGroup(title='Destination')
         # Back-compat alias used by older prefs helpers.
         self.files_group = self.destination_group
-        self.primary_format_group = Adw.PreferencesGroup(
-            title='Primary format',
-            description='Lossless encode for the main rip',
-        )
+        self.primary_format_group = Adw.PreferencesGroup(title='Primary format')
         self.encoding_group = self.primary_format_group
-        self.companion_encode_group = Adw.PreferencesGroup(
-            title='Companion encode',
-            description=(
-                'Optional lossy copies beside the primary rip. '
-                'Unavailable while Copy image is on (Ripping)'
-            ),
-        )
-        self.naming_group = Adw.PreferencesGroup(
-            title='Naming',
-            description=(
-                'Album folders, track filenames, and multi-artist style '
-                '(including the M4A feat. exception)'
-            ),
-        )
-        self.maintenance_group = Adw.PreferencesGroup(
-            title='Maintenance',
-            description='Cached metadata and covers on this computer',
-        )
+        self.companion_encode_group = Adw.PreferencesGroup(title='Companion encode')
+        self.naming_group = Adw.PreferencesGroup(title='Naming')
+        self.maintenance_group = Adw.PreferencesGroup(title='Maintenance')
         self.device_group = Adw.PreferencesGroup(title='Device')
-        self.lookup_group = Adw.PreferencesGroup(
-            title='Lookup',
-            description='Fetch album and track names when a disc is inserted',
-        )
-        self.artwork_group = Adw.PreferencesGroup(
-            title='Artwork',
-            description='Download covers and embed them into audio files',
-        )
-        self.loudness_group = Adw.PreferencesGroup(
-            title='Loudness',
-            description='ReplayGain and iTunes Sound Check',
-        )
-        self.lyrics_group = Adw.PreferencesGroup(
-            title='Lyrics',
-            description='LRCLIB lookup and lossless save options',
-        )
-        self.encode_tags_group = Adw.PreferencesGroup(
-            title='Tags',
-            description=('Optional Encoded by (Ready2Rip). Encoder always names the codec tool'),
-        )
+        self.lookup_group = Adw.PreferencesGroup(title='Lookup')
+        self.artwork_group = Adw.PreferencesGroup(title='Artwork')
+        self.loudness_group = Adw.PreferencesGroup(title='Loudness')
+        self.lyrics_group = Adw.PreferencesGroup(title='Lyrics')
+        self.encode_tags_group = Adw.PreferencesGroup(title='Tags')
         self.drive_group = Adw.PreferencesGroup(title='Drive')
         self._flac_levels = [level for level, _label in FLAC_LEVELS]
         self._wavpack_levels = [level for level, _label in WAVPACK_LEVELS]
         self._mp3_qualities = [qid for qid, _label in MP3_QUALITIES]
         self._aac_qualities = [qid for qid, _label in AAC_QUALITIES]
-        self._qaac_qualities = [qid for qid, _label in QAAC_QUALITIES]
         self._opus_values = list(OPUS_BITRATES)
         self._also_formats = [fid for fid, _label in ALSO_ENCODERS]
         self._also_folders = [fid for fid, _label in ALSO_FOLDER_LAYOUTS]
@@ -1187,13 +1138,6 @@ class Ready2RipWindow(
             except ValueError:
                 selected = self._aac_qualities.index('cbr256')
             return labels, selected
-        if fmt == 'qaac':
-            labels = [label for _qid, label in QAAC_QUALITIES]
-            try:
-                selected = self._qaac_qualities.index(normalize_qaac_quality(settings.qaac_quality))
-            except ValueError:
-                selected = self._qaac_qualities.index('cvbr256')
-            return labels, selected
         if fmt == 'opus':
             labels = [opus_bitrate_label(r) for r in self._opus_values]
             try:
@@ -1262,9 +1206,7 @@ class Ready2RipWindow(
         # EntryRow has no subtitle — use tooltip for the dimmed hint.
         self._also_directory_row.set_sensitive(show_also_dir)
         self._also_directory_row.set_tooltip_text(
-            'Output root for the lossy encode'
-            if show_also_dir
-            else 'Used when Location is Custom folder'
+            'Output root for the lossy encode' if show_also_dir else ''
         )
         if also_on:
             self._fill_quality_combo(
@@ -1276,10 +1218,7 @@ class Ready2RipWindow(
             self._also_format_row.set_sensitive(True)
             self._also_quality_row.set_sensitive(True)
             self._also_folder_row.set_sensitive(True)
-        if also_fmt == 'qaac' and not qaac_available():
-            self._also_format_row.set_subtitle('Requires Wine, qaac.exe, and Apple AAC codecs')
-        else:
-            self._also_format_row.set_subtitle('')
+        self._also_format_row.set_subtitle('')
         # Copy Image disables Also encode (engine skips companions).
         self._sync_copy_image_ui()
 
@@ -1292,8 +1231,6 @@ class Ready2RipWindow(
             self.store.update(mp3_quality=self._mp3_qualities[index])
         elif fmt == 'aac' and 0 <= index < len(self._aac_qualities):
             self.store.update(aac_quality=self._aac_qualities[index])
-        elif fmt == 'qaac' and 0 <= index < len(self._qaac_qualities):
-            self.store.update(qaac_quality=self._qaac_qualities[index])
         elif fmt == 'opus' and 0 <= index < len(self._opus_values):
             self.store.update(opus_bitrate=self._opus_values[index])
 

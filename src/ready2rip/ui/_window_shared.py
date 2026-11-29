@@ -52,7 +52,6 @@ from ready2rip.settings import (
     normalize_encode_format,
     normalize_existing_files_policy,
     normalize_lyrics_save_mode,
-    normalize_qaac_quality,
     normalize_wavpack_level,
 )
 from ready2rip.setup_dialog import DriveSetupDialog

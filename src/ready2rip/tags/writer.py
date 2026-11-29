@@ -151,7 +151,7 @@ class TagWriter:
         *encoder* is the codec/tool string (ENCODER / TSSE / ©too).
         *encoded_by* is optional ``Ready2Rip <version>`` (ENCODED-BY / TENC / ©enc).
         When *m4a_feat_artists* is True, M4A/MP4/AAC get a single
-        ``Primary feat. Guests`` artist string for Apple/iPod players.
+        ``Primary feat. Guests`` artist string.
         When *rich_credits* is False, Work/movement/production/performer/
         ensemble/Style tags are cleared rather than written.
         """
@@ -350,7 +350,7 @@ class TagWriter:
         gain_db: float,
         peak: float,
     ) -> bool:
-        """Write iTunNORM for iPod-compatible formats. Return True if written."""
+        """Write iTunNORM Sound Check. Return True if written."""
         from ready2rip.rip.soundcheck import (
             replaygain_to_itunnorm,
             supports_sound_check,
