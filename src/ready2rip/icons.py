@@ -98,6 +98,13 @@ def _running_from_appimage() -> bool:
     return bool(os.environ.get('APPIMAGE') or os.environ.get('APPDIR'))
 
 
+def _running_as_flatpak() -> bool:
+    """True inside a Flatpak sandbox (``FLATPAK_ID`` or ``/.flatpak-info``)."""
+    if os.environ.get('FLATPAK_ID'):
+        return True
+    return Path('/.flatpak-info').is_file()
+
+
 def _appdir_icon_root() -> Path | None:
     """``$APPDIR/usr/share/icons`` when running from an AppImage / AppDir."""
     appdir = os.environ.get('APPDIR')
@@ -186,6 +193,8 @@ def _app_icon_file(*, symbolic: bool = False) -> Path | None:
 
 def _install_user_app_icon(src: Path, *, symbolic: bool = False) -> None:
     """Copy one app icon file into the user hicolor tree."""
+    if _running_as_flatpak():
+        return
     if symbolic:
         dest_dir = Path.home() / '.local' / 'share' / 'icons' / 'hicolor' / 'symbolic' / 'apps'
         dest = dest_dir / f'{config.APPLICATION_ID}-symbolic.svg'
@@ -206,12 +215,15 @@ def _install_user_app_icon(src: Path, *, symbolic: bool = False) -> None:
 
 
 def _install_user_hicolor_from_root(src_root: Path) -> None:
-    """Copy all packaged ``org.ready2rip.Ready2Rip*`` icons into ~/.local.
+    """Copy packaged app icons into ``~/.local/share/icons/hicolor``.
 
     GNOME Shell resolves the taskbar icon from the *user/system* icon theme,
     not from the AppImage's private ``XDG_DATA_DIRS``. Publishing into
     ``~/.local/share/icons/hicolor`` is what makes the open-app icon appear.
+    Skipped under Flatpak — the runtime already ships the icons.
     """
+    if _running_as_flatpak():
+        return
     hicolor = src_root / 'hicolor'
     if not hicolor.is_dir():
         return
@@ -287,11 +299,13 @@ def _foreign_ready2rip_desktops(apps: Path) -> list[Path]:
 def _ensure_user_desktop_file() -> None:
     """Install a ``.desktop`` only when no AppImage/Gear Lever launcher exists.
 
-    Writing ``org.ready2rip.Ready2Rip.desktop`` *and* keeping AppImage's
-    ``ready2rip.desktop`` produces two identical entries in GNOME's app grid.
-    Prefer the external integrator's launcher; fall back to our own for
-    source / unpackaged runs.
+    Writing our app-id desktop *and* keeping AppImage's ``ready2rip.desktop``
+    produces two identical entries in GNOME's app grid. Prefer the external
+    integrator's launcher; fall back to our own for source / unpackaged runs.
+    Skipped under Flatpak — the portal / sandbox owns the launcher.
     """
+    if _running_as_flatpak():
+        return
     apps = Path.home() / '.local' / 'share' / 'applications'
     apps.mkdir(parents=True, exist_ok=True)
     desktop = apps / f'{config.APPLICATION_ID}.desktop'
@@ -378,19 +392,21 @@ def register_application_icons() -> None:
 
     icon_name = config.APPLICATION_ID
     roots = _icon_search_roots()
+    flatpak = _running_as_flatpak()
 
-    # Publish every packaged size into ~/.local so the shell/taskbar can see it.
-    for root in roots:
-        _install_user_hicolor_from_root(root)
+    if not flatpak:
+        # Publish every packaged size into ~/.local so the shell/taskbar can see it.
+        for root in roots:
+            _install_user_hicolor_from_root(root)
 
-    # Belt-and-suspenders for scalable / symbolic singles.
-    scalable = _app_icon_file(symbolic=False)
-    if scalable is not None:
-        _install_user_app_icon(scalable, symbolic=False)
-    symbolic = _app_icon_file(symbolic=True)
-    if symbolic is not None:
-        _install_user_app_icon(symbolic, symbolic=True)
-    _ensure_user_desktop_file()
+        # Belt-and-suspenders for scalable / symbolic singles.
+        scalable = _app_icon_file(symbolic=False)
+        if scalable is not None:
+            _install_user_app_icon(scalable, symbolic=False)
+        symbolic = _app_icon_file(symbolic=True)
+        if symbolic is not None:
+            _install_user_app_icon(symbolic, symbolic=True)
+        _ensure_user_desktop_file()
 
     display = Gdk.Display.get_default()
     if display is None:
@@ -403,12 +419,13 @@ def register_application_icons() -> None:
         except Exception as exc:
             log.debug('Could not add icon path %s: %s', root, exc)
 
-    user_icons = Path.home() / '.local' / 'share' / 'icons'
-    if user_icons.is_dir():
-        try:
-            theme.add_search_path(str(user_icons))
-        except Exception as exc:
-            log.debug('Could not add user icon path: %s', exc)
+    if not flatpak:
+        user_icons = Path.home() / '.local' / 'share' / 'icons'
+        if user_icons.is_dir():
+            try:
+                theme.add_search_path(str(user_icons))
+            except Exception as exc:
+                log.debug('Could not add user icon path: %s', exc)
 
     try:
         theme.rescan_if_needed()

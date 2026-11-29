@@ -25,8 +25,25 @@
   <developer id="io.github.gnostiko">
     <name>gnostiko</name>
   </developer>
+  <provides>
+    <id>org.ready2rip.Ready2Rip</id>
+  </provides>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/main.png</image>
+      <caption>Ready2Rip main window</caption>
+    </screenshot>
+  </screenshots>
   <releases>
     <release version="@APPLICATION_VERSION@" date="2026-11-29">
+      <description>
+        <p>
+          0.5.6: App ID io.github.gnostiko.ready2rip; AppStream screenshots;
+          skip user icon installs under Flatpak.
+        </p>
+      </description>
+    </release>
+    <release version="0.5.5" date="2026-11-29">
       <description>
         <p>
           0.5.5: Remove QAAC Also-encode; trim Settings descriptions.

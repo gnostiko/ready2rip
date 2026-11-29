@@ -1,7 +1,7 @@
 project(
   'ready2rip',
   'c',
-  version: '0.5.5',
+  version: '0.5.6',
   meson_version: '>= 1.0.0',
   default_options: ['warning_level=2', 'prefix=/usr'],
 )
@@ -12,7 +12,7 @@ gnome = import('gnome')
 py_installation = python.find_installation('python3')
 
 # Application identity
-APPLICATION_ID = 'org.ready2rip.Ready2Rip'
+APPLICATION_ID = 'io.github.gnostiko.ready2rip'
 APPLICATION_NAME = 'Ready2Rip'
 APPLICATION_VERSION = meson.project_version()
 GETTEXT_PACKAGE = meson.project_name()

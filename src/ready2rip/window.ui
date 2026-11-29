@@ -4,7 +4,7 @@
   <requires lib="Adw" version="1.0"/>
   <template class="Ready2RipWindow" parent="AdwApplicationWindow">
     <property name="title">Ready2Rip</property>
-    <property name="icon-name">org.ready2rip.Ready2Rip</property>
+    <property name="icon-name">io.github.gnostiko.ready2rip</property>
     <property name="default-width">1000</property>
     <property name="default-height">700</property>
     <child>

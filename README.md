@@ -4,7 +4,7 @@ ready2rip is a secure CD ripper for Linux. It extracts with libcdio-paranoia (`c
 
 
 
-<img width="1050" height="750" alt="Screenshot From 2026-11-29 13-13-09" src="https://github.com/user-attachments/assets/19fc9fdd-dd59-4f75-bfbd-1280d0e2e42a" />
+![Ready2Rip main window](data/screenshots/main.png)
 
 
 
@@ -36,13 +36,13 @@ The optical device defaults to `/dev/sr0`.
 
 ## Install
 
-Builds for the current release are on the [Releases](https://github.com/gnostiko/ready2rip/releases) page. 0.5.5 ships an AppImage, a deb, and an rpm, each for x86_64 and aarch64.
+Builds for the current release are on the [Releases](https://github.com/gnostiko/ready2rip/releases) page. 0.5.6 ships an AppImage, a deb, and an rpm, each for x86_64 and aarch64.
 
 ### AppImage
 
 ```bash
-chmod +x ready2rip-0.5.5-x86_64.AppImage   # or …-aarch64.AppImage
-./ready2rip-0.5.5-x86_64.AppImage
+chmod +x ready2rip-0.5.6-x86_64.AppImage   # or …-aarch64.AppImage
+./ready2rip-0.5.6-x86_64.AppImage
 ```
 
 You need a matching CPU arch, glibc 2.43 or newer (the image is built on Ubuntu 26.04), permission to use the optical drive (usually the `cdrom` group), FUSE (`fusermount3`), and a normal graphics stack. [Gear Lever](https://github.com/mijorus/gearlever) can add a menu icon and updates if you want that. On older hosts, use the deb or rpm, an earlier AppImage, or run from source.
@@ -56,7 +56,7 @@ sudo apt install fuse3
 If the image fails to mount with `Permission denied` on Ubuntu 25.10 or later, try:
 
 ```bash
-./ready2rip-0.5.5-x86_64.AppImage --appimage-extract-and-run
+./ready2rip-0.5.6-x86_64.AppImage --appimage-extract-and-run
 ```
 
 Or, if AppArmor is blocking the FUSE helper: `sudo aa-complain fusermount3`.
@@ -64,13 +64,13 @@ Or, if AppArmor is blocking the FUSE helper: `sudo aa-complain fusermount3`.
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ready2rip_0.5.5-1_amd64.deb   # or _arm64.deb
+sudo apt install ./ready2rip_0.5.6-1_amd64.deb   # or _arm64.deb
 ```
 
 ### Fedora / RPM
 
 ```bash
-sudo dnf install ./ready2rip-0.5.5-1.x86_64.rpm   # or .aarch64.rpm
+sudo dnf install ./ready2rip-0.5.6-1.x86_64.rpm   # or .aarch64.rpm
 ```
 
 ## From source

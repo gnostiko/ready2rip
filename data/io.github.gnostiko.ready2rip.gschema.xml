@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="ready2rip">
-  <schema id="org.ready2rip.Ready2Rip" path="/org/ready2rip/Ready2Rip/">
+  <schema id="io.github.gnostiko.ready2rip" path="/io/github/gnostiko/ready2rip/">
 
     <key name="output-directory" type="s">
       <default>''</default>

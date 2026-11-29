@@ -103,9 +103,9 @@ jobs:
           DESTDIR="${PWD}/install-root" meson install -C build
           test -x install-root/usr/bin/ready2rip
           test -x install-root/usr/bin/ar_offset_scan
-          test -f install-root/usr/share/glib-2.0/schemas/org.ready2rip.Ready2Rip.gschema.xml
-          test -f install-root/usr/share/applications/org.ready2rip.Ready2Rip.desktop
-          test -f install-root/usr/share/metainfo/org.ready2rip.Ready2Rip.metainfo.xml
+          test -f install-root/usr/share/glib-2.0/schemas/io.github.gnostiko.ready2rip.gschema.xml
+          test -f install-root/usr/share/applications/io.github.gnostiko.ready2rip.desktop
+          test -f install-root/usr/share/metainfo/io.github.gnostiko.ready2rip.metainfo.xml
 
       - name: Validate GSettings schema
         run: |
@@ -116,14 +116,14 @@ jobs:
       - name: Validate desktop file
         run: |
           set -euo pipefail
-          desktop-file-validate build/data/org.ready2rip.Ready2Rip.desktop
+          desktop-file-validate build/data/io.github.gnostiko.ready2rip.desktop
           desktop-file-validate \
-            install-root/usr/share/applications/org.ready2rip.Ready2Rip.desktop
+            install-root/usr/share/applications/io.github.gnostiko.ready2rip.desktop
 
       - name: Validate AppStream metainfo
         run: |
           set -euo pipefail
           appstreamcli validate --no-net \
-            build/data/org.ready2rip.Ready2Rip.metainfo.xml
+            build/data/io.github.gnostiko.ready2rip.metainfo.xml
           appstreamcli validate --no-net \
-            install-root/usr/share/metainfo/org.ready2rip.Ready2Rip.metainfo.xml
+            install-root/usr/share/metainfo/io.github.gnostiko.ready2rip.metainfo.xml

@@ -148,8 +148,8 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-SCHEMA_ID = 'org.ready2rip.Ready2Rip'
-_SCHEMA_XML = 'org.ready2rip.Ready2Rip.gschema.xml'
+SCHEMA_ID = 'io.github.gnostiko.ready2rip'
+_SCHEMA_XML = 'io.github.gnostiko.ready2rip.gschema.xml'
 
 # attr → (gschema-key, kind) — single map for SettingsStore.update().
 SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {

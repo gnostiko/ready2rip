@@ -20,7 +20,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-APP_ID="org.ready2rip.Ready2Rip"
+APP_ID="io.github.gnostiko.ready2rip"
 APP_NAME="ready2rip"
 VERSION="$(grep -E "version: '" meson.build | head -1 | sed -E "s/.*version: '([^']+)'.*/\1/")"
 ARCH="$(uname -m)"
@@ -828,10 +828,10 @@ fi
 # Desktop entry + icon
 # ---------------------------------------------------------------------------
 echo "==> desktop entry and icon"
-install -D -m644 "${ROOT}/appimage/org.ready2rip.Ready2Rip.desktop" \
+install -D -m644 "${ROOT}/appimage/io.github.gnostiko.ready2rip.desktop" \
   "${APPDIR}/${APP_ID}.desktop"
 sed -i 's/^Exec=.*/Exec=ready2rip/' "${APPDIR}/${APP_ID}.desktop"
-install -D -m644 "${ROOT}/appimage/org.ready2rip.Ready2Rip.desktop" \
+install -D -m644 "${ROOT}/appimage/io.github.gnostiko.ready2rip.desktop" \
   "${APPDIR}/usr/share/applications/${APP_ID}.desktop"
 sed -i 's/^Exec=.*/Exec=ready2rip/' \
   "${APPDIR}/usr/share/applications/${APP_ID}.desktop"
@@ -963,7 +963,7 @@ fi
 
 # linuxdeploy may overwrite AppRun / desktop and add more libs without SONAME links
 install -D -m755 "${ROOT}/appimage/AppRun.in" "${APPDIR}/AppRun"
-cp -f "${ROOT}/appimage/org.ready2rip.Ready2Rip.desktop" "${APPDIR}/${APP_ID}.desktop"
+cp -f "${ROOT}/appimage/io.github.gnostiko.ready2rip.desktop" "${APPDIR}/${APP_ID}.desktop"
 sed -i 's/^Exec=.*/Exec=ready2rip/' "${APPDIR}/${APP_ID}.desktop"
 cp -f "${ROOT}/data/icons/hicolor/256x256/apps/${APP_ID}.png" "${APPDIR}/${APP_ID}.png"
 cp -f "${ROOT}/data/icons/hicolor/scalable/apps/${APP_ID}.svg" "${APPDIR}/${APP_ID}.svg"

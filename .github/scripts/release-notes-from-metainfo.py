@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-METAINFO = ROOT / 'data' / 'org.ready2rip.Ready2Rip.metainfo.xml.in'
+METAINFO = ROOT / 'data' / 'io.github.gnostiko.ready2rip.metainfo.xml.in'
 
 _RELEASE_P = re.compile(
     r'<release\b[^>]*>\s*<description>\s*<p>\s*(.*?)\s*</p>',
