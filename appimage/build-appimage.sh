@@ -10,7 +10,7 @@
 # Build-host requirements:
 #   python3 (>=3.11), pip, meson, ninja, gcc, curl
 #   PyGObject + GTK 4 + libadwaita (bundled into the image)
-#   cdparanoia or cd-paranoia, flac, lame, ffmpeg (recommended; bundled)
+#   cd-paranoia (libcdio-paranoia), flac, lame, ffmpeg (recommended; bundled)
 #
 # Preferred build host: Ubuntu 26.04 (glibc 2.43). Set GNOME_PREFIX to a prefix
 # from appimage/build-gnome-prefix.sh so GLib/GTK/Adw stay pinned and portable.
@@ -682,14 +682,12 @@ done
 # Full stdlib — without this the AppImage only runs on hosts with the same Python.
 bundle_python_stdlib
 
-# Optical / encode tools
-if command -v cdparanoia >/dev/null 2>&1; then
-  copy_bin_with_libs "$(command -v cdparanoia)" cdparanoia
-elif command -v cd-paranoia >/dev/null 2>&1; then
+# Optical / encode tools — libcdio-paranoia only (not classic Xiph cdparanoia).
+if command -v cd-paranoia >/dev/null 2>&1; then
   copy_bin_with_libs "$(command -v cd-paranoia)" cd-paranoia
   ln -sfn cd-paranoia "${APPDIR}/usr/bin/cdparanoia"
 else
-  echo "error: cdparanoia/cd-paranoia required on build host for a working AppImage" >&2
+  echo "error: cd-paranoia (libcdio-paranoia) required on build host for a working AppImage" >&2
   exit 1
 fi
 
@@ -926,7 +924,7 @@ run_linuxdeploy() {
     --verbosity=2
     --appdir="$APPDIR"
     --executable="${APPDIR}/usr/bin/python3"
-    --executable="${APPDIR}/usr/bin/cdparanoia"
+    --executable="${APPDIR}/usr/bin/cd-paranoia"
     --executable="${APPDIR}/usr/bin/flac"
     --desktop-file="${APPDIR}/usr/share/applications/${APP_ID}.desktop"
     --icon-file="${APPDIR}/${APP_ID}.png"
@@ -1038,10 +1036,10 @@ import ready2rip.main  # noqa: F401
 from ready2rip.util import find_cdparanoia
 
 cp = find_cdparanoia()
-assert cp, "cdparanoia not found on PATH inside AppDir"
+assert cp, "cd-paranoia (libcdio-paranoia) not found on PATH inside AppDir"
 # Prefer bundled binary
 assert "AppDir" in cp or "build-appimage" in cp or cp.startswith("/tmp"), cp
-print("ok: Gtk/Adw/mutagen/ready2rip/cdparanoia", cp, file=sys.stderr)
+print("ok: Gtk/Adw/mutagen/ready2rip/cd-paranoia", cp, file=sys.stderr)
 print("ok: stdlib", stdlib, file=sys.stderr)
 
 # TLS: bundled OpenSSL must find a CA bundle (usr/lib/ssl/cert.pem).

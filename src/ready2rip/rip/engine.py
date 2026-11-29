@@ -122,7 +122,7 @@ class RipEngine(
         if find_cdparanoia() is None:
             return RipResult(
                 success=False,
-                error='cdparanoia not found (install libcdio-paranoia / cd-paranoia)',
+                error='cd-paranoia not found (install libcdio-paranoia)',
             )
 
         try:

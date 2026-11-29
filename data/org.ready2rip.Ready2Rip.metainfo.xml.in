@@ -9,7 +9,7 @@
   <description>
     <p>
       Ready2Rip is a secure CD ripper for Linux. Built as a modern GNOME app, it
-      focuses on careful archival extraction with full cdparanoia (test &amp;
+      focuses on careful archival extraction with libcdio-paranoia (test &amp;
       copy, retries, and drive calibration), then verifies results with
       AccurateRip.
     </p>
@@ -27,6 +27,14 @@
   </developer>
   <releases>
     <release version="@APPLICATION_VERSION@" date="2026-11-29">
+      <description>
+        <p>
+          0.5.3: Require libcdio-paranoia (cd-paranoia); center Verify
+          icons in the track strip column.
+        </p>
+      </description>
+    </release>
+    <release version="0.5.2" date="2026-11-29">
       <description>
         <p>
           0.5.2: Align Verify check/X with the Verify column caption.

@@ -9,7 +9,7 @@ priority: optional
 maintainer: gnostiko <https://github.com/gnostiko/ready2rip>
 description: |
   Secure CD ripper for Linux.
-  Full cdparanoia extraction with AccurateRip verification,
+  Full libcdio-paranoia extraction with AccurateRip verification,
   MusicBrainz metadata, and modern tagging (GTK 4 / libadwaita).
 vendor: gnostiko
 homepage: https://github.com/gnostiko/ready2rip
@@ -30,7 +30,7 @@ overrides:
       - gir1.2-adw-1
       - python3-mutagen
       - python3-pil
-      - cdparanoia
+      - cd-paranoia
       - flac
       - lame
       - ffmpeg
@@ -43,7 +43,7 @@ overrides:
       - libadwaita
       - python3-mutagen
       - python3-pillow
-      - cdparanoia
+      - libcdio-paranoia
       - flac
       - lame
       - ffmpeg

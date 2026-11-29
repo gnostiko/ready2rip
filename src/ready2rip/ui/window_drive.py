@@ -352,10 +352,10 @@ class DriveMonitorMixin:
                 if find_cdparanoia() is None:
                     self.status_page.set_title('cd-paranoia required')
                     self.status_page.set_description(
-                        'A disc is in the drive, but no paranoia binary was found.\n'
-                        'Prefer libcdio-paranoia (Debian/Ubuntu: sudo apt install '
-                        'cd-paranoia). Classic cdparanoia also works. '
-                        'Then re-insert the disc or reopen Ready2Rip.'
+                        'A disc is in the drive, but libcdio-paranoia was not found.\n'
+                        'Install it (Debian/Ubuntu: sudo apt install cd-paranoia; '
+                        'Fedora: sudo dnf install libcdio-paranoia), then '
+                        're-insert the disc or reopen Ready2Rip.'
                     )
                 else:
                     self.status_page.set_title('No audio CD detected')

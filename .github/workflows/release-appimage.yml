@@ -114,7 +114,7 @@ jobs:
             desktop-file-utils \
             gnupg \
             zsync \
-            cdparanoia \
+            cd-paranoia \
             flac \
             lame \
             ffmpeg \
@@ -182,7 +182,7 @@ jobs:
           set -euo pipefail
           echo "runner arch=$(uname -m) expected=${{ matrix.arch }}"
           test "$(uname -m)" = "${{ matrix.arch }}"
-          for t in python3 meson ninja gcc curl cdparanoia flac lame ffmpeg opusenc zsyncmake gpg; do
+          for t in python3 meson ninja gcc curl cd-paranoia flac lame ffmpeg opusenc zsyncmake gpg; do
             command -v "$t"
           done
           python3 --version

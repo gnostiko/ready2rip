@@ -117,7 +117,7 @@ class Application(Adw.Application):
             copyright='© 2026 gnostiko',
             license_type=Gtk.License.GPL_3_0,
             comments=(
-                'Secure CD ripper for Linux. Ready2Rip uses full cdparanoia, '
+                'Secure CD ripper for Linux. Ready2Rip uses libcdio-paranoia, '
                 'secure extraction, test and copy, cache defeat, AccurateRip, '
                 'MusicBrainz metadata, ReplayGain, and album artwork.'
             ),
