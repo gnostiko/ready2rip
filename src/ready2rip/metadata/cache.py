@@ -137,6 +137,9 @@ def _prior_artwork_meta(prior: dict, root: Path) -> dict:
 def accuraterip_to_dicts(results: list[AccurateRipResult]) -> list[dict]:
     out: list[dict] = []
     for r in results:
+        if r.local:
+            # Mid-rip local OK/fail icons are not AccurateRip — never persist.
+            continue
         out.append(
             {
                 'track_number': int(r.track_number),

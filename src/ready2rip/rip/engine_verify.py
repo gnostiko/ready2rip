@@ -56,10 +56,23 @@ class VerifyMixin:
         rip_log: RipLog | None,
         report: Callable[[RipState, float, str], None],
     ) -> None:
-        """TOC-split a continuous image WAV and run AccurateRip per track."""
-        if ar_verifier is None:
-            return
+        """TOC-split a continuous image WAV; AccurateRip and/or local Verify icons."""
         if not disc.tracks:
+            return
+        # AccurateRip off: still emit local OK per track once the image is readable.
+        if ar_verifier is None:
+            report(RipState.VERIFYING, 0.72, 'Confirming disc image tracks…')
+            for track in disc.tracks:
+                if self._cancelled:
+                    break
+                ar = local_verify_ok(track.number, message='Image track ripped OK')
+                report(
+                    RipState.VERIFYING,
+                    0.75,
+                    ar.message,
+                    track_number=track.number,
+                    verify_result=ar,
+                )
             return
 
         report(RipState.VERIFYING, 0.70, 'Opening disc image for verification…')
@@ -79,6 +92,19 @@ class VerifyMixin:
                 ar_results=ar_results,
                 rip_log=rip_log,
             )
+            for track in disc.tracks:
+                ar = AccurateRipResult(
+                    track.number,
+                    AccurateRipConfidence.ERROR,
+                    message=msg,
+                )
+                report(
+                    RipState.VERIFYING,
+                    0.72,
+                    msg,
+                    track_number=track.number,
+                    verify_result=ar,
+                )
             return
 
         mode_label = f'{extract_mode} (copy image)'
@@ -130,15 +156,21 @@ class VerifyMixin:
                         log_entry.status = 'ERROR'
                         log_entry.had_errors = True
                         log_entry.notes.append(msg)
-                    if ar_verifier is not None:
-                        ar = AccurateRipResult(
-                            track.number,
-                            AccurateRipConfidence.ERROR,
-                            message=msg,
-                        )
-                        ar_results.append(ar)
-                        if log_entry is not None:
-                            log_entry.accuraterip = ar
+                    ar = AccurateRipResult(
+                        track.number,
+                        AccurateRipConfidence.ERROR,
+                        message=msg,
+                    )
+                    ar_results.append(ar)
+                    if log_entry is not None:
+                        log_entry.accuraterip = ar
+                    report(
+                        RipState.VERIFYING,
+                        frac,
+                        msg,
+                        track_number=track.number,
+                        verify_result=ar,
+                    )
                     continue
                 if expected and len(pcm) < expected:
                     msg = (
@@ -157,12 +189,18 @@ class VerifyMixin:
                     if _crc:
                         log_entry.copy_crc = _crc
 
-                if ar_verifier is not None:
-                    ar = ar_verifier.verify_pcm(pcm, track.number)
-                    ar_results.append(ar)
-                    notes.append(f'Track {track.number} AR: {ar.message}')
-                    if log_entry is not None:
-                        log_entry.accuraterip = ar
+                ar = ar_verifier.verify_pcm(pcm, track.number)
+                ar_results.append(ar)
+                notes.append(f'Track {track.number} AR: {ar.message}')
+                if log_entry is not None:
+                    log_entry.accuraterip = ar
+                report(
+                    RipState.VERIFYING,
+                    frac,
+                    ar.message,
+                    track_number=track.number,
+                    verify_result=ar,
+                )
 
     def _reverify_existing_track(
         self,
@@ -374,4 +412,5 @@ class VerifyMixin:
                 sub=0.85,
                 message=ar.message,
                 total_units=total_units,
+                verify_result=ar,
             )

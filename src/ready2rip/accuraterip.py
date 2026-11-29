@@ -42,6 +42,41 @@ class AccurateRipResult:
     crc_v2: str = ''
     matched_version: str = ''  # 'v1' | 'v2' | ''
     message: str = ''
+    # True for mid-rip local OK/fail icons (not AccurateRip DB); never cache.
+    local: bool = False
+
+
+def local_verify_ok(track_number: int, message: str = 'Track ripped OK') -> AccurateRipResult:
+    """Synthetic green Verify mark when AccurateRip is off."""
+    return AccurateRipResult(
+        track_number=track_number,
+        confidence=AccurateRipConfidence.MATCH,
+        message=message,
+        local=True,
+    )
+
+
+def local_verify_fail(track_number: int, message: str) -> AccurateRipResult:
+    """Synthetic red Verify mark when a track extract fails without AccurateRip."""
+    return AccurateRipResult(
+        track_number=track_number,
+        confidence=AccurateRipConfidence.ERROR,
+        message=message or 'Track rip failed',
+        local=True,
+    )
+
+
+def upsert_verify_display(
+    display: dict[int, AccurateRipResult],
+    result: AccurateRipResult,
+) -> None:
+    """Replace or insert one track's Verify mark (mid-rip or finish)."""
+    display[int(result.track_number)] = result
+
+
+def non_local_accuraterip(results: list[AccurateRipResult]) -> list[AccurateRipResult]:
+    """AccurateRip DB results only — exclude synthetic local Verify icons."""
+    return [r for r in results if not r.local]
 
 
 @dataclass

@@ -41,6 +41,8 @@ class CopyImageMixin:
             message: str,
             *,
             nudge: bool = False,
+            track_number: int = 0,
+            verify_result: AccurateRipResult | None = None,
         ) -> None:
             """Whole-image progress: measured *frac*, with nudge creep to 0.99."""
             nonlocal last_overall
@@ -55,12 +57,14 @@ class CopyImageMixin:
                     overall = measured
                 last_overall = max(last_overall, min(1.0, overall))
                 fraction = last_overall
+            tn = int(verify_result.track_number) if verify_result is not None else int(track_number)
             on_progress(
                 RipProgress(
-                    track_number=0,
+                    track_number=tn,
                     state=state,
                     fraction=fraction,
                     message=message,
+                    verify_result=verify_result,
                 )
             )
 
@@ -545,19 +549,19 @@ class CopyImageMixin:
                         )
                     report(RipState.VERIFYING, 0.68, ar_status)
 
-                if ar_verifier is not None:
-                    self._verify_image_databases(
-                        use_wav,
-                        disc,
-                        file_start=file_start,
-                        extract_mode=mode,
-                        image_stats=img_stats,
-                        ar_verifier=ar_verifier,
-                        ar_results=ar_results,
-                        notes=notes,
-                        rip_log=rip_log,
-                        report=report,
-                    )
+                # Always run: AccurateRip when enabled, else local Verify icons.
+                self._verify_image_databases(
+                    use_wav,
+                    disc,
+                    file_start=file_start,
+                    extract_mode=mode,
+                    image_stats=img_stats,
+                    ar_verifier=ar_verifier,
+                    ar_results=ar_results,
+                    notes=notes,
+                    rip_log=rip_log,
+                    report=report,
+                )
 
                 if self._cancelled:
                     return finish_result(

@@ -58,6 +58,8 @@ class RipProgress:
     state: RipState
     fraction: float = 0.0  # overall 0..1
     message: str = ''
+    # Optional per-track Verify icon update (AccurateRip or local rip OK/fail).
+    verify_result: AccurateRipResult | None = None
 
 
 @dataclass

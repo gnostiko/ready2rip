@@ -230,6 +230,13 @@ class RipActionsMixin:
         self._ripping = True
         self._rip_started_at = time.monotonic()
         self._rip_engine = RipEngine()
+        # Clear cached Verify marks so prior rip icons do not lie mid-rip.
+        with self._progress_queue_lock:
+            self._pending_verify = {}
+        self._verify_display = {}
+        self._accuraterip_results = []
+        self._accuraterip_offset = None
+        self._apply_verify_results_to_rows(ar_results=[])
         self._set_ripping_ui(True)
         fmt = (job.encode_format or 'flac').upper()
         n = len(job.track_numbers)
@@ -490,8 +497,11 @@ class RipActionsMixin:
             self._set_rip_sensitive(self._disc is not None and bool(self._disc.tracks))
 
     def _queue_rip_progress(self, progress: RipProgress) -> None:
-        """Coalesce extract/encode progress onto the next GTK idle."""
+        """Coalesce banner progress; queue every verify_result (never drop)."""
         with self._progress_queue_lock:
+            vr = progress.verify_result
+            if vr is not None:
+                self._pending_verify[int(vr.track_number)] = vr
             self._pending_progress = progress
             if self._progress_idle_id is not None:
                 return
@@ -506,9 +516,30 @@ class RipActionsMixin:
             self._progress_idle_id = None
             progress = self._pending_progress
             self._pending_progress = None
+            pending_verify = self._pending_verify
+            self._pending_verify = {}
+        if pending_verify:
+            self._ingest_verify_results(list(pending_verify.values()))
         if progress is not None:
             self._on_rip_progress(progress)
         return GLib.SOURCE_REMOVE
+
+    def _ingest_verify_results(self, results: list) -> None:
+        """Upsert mid-rip Verify icons; cache only real AccurateRip rows."""
+        if not results:
+            return
+        from ready2rip.accuraterip import upsert_verify_display
+
+        for vr in results:
+            upsert_verify_display(self._verify_display, vr)
+            if not vr.local:
+                by_tn = {int(r.track_number): r for r in self._accuraterip_results}
+                by_tn[int(vr.track_number)] = vr
+                self._accuraterip_results = [by_tn[k] for k in sorted(by_tn)]
+                self._accuraterip_offset = int(self.store.get().drive_sample_offset)
+        self._apply_verify_results_to_rows(
+            ar_results=list(self._verify_display.values())
+        )
 
     def _on_rip_progress(self, progress: RipProgress) -> None:
         if not self._ripping:
@@ -521,8 +552,32 @@ class RipActionsMixin:
                 self._update_overread_row()
         elif (fallback := _RIP_STATUS_FALLBACK.get(progress.state)) is not None:
             self.rip_status_label.set_label(fallback)
+        # verify_result is applied in _flush_rip_progress via _pending_verify.
+
+    def _sync_verify_after_rip(self, result: RipResult) -> None:
+        """Finish/cancel: merge AccurateRip into display; never cache local icons."""
+        from ready2rip.accuraterip import non_local_accuraterip, upsert_verify_display
+
+        real_ar = non_local_accuraterip(list(result.accuraterip or []))
+        if real_ar:
+            self._accuraterip_results = real_ar
+            self._accuraterip_offset = int(self.store.get().drive_sample_offset)
+            for r in real_ar:
+                upsert_verify_display(self._verify_display, r)
+        else:
+            # Keep mid-rip icons (local or partial AR); never persist local marks.
+            self._accuraterip_results = []
+            self._accuraterip_offset = None
+        self._apply_verify_results_to_rows(
+            ar_results=list(self._verify_display.values())
+        )
+        self._schedule_cache_save()
 
     def _on_rip_finished(self, result: RipResult) -> None:
+        # Drain any verify icons still queued behind banner coalescing.
+        if self._progress_idle_id is not None:
+            GLib.source_remove(self._progress_idle_id)
+            self._flush_rip_progress()
         self._ripping = False
         self._rip_engine = None
         self._rip_started_at = 0.0
@@ -535,6 +590,7 @@ class RipActionsMixin:
         self._set_ripping_ui(False)
 
         if result.cancelled:
+            self._sync_verify_after_rip(result)
             self.rip_title_label.set_label('Ripping disc')
             self.rip_status_label.set_label('Rip cancelled')
             self._set_progress_fraction(0.0)
@@ -544,13 +600,7 @@ class RipActionsMixin:
             return
 
         # Per-track AR rows matter most on archival fail; persist for reinsert.
-        # Always refresh icons so a rip without AR clears stale Verify marks.
-        self._accuraterip_results = list(result.accuraterip or [])
-        self._accuraterip_offset = (
-            int(self.store.get().drive_sample_offset) if self._accuraterip_results else None
-        )
-        self._apply_verify_results_to_rows(ar_results=self._accuraterip_results)
-        self._schedule_cache_save()
+        self._sync_verify_after_rip(result)
 
         n = len(result.output_files)
         if not result.success:

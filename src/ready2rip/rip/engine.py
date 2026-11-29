@@ -230,12 +230,14 @@ class RipEngine(
             message: str = '',
             total_units: float | None = None,
             nudge: bool = False,
+            verify_result: AccurateRipResult | None = None,
         ) -> None:
             """Map within-unit *sub* into whole-rip fill; keep status live.
 
             *total_units* is accepted for call-site compatibility; weights from
             sector counts drive the fraction. *nudge* heartbeats ease the fill
             toward the current unit end during blocking CRC / verify / encode.
+            *verify_result* paints the Verify column for that track (never nudged).
             """
             nonlocal last_overall, last_emit_at, last_emit_message, last_emit_fraction
             if on_progress is None:
@@ -256,6 +258,7 @@ class RipEngine(
             now = time.monotonic()
             if (
                 nudge
+                and verify_result is None
                 and message == last_emit_message
                 and abs(fraction - last_emit_fraction) < 0.0015
                 and (now - last_emit_at) < 0.12
@@ -270,6 +273,7 @@ class RipEngine(
                     state=state,
                     fraction=fraction,
                     message=message,
+                    verify_result=verify_result,
                 )
             )
 

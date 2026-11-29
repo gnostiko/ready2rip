@@ -29,6 +29,15 @@
     <release version="@APPLICATION_VERSION@" date="2026-11-29">
       <description>
         <p>
+          0.5.1: Show Verify icons mid-rip as each track finishes
+          (AccurateRip when enabled, local OK/fail when not), including
+          Copy Image.
+        </p>
+      </description>
+    </release>
+    <release version="0.5.0" date="2026-11-29">
+      <description>
+        <p>
           0.5.0: Ready2Rip branding; track strip with Verify/Time and
           Detailed credits chevron; Album Style; artwork height matches
           Album; progress fill from theme or album art; metadata cache

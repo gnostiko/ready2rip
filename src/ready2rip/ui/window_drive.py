@@ -230,6 +230,7 @@ class DriveMonitorMixin:
         self._album = None
         self._accuraterip_results = []
         self._accuraterip_offset = None
+        self._verify_display = {}
         self._clear_artwork()
         self.stack.set_visible_child_name('empty')
         self._set_rip_sensitive(False)
@@ -332,6 +333,7 @@ class DriveMonitorMixin:
         self._ids = None
         self._accuraterip_results = []
         self._accuraterip_offset = None
+        self._verify_display = {}
         self._clear_artwork()
 
         if info is None or not info.tracks:
@@ -394,6 +396,7 @@ class DriveMonitorMixin:
         # Restore Verify icons when AR was saved with the same drive offset.
         self._accuraterip_results = []
         self._accuraterip_offset = None
+        self._verify_display = {}
         offset_now = int(settings.drive_sample_offset)
         if (
             cached.accuraterip
@@ -402,6 +405,9 @@ class DriveMonitorMixin:
         ):
             self._accuraterip_results = list(cached.accuraterip)
             self._accuraterip_offset = offset_now
+            self._verify_display = {
+                int(r.track_number): r for r in self._accuraterip_results
+            }
             self._apply_verify_results_to_rows(ar_results=self._accuraterip_results)
 
         if cached_art is not None:

@@ -641,6 +641,17 @@ class ExtractMixin:
                         notes.append(f'Skipped track {track_no} (exists; re-verified from file)')
                         if log_entry is not None:
                             log_entry.status = 'skipped (exists, re-verified)'
+                    # AR re-verify already reported; local path needs an icon here.
+                    skip_verify = None
+                    if re_ok and ar_verifier is None:
+                        skip_verify = local_verify_ok(
+                            track_no, message=f'Track {track_no} already present'
+                        )
+                    elif not re_ok:
+                        skip_verify = local_verify_fail(
+                            track_no,
+                            f'Track {track_no} exists but was not re-verified',
+                        )
                     report(
                         track_no,
                         RipState.DONE,
@@ -651,6 +662,7 @@ class ExtractMixin:
                             + ('; re-verified)' if re_ok else '; unverified)')
                         ),
                         total_units=total_units,
+                        verify_result=skip_verify,
                     )
                     continue
 
@@ -681,15 +693,21 @@ class ExtractMixin:
                     )
                     if not accept_burst:
                         finish_pending(abandon=True)
-                        raise _CrcMismatch(
-                            track_no,
-                            extracted.error
-                            or (
-                                f'Test & copy CRC mismatch on track {track_no} '
-                                f'(secure retries exhausted; enable Burst '
-                                f'Fallback to allow insecure recovery)'
-                            ),
+                        fail_msg = extracted.error or (
+                            f'Test & copy CRC mismatch on track {track_no} '
+                            f'(secure retries exhausted; enable Burst '
+                            f'Fallback to allow insecure recovery)'
                         )
+                        report(
+                            track_no,
+                            RipState.DONE,
+                            index=idx,
+                            sub=1.0,
+                            message=fail_msg,
+                            total_units=total_units,
+                            verify_result=local_verify_fail(track_no, fail_msg),
+                        )
+                        raise _CrcMismatch(track_no, fail_msg)
 
                 if extracted.mode == 'burst' and track_no not in burst_tracks:
                     burst_tracks.append(track_no)
@@ -726,6 +744,18 @@ class ExtractMixin:
                         report=report,
                     )
 
+                # Local green when AR is off; re-attach AR on DONE so coalescing
+                # cannot drop the VERIFYING verify_result mid-rip.
+                done_verify = None
+                if ar_verifier is None:
+                    done_verify = local_verify_ok(
+                        track_no, message=f'Track {track_no} ripped OK'
+                    )
+                else:
+                    for r in reversed(ar_results):
+                        if int(r.track_number) == int(track_no):
+                            done_verify = r
+                            break
                 report(
                     track_no,
                     RipState.DONE,
@@ -733,6 +763,7 @@ class ExtractMixin:
                     sub=1.0,
                     message=f'Ripped track {track_no}',
                     total_units=total_units,
+                    verify_result=done_verify,
                 )
 
                 if self._cancelled:

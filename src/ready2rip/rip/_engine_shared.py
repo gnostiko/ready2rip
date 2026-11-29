@@ -24,6 +24,8 @@ from ready2rip.accuraterip import (
     AccurateRipConfidence,
     AccurateRipResult,
     AccurateRipVerifier,
+    local_verify_fail,
+    local_verify_ok,
 )
 from ready2rip.artwork.fetch import ArtworkFetcher, ArtworkImage
 from ready2rip.disc.cache import flush_drive_cache

@@ -228,6 +228,8 @@ class Ready2RipWindow(
         # Last AccurateRip results for this disc (persisted in metadata cache).
         self._accuraterip_results: list = []
         self._accuraterip_offset: int | None = None
+        # Mid-rip Verify icons (AR and/or local); may include synthetic local marks.
+        self._verify_display: dict = {}
         self._art_generation = 0
         self._lyrics_generation = 0
         self._ripping = False
@@ -251,6 +253,8 @@ class Ready2RipWindow(
         self._poll_generation = 0
         self._poll_in_flight = False
         self._pending_progress: RipProgress | None = None
+        # Verify icons coalesce separately so banner progress cannot drop them.
+        self._pending_verify: dict = {}
         self._progress_idle_id: int | None = None
         self._progress_queue_lock = threading.Lock()
         self._banner_shown = 0.0
@@ -2187,6 +2191,10 @@ class Ready2RipWindow(
 
     def _reapply_verify_icons(self) -> None:
         """Re-paint track Verify icons after a list rebuild (or clear them)."""
+        display = getattr(self, '_verify_display', None) or {}
+        if display:
+            self._apply_verify_results_to_rows(ar_results=list(display.values()))
+            return
         ar = list(getattr(self, '_accuraterip_results', []) or [])
         self._apply_verify_results_to_rows(ar_results=ar)
 
