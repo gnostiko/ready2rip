@@ -29,6 +29,13 @@
     <release version="@APPLICATION_VERSION@" date="2026-11-29">
       <description>
         <p>
+          0.5.2: Align Verify check/X with the Verify column caption.
+        </p>
+      </description>
+    </release>
+    <release version="0.5.1" date="2026-11-29">
+      <description>
+        <p>
           0.5.1: Show Verify icons mid-rip as each track finishes
           (AccurateRip when enabled, local OK/fail when not), including
           Copy Image.

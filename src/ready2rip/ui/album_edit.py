@@ -336,9 +336,10 @@ def make_track_column_header(
     meta.set_valign(Gtk.Align.BASELINE)
     meta.set_baseline_position(Gtk.BaselinePosition.CENTER)
 
-    status_h = track_caption('Verify', 'ready2rip-track-status', xalign=0.5)
+    # START like Title/Artist so the check/X left edge matches "Verify".
+    status_h = track_caption('Verify', 'ready2rip-track-status', xalign=0.0)
     status_h.set_tooltip_text('AccurateRip result after a rip')
-    status_h.set_halign(Gtk.Align.CENTER)
+    status_h.set_halign(Gtk.Align.START)
     window._track_status_size.add_widget(status_h)
     meta.append(status_h)
 
@@ -453,17 +454,17 @@ def make_track_edit_row(
     trailing.set_valign(Gtk.Align.BASELINE)
     trailing.set_baseline_position(Gtk.BaselinePosition.CENTER)
 
-    # Fixed-width slot so Verify keeps space for check/X before results appear.
+    # Fixed-width slot; icon START-aligned under the Verify caption.
     status_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
     status_slot.add_css_class('ready2rip-track-status')
-    status_slot.set_halign(Gtk.Align.CENTER)
+    status_slot.set_halign(Gtk.Align.START)
     status_slot.set_valign(Gtk.Align.BASELINE)
     status_slot.set_hexpand(False)
     status = Gtk.Image()
     status.add_css_class('ready2rip-track-status-icon')
     status.set_pixel_size(16)
     status.set_valign(Gtk.Align.CENTER)
-    status.set_halign(Gtk.Align.CENTER)
+    status.set_halign(Gtk.Align.START)
     status.set_visible(False)
     status_slot.append(status)
     window._track_status_size.add_widget(status_slot)
