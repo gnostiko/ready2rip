@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Application CSS for the main window (cover, tracks, progress)."""
+"""Application CSS for the main window (cover, tracks, progress).
+
+``banner_fill_css`` / ``window_css`` stay gi-free so unit CI can import them.
+``install_window_styles`` loads Gtk only when applying CSS to a display.
+"""
 
 from __future__ import annotations
 
-import gi
+from typing import TYPE_CHECKING, Any
 
-gi.require_version('Gtk', '4.0')
-
-from gi.repository import Gtk
+if TYPE_CHECKING:
+    from gi.repository import Gtk
 
 # Adwaita ease-out cubic.
 _EASE = 'cubic-bezier(0.33, 1, 0.68, 1)'
@@ -213,7 +216,7 @@ def banner_fill_css(
 """
 
 
-_window_provider: Gtk.CssProvider | None = None
+_window_provider: Any | None = None
 
 
 def install_window_styles(display: Gtk.Display) -> Gtk.CssProvider:
@@ -221,6 +224,12 @@ def install_window_styles(display: Gtk.Display) -> Gtk.CssProvider:
     global _window_provider
     if _window_provider is not None:
         return _window_provider
+
+    import gi
+
+    gi.require_version('Gtk', '4.0')
+    from gi.repository import Gtk
+
     provider = Gtk.CssProvider()
     provider.load_from_string(window_css())
     Gtk.StyleContext.add_provider_for_display(
