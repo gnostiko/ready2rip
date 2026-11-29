@@ -58,9 +58,7 @@ class EncodeMixin:
             s_ext = self.EXTENSIONS.get(formats[1], '')
             ext_clash = bool(p_ext) and p_ext == s_ext
         multi = (
-            len(formats) > 1
-            and not use_custom_also
-            and (layout == 'format_subdir' or ext_clash)
+            len(formats) > 1 and not use_custom_also and (layout == 'format_subdir' or ext_clash)
         )
         primary_base = Path(job.output_directory).expanduser().resolve()
         dests: list[EncodeDest] = []
@@ -230,11 +228,7 @@ class EncodeMixin:
 
         # Parallel primary + also-encode (read-only wav_path; tag serially after).
         if len(compressed) > 1:
-            label = (
-                f'Encoding track {track_number}…'
-                if track_number > 0
-                else 'Encoding…'
-            )
+            label = f'Encoding track {track_number}…' if track_number > 0 else 'Encoding…'
 
             def _enc_tick() -> None:
                 if on_activity is not None:
@@ -243,10 +237,7 @@ class EncodeMixin:
             with ProgressPulse(_enc_tick):
                 workers = min(len(compressed), 2)
                 with ThreadPoolExecutor(max_workers=workers) as pool:
-                    futs = {
-                        pool.submit(_run_encode, d): (i, d)
-                        for i, d in enumerate(compressed)
-                    }
+                    futs = {pool.submit(_run_encode, d): (i, d) for i, d in enumerate(compressed)}
                     try:
                         for fut in as_completed(futs):
                             if self._cancelled:
@@ -313,6 +304,7 @@ class EncodeMixin:
                 encoder=encoder_tag_for_format(dest.format),
                 encoded_by=(ripper_tag_value() if job.add_ripper_tag else None),
                 embed_lyrics=write_lyrics_tags,
+                rich_credits=bool(job.rich_credits),
             )
             if write_lyrics_files and track_number > 0 and job.album is not None:
                 write_lyrics_sidecar(
@@ -404,4 +396,3 @@ class EncodeMixin:
 
         if not out_path.is_file() or out_path.stat().st_size < 100:
             raise RuntimeError(f'Encoder produced no output: {out_path}')
-

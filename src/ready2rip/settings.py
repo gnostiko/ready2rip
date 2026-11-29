@@ -32,6 +32,7 @@ from ready2rip.settings_defs import (
     DEFAULT_ARTWORK_MAX_SIZE,
     DEFAULT_EXISTING_FILES_POLICY,
     DEFAULT_LYRICS_SAVE_MODE,
+    DEFAULT_PROGRESS_FILL,
     DEFAULT_RIP_MODE,
     ENCODER_IDS,
     ENCODERS,
@@ -43,6 +44,8 @@ from ready2rip.settings_defs import (
     MP3_QUALITIES,
     MP3_QUALITY_IDS,
     OPUS_BITRATES,
+    PROGRESS_FILL_MODE_IDS,
+    PROGRESS_FILL_MODES,
     QAAC_QUALITIES,
     QAAC_QUALITY_IDS,
     RIP_MODE_IDS,
@@ -64,6 +67,7 @@ from ready2rip.settings_defs import (
     normalize_existing_files_policy,
     normalize_lyrics_save_mode,
     normalize_mp3_quality,
+    normalize_progress_fill,
     normalize_qaac_quality,
     normalize_rip_mode,
     normalize_wavpack_level,
@@ -96,6 +100,7 @@ __all__ = [
     'DEFAULT_ARTWORK_MAX_SIZE',
     'DEFAULT_EXISTING_FILES_POLICY',
     'DEFAULT_LYRICS_SAVE_MODE',
+    'DEFAULT_PROGRESS_FILL',
     'DEFAULT_RIP_MODE',
     'ENCODERS',
     'ENCODER_IDS',
@@ -107,6 +112,8 @@ __all__ = [
     'MP3_QUALITIES',
     'MP3_QUALITY_IDS',
     'OPUS_BITRATES',
+    'PROGRESS_FILL_MODES',
+    'PROGRESS_FILL_MODE_IDS',
     'QAAC_QUALITIES',
     'QAAC_QUALITY_IDS',
     'RIP_MODES',
@@ -134,6 +141,7 @@ __all__ = [
     'normalize_existing_files_policy',
     'normalize_lyrics_save_mode',
     'normalize_mp3_quality',
+    'normalize_progress_fill',
     'normalize_qaac_quality',
     'normalize_rip_mode',
     'normalize_wavpack_level',
@@ -181,7 +189,8 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'artwork_max_size': ('artwork-max-size', 'int'),
     'artwork_max_size_lossless': ('artwork-max-size-lossless', 'int'),
     'use_musicbrainz': ('use-musicbrainz', 'bool'),
-    'use_freedb': ('use-freedb', 'bool'),
+    'rich_credits': ('rich-credits', 'bool'),
+    'progress_fill': ('progress-fill', 'string'),
     'auto_lookup_metadata': ('auto-lookup-metadata', 'bool'),
     'filename_template': ('filename-template', 'string'),
     'album_folder_template': ('album-folder-template', 'string'),
@@ -337,7 +346,7 @@ class AppSettings:
     apply_replaygain: bool = True
     # iTunNORM Sound Check on iPod-compatible formats (MP3/M4A/AIFF/WAV).
     write_sound_check: bool = True
-    # Write ready2rip + version into Encoded by (Ripper tag).
+    # Write Ready2Rip + version into Encoded by (Ripper tag).
     # Encoder / ENCODER / TSSE / ©too always uses the codec tool + version.
     add_ripper_tag: bool = True
     # Fetch lyrics from LRCLIB after a successful album match.
@@ -358,7 +367,10 @@ class AppSettings:
     # Longest edge for embeds into lossless files (FLAC / WAV / AIFF).
     artwork_max_size_lossless: int = DEFAULT_ARTWORK_MAX_SIZE
     use_musicbrainz: bool = True
-    use_freedb: bool = True
+    # Import Work/movement/production/performers/ensemble/Style from MusicBrainz.
+    rich_credits: bool = True
+    # Rip banner fill: theme (Adwaita success) | album-art (cover accent wash).
+    progress_fill: str = DEFAULT_PROGRESS_FILL
     auto_lookup_metadata: bool = True
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
     # Multi-disc albums use {disc_folder} (CD1, CD2, …); track files stay 01…
@@ -521,6 +533,9 @@ def _normalize_string_setting(
     elif attr == 'lyrics_save_mode':
         value = normalize_lyrics_save_mode(value)
         current = replace(current, lyrics_save_mode=value)
+    elif attr == 'progress_fill':
+        value = normalize_progress_fill(value)
+        current = replace(current, progress_fill=value)
     elif attr == 'existing_files':
         value = normalize_existing_files_policy(value)
         current = replace(current, existing_files=value)
@@ -605,7 +620,10 @@ class SettingsStore:
                 ),
                 artwork_max_size_lossless=_load_artwork_max_size_lossless(s),
                 use_musicbrainz=s.get_boolean('use-musicbrainz'),
-                use_freedb=s.get_boolean('use-freedb'),
+                rich_credits=_get_bool(s, 'rich-credits', True),
+                progress_fill=normalize_progress_fill(
+                    _get_string(s, 'progress-fill', DEFAULT_PROGRESS_FILL)
+                ),
                 auto_lookup_metadata=s.get_boolean('auto-lookup-metadata'),
                 filename_template=migrate_filename_template(s.get_string('filename-template')),
                 album_folder_template=migrate_album_folder_template(
@@ -649,9 +667,7 @@ class SettingsStore:
             snap.output_directory = default_output_directory()
 
         # Keep derived extract flags aligned with rip_mode.
-        snap.rip_mode, snap.burst_mode, snap.test_and_copy = derive_extract_flags(
-            snap.rip_mode
-        )
+        snap.rip_mode, snap.burst_mode, snap.test_and_copy = derive_extract_flags(snap.rip_mode)
 
         # Persist migrated naming defaults / primary format when legacy.
         if s is not None:
@@ -731,15 +747,9 @@ class SettingsStore:
                 clean['rip_mode'] = 'archival'
         current = replace(self.get(), **clean)
         mode, burst, tac = derive_extract_flags(current.rip_mode)
-        current = replace(
-            current, rip_mode=mode, burst_mode=burst, test_and_copy=tac
-        )
+        current = replace(current, rip_mode=mode, burst_mode=burst, test_and_copy=tac)
         # Always persist the triad together when any extract setting changes.
-        if (
-            'rip_mode' in clean
-            or legacy_burst is not None
-            or legacy_tac is not None
-        ):
+        if 'rip_mode' in clean or legacy_burst is not None or legacy_tac is not None:
             clean = {
                 **clean,
                 'rip_mode': mode,

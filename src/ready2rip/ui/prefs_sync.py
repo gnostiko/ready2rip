@@ -19,6 +19,7 @@ from ready2rip.settings import (
     normalize_existing_files_policy,
     normalize_lyrics_save_mode,
 )
+from ready2rip.settings_defs import normalize_progress_fill
 from ready2rip.tags.artists import ARTIST_STYLES, normalize_artist_style
 from ready2rip.ui.prefs_common import block_handlers
 
@@ -63,7 +64,7 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
         (window._auto_rip_row, window._on_auto_rip_toggled),
         (window._auto_eject_row, window._on_auto_eject_toggled),
         (window._mb_row, window._on_mb_toggled),
-        (window._freedb_row, window._on_freedb_toggled),
+        (window._rich_credits_row, window._on_rich_credits_toggled),
         (window._auto_lookup_row, window._on_auto_lookup_toggled),
         (window._rg_row, window._on_rg_toggled),
         (window._sound_check_row, window._on_sound_check_toggled),
@@ -78,6 +79,7 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
         (window._art_caa_row, window._on_art_caa_toggled),
         (window._art_size_lossy_row, window._on_art_size_lossy_changed),
         (window._art_size_lossless_row, window._on_art_size_lossless_changed),
+        (window._progress_fill_row, window._on_progress_fill_changed),
     ]
     with block_handlers(handlers):
         window._output_row.set_text(settings.output_directory or default_out)
@@ -162,7 +164,7 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
         window._auto_eject_row.set_active(settings.auto_eject)
         window._set_feature_expander(window._auto_lookup_row, settings.auto_lookup_metadata)
         window._mb_row.set_active(settings.use_musicbrainz)
-        window._freedb_row.set_active(settings.use_freedb)
+        window._rich_credits_row.set_active(settings.rich_credits)
         window._sync_lookup_source_sensitivity(settings.auto_lookup_metadata)
         window._rg_row.set_active(settings.apply_replaygain)
         window._sound_check_row.set_active(settings.write_sound_check)
@@ -190,6 +192,16 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
             settings.artwork_max_size_lossless,
             values=window._art_size_values_lossless,
         )
+        window._select_combo(
+            window._progress_fill_row,
+            window._progress_fill_ids,
+            normalize_progress_fill(settings.progress_fill),
+        )
+        if hasattr(window, '_refresh_banner_art_color'):
+            window._refresh_banner_art_color()
+            window._banner_css_frac = -1.0
+            if hasattr(window, '_apply_banner_fill'):
+                window._apply_banner_fill()
 
     window._device = settings.device
     window._rebuild_drive_rows(
@@ -198,4 +210,3 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
     )
     if window._artwork is not None:
         window._prepare_embed_artwork()
-

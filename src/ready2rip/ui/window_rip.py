@@ -21,20 +21,17 @@ _RIP_STATUS_FALLBACK = {
 
 
 class RipActionsMixin:
-
     def _on_eject_clicked(self, *_args) -> None:
         if self._ripping:
             self._toast('Cannot eject while ripping')
             return
         self._eject_disc()
 
-
     def _on_rip_clicked(self, *_args) -> None:
         if self._ripping:
             self._request_cancel_rip()
             return
         self._start_rip()
-
 
     def _request_cancel_rip(self) -> None:
         """Stop the rip; confirm once it has been running a few seconds."""
@@ -68,7 +65,6 @@ class RipActionsMixin:
         dialog.connect('response', on_response)
         dialog.present(self)
 
-
     def _cancel_rip_now(self) -> None:
         """Request cancellation of the active rip (no confirm)."""
         if self._rip_engine is not None:
@@ -76,11 +72,9 @@ class RipActionsMixin:
         self.rip_title_label.set_label('Ripping disc')
         self.rip_status_label.set_label('Stopping extraction…')
 
-
     def _selected_track_numbers(self) -> list[int]:
         """Tracks with an active checkbox (empty when none are checked)."""
         return [num for num, check in sorted(self._track_checks.items()) if check.get_active()]
-
 
     def _start_rip(self) -> None:
         if self._disc is None or not self._disc.tracks:
@@ -107,7 +101,6 @@ class RipActionsMixin:
             return
 
         self._start_rip_after_offset_check()
-
 
     def _require_offset_calibration(self) -> None:
         """Block rip until the drive sample offset is calibrated."""
@@ -137,7 +130,6 @@ class RipActionsMixin:
 
         dialog.connect('response', on_response)
         dialog.present(self)
-
 
     def _start_rip_after_offset_check(self) -> None:
         settings = self.store.get()
@@ -206,7 +198,6 @@ class RipActionsMixin:
 
         self._begin_rip_job(job)
 
-
     def _confirm_overwrite_then_rip(self, job: RipJob, conflicts: list[Path]) -> None:
         """Ask before replacing existing outputs (Existing files → Ask)."""
         n = len(conflicts)
@@ -234,7 +225,6 @@ class RipActionsMixin:
 
         dialog.connect('response', on_response)
         dialog.present(self)
-
 
     def _begin_rip_job(self, job: RipJob) -> None:
         self._ripping = True
@@ -267,16 +257,13 @@ class RipActionsMixin:
 
         threading.Thread(target=worker, daemon=True).start()
 
-
     def _cancel_progress_hide(self) -> None:
         if self._progress_hide_id is not None:
             GLib.source_remove(self._progress_hide_id)
             self._progress_hide_id = None
 
-
     def _set_progress_fraction(self, fraction: float) -> None:
         self._set_banner_target(max(0.0, min(1.0, fraction)))
-
 
     def _show_progress_panel(self, *, title: str | None = None) -> None:
         self._cancel_progress_hide()
@@ -286,7 +273,6 @@ class RipActionsMixin:
         # without a pre-existing separator line sitting at the window edge.
         self.toolbar_view.set_reveal_bottom_bars(True)
         self.rip_revealer.set_reveal_child(True)
-
 
     def _hide_progress_panel(self, delay_ms: int = 0) -> None:
         self._cancel_progress_hide()
@@ -309,25 +295,21 @@ class RipActionsMixin:
 
         self._progress_hide_id = GLib.timeout_add(delay_ms, _hide)
 
-
     def _finish_hide_bottom_bar(self) -> bool:
         if not self._ripping and not self._banner_hold and not self.rip_revealer.get_reveal_child():
             self.toolbar_view.set_reveal_bottom_bars(False)
             self._reset_banner_fill()
         return GLib.SOURCE_REMOVE
 
-
     def _set_banner_target(self, fraction: float) -> None:
         self._banner_target = max(0.0, min(1.0, fraction))
         self._ensure_banner_tick()
-
 
     def _ensure_banner_tick(self) -> None:
         if self._banner_tick_id is not None:
             return
         self._banner_last_us = 0
         self._banner_tick_id = self.add_tick_callback(self._on_banner_tick)
-
 
     def _on_banner_tick(self, _widget, clock) -> bool:
         frame = clock.get_frame_time()
@@ -347,15 +329,19 @@ class RipActionsMixin:
         self._apply_banner_fill()
         return GLib.SOURCE_CONTINUE
 
-
     def _apply_banner_fill(self) -> None:
         # 0.1% steps — each finished track is a clear jump on the fill.
         q = round(self._banner_shown * 1000.0) / 1000.0
-        if q == self._banner_css_frac:
+        rgb = None
+        if hasattr(self, '_banner_fill_rgb'):
+            rgb = self._banner_fill_rgb()
+        # Include color in the cache key so theme↔art toggles refresh CSS.
+        key = (q, rgb)
+        if key == getattr(self, '_banner_css_key', None):
             return
+        self._banner_css_key = key
         self._banner_css_frac = q
-        self._banner_provider.load_from_string(banner_fill_css(q))
-
+        self._banner_provider.load_from_string(banner_fill_css(q, rgb=rgb))
 
     def _reset_banner_fill(self) -> bool:
         if self._ripping or self._banner_hold:
@@ -363,12 +349,12 @@ class RipActionsMixin:
         self._banner_shown = 0.0
         self._banner_target = 0.0
         self._banner_css_frac = -1.0
+        self._banner_css_key = None
         if self._banner_tick_id is not None:
             self.remove_tick_callback(self._banner_tick_id)
             self._banner_tick_id = None
         self._apply_banner_fill()
         return GLib.SOURCE_REMOVE
-
 
     def _flash(self, kind: str) -> None:
         if self._flash_id is not None:
@@ -381,14 +367,11 @@ class RipActionsMixin:
         self.flash_veil.add_css_class('visible')
         self._flash_id = GLib.timeout_add(350, self._hide_flash)
 
-
     def _flash_success(self) -> None:
         self._flash('success')
 
-
     def _flash_error(self) -> None:
         self._flash('error')
-
 
     def _hide_flash(self) -> bool:
         self._flash_id = None
@@ -397,12 +380,10 @@ class RipActionsMixin:
         GLib.timeout_add(220, self._clear_flash_error_class)
         return GLib.SOURCE_REMOVE
 
-
     def _clear_flash_error_class(self) -> bool:
         if 'visible' not in self.flash_veil.get_css_classes():
             self.flash_veil.remove_css_class('error')
         return GLib.SOURCE_REMOVE
-
 
     def _release_banner(self) -> bool:
         if self._ripping:
@@ -413,22 +394,18 @@ class RipActionsMixin:
         GLib.timeout_add(220, self._reset_banner_fill)
         return GLib.SOURCE_REMOVE
 
-
     def _set_lookup_controls_sensitive(self, sensitive: bool) -> None:
-        """Enable/disable the Lookup menu (disc ID, gnudb, MusicBrainz link)."""
+        """Enable/disable the Lookup menu (disc ID / MusicBrainz link)."""
         self.lookup_button.set_sensitive(sensitive)
-
 
     def _set_action_enabled(self, name: str, enabled: bool) -> None:
         action = self.lookup_action(name)
         if action is not None:
             action.set_enabled(enabled)
 
-
     def _set_rip_sensitive(self, sensitive: bool) -> None:
         self.rip_button.set_sensitive(sensitive)
         self._set_action_enabled('rip', sensitive)
-
 
     def _set_track_select_sensitive(self, sensitive: bool) -> None:
         """Enable/disable left-side track select checkboxes (select-all + per track).
@@ -446,15 +423,10 @@ class RipActionsMixin:
             if tip:
                 self._track_select_all.set_tooltip_text(tip)
             else:
-                self._track_select_all.set_tooltip_text(
-                    'Select or deselect all tracks for ripping'
-                )
+                self._track_select_all.set_tooltip_text('Select or deselect all tracks for ripping')
         for number, check in self._track_checks.items():
             check.set_sensitive(enabled)
-            check.set_tooltip_text(
-                tip or f'Include track {number:02d} in the rip'
-            )
-
+            check.set_tooltip_text(tip or f'Include track {number:02d} in the rip')
 
     def _sync_copy_image_ui(self) -> None:
         """Dim track selection and Also encode when Copy Image is on."""
@@ -464,24 +436,27 @@ class RipActionsMixin:
         if also is not None:
             also.set_sensitive(not copy_on)
             if copy_on:
-                also.set_subtitle('Not used in Copy Image mode')
+                also.set_subtitle('Unavailable while Copy image is on (Ripping)')
                 also.set_tooltip_text(
-                    'Also encode is skipped when Copy Image is on '
-                    '(one continuous disc image only)'
+                    'Also encode is skipped when Copy image is on '
+                    '(Ripping → Extras — one continuous disc image only)'
                 )
             else:
                 also.set_subtitle('')
                 also.set_tooltip_text(
-                    'Encode a second lossy copy from the same verified rip'
+                    'Encode a second lossy copy from the same verified rip. '
+                    'Unavailable while Copy image is on (Ripping → Extras)'
                 )
-
 
     def _set_ripping_ui(self, active: bool) -> None:
         idle = not active
         if active:
             self._show_progress_panel(title='Ripping disc')
             if self._tracks_editing:
+                # Flush while still editing — same path as Done.
+                self._flush_track_edits_from_entries()
                 self._tracks_editing = False
+                self._sync_track_labels_from_entries()
                 self._apply_tracks_edit_mode()
 
         self.eject_button.set_sensitive(idle)
@@ -514,7 +489,6 @@ class RipActionsMixin:
             self.rip_button.add_css_class('suggested-action')
             self._set_rip_sensitive(self._disc is not None and bool(self._disc.tracks))
 
-
     def _queue_rip_progress(self, progress: RipProgress) -> None:
         """Coalesce extract/encode progress onto the next GTK idle."""
         with self._progress_queue_lock:
@@ -527,7 +501,6 @@ class RipActionsMixin:
                 priority=GLib.PRIORITY_DEFAULT,
             )
 
-
     def _flush_rip_progress(self) -> bool:
         with self._progress_queue_lock:
             self._progress_idle_id = None
@@ -536,7 +509,6 @@ class RipActionsMixin:
         if progress is not None:
             self._on_rip_progress(progress)
         return GLib.SOURCE_REMOVE
-
 
     def _on_rip_progress(self, progress: RipProgress) -> None:
         if not self._ripping:
@@ -549,7 +521,6 @@ class RipActionsMixin:
                 self._update_overread_row()
         elif (fallback := _RIP_STATUS_FALLBACK.get(progress.state)) is not None:
             self.rip_status_label.set_label(fallback)
-
 
     def _on_rip_finished(self, result: RipResult) -> None:
         self._ripping = False
@@ -572,9 +543,14 @@ class RipActionsMixin:
             self._toast('Rip cancelled')
             return
 
-        # Per-track AR rows matter most on archival fail.
-        if result.accuraterip:
-            self._apply_verify_results_to_rows(ar_results=result.accuraterip)
+        # Per-track AR rows matter most on archival fail; persist for reinsert.
+        # Always refresh icons so a rip without AR clears stale Verify marks.
+        self._accuraterip_results = list(result.accuraterip or [])
+        self._accuraterip_offset = (
+            int(self.store.get().drive_sample_offset) if self._accuraterip_results else None
+        )
+        self._apply_verify_results_to_rows(ar_results=self._accuraterip_results)
+        self._schedule_cache_save()
 
         n = len(result.output_files)
         if not result.success:
@@ -625,9 +601,7 @@ class RipActionsMixin:
         if result.burst_tracks and intentional_burst:
             n_burst = len(result.burst_tracks)
             if 'Burst mode' not in (result.outcome_summary or ''):
-                ar_bits.append(
-                    f'burst mode (-Z) · {n_burst} track{"s" if n_burst != 1 else ""}'
-                )
+                ar_bits.append(f'burst mode (-Z) · {n_burst} track{"s" if n_burst != 1 else ""}')
         if result.log_path is not None:
             ar_bits.append('log saved')
         detail = f'{n} file{"s" if n != 1 else ""} saved to {dest}'
@@ -654,7 +628,6 @@ class RipActionsMixin:
         # rip thread finishes; eject_drive also retries on “busy”.
         GLib.timeout_add(2000, self._do_auto_eject)
 
-
     @staticmethod
     def _rip_success_toast(
         result: RipResult,
@@ -668,10 +641,7 @@ class RipActionsMixin:
             return f'{summary} · {n} file(s)'
         if intentional_burst and result.burst_tracks:
             n_burst = len(result.burst_tracks)
-            return (
-                f'Burst mode · {n} file(s) · '
-                f'{n_burst} track{"s" if n_burst != 1 else ""} (-Z)'
-            )
+            return f'Burst mode · {n} file(s) · {n_burst} track{"s" if n_burst != 1 else ""} (-Z)'
         if result.secure_ok and not result.db_verified:
             if result.accuraterip:
                 return f'Secure OK · not DB-verified · {n} file(s)'
@@ -681,7 +651,6 @@ class RipActionsMixin:
         if result.db_verified:
             return f'DB verified · {n} file(s)'
         return f'Rip complete · {n} file(s)'
-
 
     def _eject_disc(self) -> None:
         """Open the tray / eject media on the configured optical device."""
@@ -707,7 +676,6 @@ class RipActionsMixin:
             GLib.idle_add(done)
 
         threading.Thread(target=work, daemon=True, name='ready2rip-eject').start()
-
 
     def _do_auto_eject(self) -> bool:
         if not self.store.get().auto_eject:

@@ -10,6 +10,7 @@ from ready2rip.disc.probe import DiscInfo
 
 log = logging.getLogger('ready2rip.rip.engine')
 
+
 def _retag_title(path: Path, title: str, *, track_number: int = 0) -> None:
     """Overwrite title / track number for HTOA after generic album tags."""
     try:
@@ -118,4 +119,3 @@ def _track_avoid_span(disc: DiscInfo | None, track_no: int) -> tuple[int | None,
             start = int(t.start_sector)
             return start, start + int(t.length_sectors)
     return None, None
-

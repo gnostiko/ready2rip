@@ -148,12 +148,14 @@ class RipJob:
     write_rip_log: bool = True
     # Write multi-file (or image) CUE sheet after a secure rip (lossless only).
     write_cue_file: bool = True
-    # Write ready2rip + version into Encoded by (Ripper tag preference).
+    # Write Ready2Rip + version into Encoded by (Ripper tag preference).
     # Encoder / ENCODER / TSSE / ©too always records the codec tool + version.
     add_ripper_tag: bool = True
     # Save lyrics with lossless encodes (master); mode chooses tags / sidecar / both.
     embed_lyrics: bool = True
     lyrics_save_mode: str = 'both'
+    # Write Work/movement/production/performer/ensemble/Style tags.
+    rich_credits: bool = True
     # Double-rip each track and require matching CRCs (test & copy).
     # Ignored when burst_mode is True (single -Z pass).
     test_and_copy: bool = True
@@ -241,6 +243,3 @@ class _CrcMismatch(Exception):
         super().__init__(message)
         self.track_number = track_number
         self.message = message
-
-
-

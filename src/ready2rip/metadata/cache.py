@@ -7,10 +7,14 @@ import json
 import logging
 import os
 import re
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from ready2rip.accuraterip import (
+    AccurateRipConfidence,
+    AccurateRipResult,
+)
 from ready2rip.artwork.fetch import ArtworkImage, image_size
 from ready2rip.disc.discid_util import DiscIdentifiers
 from ready2rip.disc.probe import DiscInfo
@@ -23,9 +27,12 @@ _CACHE_VERSION = 1
 _SAFE_KEY = re.compile(r'[^A-Za-z0-9._-]+')
 
 # Total on-disk budget for metadata JSON + covers under the cache root.
-CACHE_MAX_BYTES = 300 * 1024 * 1024
+CACHE_MAX_BYTES = 500 * 1024 * 1024
 # When over budget, prefer dropping entries older than this before other LRU.
 CACHE_MAX_AGE = timedelta(days=90)
+
+# Default for MetadataCache.save(artwork=…): keep prior cover files + JSON fields.
+_ARTWORK_UNSET = object()
 
 
 def cache_root() -> Path:
@@ -73,9 +80,7 @@ def _album_from_dict(data: dict) -> AlbumMetadata:
     for t in tracks_raw:
         if not isinstance(t, dict):
             continue
-        tracks.append(
-            TrackMetadata(**{k: v for k, v in t.items() if k in t_known})
-        )
+        tracks.append(TrackMetadata(**{k: v for k, v in t.items() if k in t_known}))
     clean = {k: v for k, v in data.items() if k in known and k != 'tracks'}
     return AlbumMetadata(tracks=tracks, **clean)
 
@@ -99,6 +104,85 @@ class _CacheEntry:
     cover_paths: list[Path]
     saved_at: datetime
     size: int
+
+
+@dataclass
+class MetadataCacheLoad:
+    """Result of :meth:`MetadataCache.load`."""
+
+    album: AlbumMetadata | None = None
+    artwork: ArtworkImage | None = None
+    accuraterip: list[AccurateRipResult] = field(default_factory=list)
+    accuraterip_offset: int | None = None
+
+
+def _prior_artwork_meta(prior: dict, root: Path) -> dict:
+    """Return prior ``artwork_*`` fields when the cover file still exists."""
+    cover_rel = prior.get('artwork_file')
+    if not isinstance(cover_rel, str) or not cover_rel or Path(cover_rel).is_absolute():
+        return {}
+    try:
+        cover_path = ensure_path_under(root, root / cover_rel)
+    except ValueError:
+        return {}
+    if cover_path is None or not cover_path.is_file():
+        return {}
+    meta = {'artwork_file': cover_rel}
+    for key in ('artwork_mime', 'artwork_width', 'artwork_height', 'artwork_source'):
+        if key in prior:
+            meta[key] = prior[key]
+    return meta
+
+
+def accuraterip_to_dicts(results: list[AccurateRipResult]) -> list[dict]:
+    out: list[dict] = []
+    for r in results:
+        out.append(
+            {
+                'track_number': int(r.track_number),
+                'confidence': r.confidence.name,
+                'confidence_count': int(r.confidence_count),
+                'crc_v1': r.crc_v1 or '',
+                'crc_v2': r.crc_v2 or '',
+                'matched_version': r.matched_version or '',
+                'message': r.message or '',
+            }
+        )
+    return out
+
+
+def accuraterip_from_dicts(raw: object) -> list[AccurateRipResult]:
+    if not isinstance(raw, list):
+        return []
+    out: list[AccurateRipResult] = []
+    names = {c.name: c for c in AccurateRipConfidence}
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            track_number = int(item.get('track_number') or 0)
+        except (TypeError, ValueError):
+            continue
+        if track_number < 1:
+            continue
+        conf_name = str(item.get('confidence') or '').upper()
+        confidence = names.get(conf_name, AccurateRipConfidence.ERROR)
+        try:
+            conf_count = int(item.get('confidence_count') or 0)
+        except (TypeError, ValueError):
+            conf_count = 0
+        out.append(
+            AccurateRipResult(
+                track_number=track_number,
+                confidence=confidence,
+                confidence_count=conf_count,
+                crc_v1=str(item.get('crc_v1') or ''),
+                crc_v2=str(item.get('crc_v2') or ''),
+                matched_version=str(item.get('matched_version') or ''),
+                message=str(item.get('message') or ''),
+            )
+        )
+    return out
 
 
 class MetadataCache:
@@ -136,29 +220,29 @@ class MetadataCache:
         self,
         info: DiscInfo,
         ids: DiscIdentifiers | None = None,
-    ) -> tuple[AlbumMetadata | None, ArtworkImage | None]:
+    ) -> MetadataCacheLoad:
         key = disc_cache_key(info, ids)
         path = self._json_path(key)
         if not path.is_file():
-            return None, None
+            return MetadataCacheLoad()
         try:
             payload = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, json.JSONDecodeError) as exc:
             log.warning('Failed to read metadata cache %s: %s', path, exc)
-            return None, None
+            return MetadataCacheLoad()
 
         if int(payload.get('version', 0)) != _CACHE_VERSION:
             log.info('Ignoring outdated metadata cache %s', path)
-            return None, None
+            return MetadataCacheLoad()
 
         album_data = payload.get('album')
         if not isinstance(album_data, dict):
-            return None, None
+            return MetadataCacheLoad()
         try:
             album = _album_from_dict(album_data)
         except TypeError as exc:
             log.warning('Invalid album cache entry: %s', exc)
-            return None, None
+            return MetadataCacheLoad()
 
         art: ArtworkImage | None = None
         cover_rel = payload.get('artwork_file')
@@ -188,41 +272,76 @@ class MetadataCache:
                 except OSError as exc:
                     log.warning('Failed to load cached cover %s: %s', cover_path, exc)
 
+        ar_results = accuraterip_from_dicts(payload.get('accuraterip'))
+        ar_offset: int | None = None
+        if 'accuraterip_offset' in payload:
+            try:
+                ar_offset = int(payload.get('accuraterip_offset'))
+            except (TypeError, ValueError):
+                ar_offset = None
+
         # Touch for LRU so re-used discs survive size pruning.
         self._touch_saved_at(path, payload)
         log.info('Loaded metadata cache for %s', key)
-        return album, art
+        return MetadataCacheLoad(
+            album=album,
+            artwork=art,
+            accuraterip=ar_results,
+            accuraterip_offset=ar_offset,
+        )
 
     def save(
         self,
         info: DiscInfo,
         album: AlbumMetadata,
         ids: DiscIdentifiers | None = None,
-        artwork: ArtworkImage | None = None,
+        artwork: ArtworkImage | object | None = _ARTWORK_UNSET,
+        *,
+        accuraterip: list[AccurateRipResult] | None = None,
+        accuraterip_offset: int | None = None,
     ) -> None:
+        """Persist album metadata (and optionally cover / AccurateRip).
+
+        *artwork*:
+        - omit / default: keep prior cover files and ``artwork_*`` JSON fields
+        - ``None``: delete covers and drop ``artwork_*`` (intentional clear)
+        - ``ArtworkImage``: replace cover files and metadata
+        """
         key = disc_cache_key(info, ids)
-        cover_rel = None
+        path = self._json_path(key)
+        # Preserve prior AR when this save does not refresh verify results.
+        prior: dict = {}
+        if path.is_file():
+            try:
+                prior = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, json.JSONDecodeError):
+                prior = {}
+
         art_meta: dict = {}
-        if artwork is not None and artwork.data:
-            # Remove previous cover variants for this key.
+        if artwork is _ARTWORK_UNSET:
+            # Metadata-only update: leave cover bytes on disk and re-attach JSON.
+            art_meta = _prior_artwork_meta(prior, self.root)
+        else:
+            # Clear or replace: drop prior cover variants for this key.
             for old in (self.root / 'covers').glob(f'{_safe_filename(key)}.*'):
                 try:
                     old.unlink()
                 except OSError:
                     pass
-            cover_path = self._cover_path(key, artwork.mime)
-            try:
-                cover_path.write_bytes(artwork.data)
-                cover_rel = str(cover_path.relative_to(self.root))
-                art_meta = {
-                    'artwork_file': cover_rel,
-                    'artwork_mime': artwork.mime,
-                    'artwork_width': artwork.width,
-                    'artwork_height': artwork.height,
-                    'artwork_source': artwork.source,
-                }
-            except OSError as exc:
-                log.warning('Failed to cache cover art: %s', exc)
+            if isinstance(artwork, ArtworkImage) and artwork.data:
+                cover_path = self._cover_path(key, artwork.mime)
+                try:
+                    cover_path.write_bytes(artwork.data)
+                    art_meta = {
+                        'artwork_file': str(cover_path.relative_to(self.root)),
+                        'artwork_mime': artwork.mime,
+                        'artwork_width': artwork.width,
+                        'artwork_height': artwork.height,
+                        'artwork_source': artwork.source,
+                    }
+                except OSError as exc:
+                    log.warning('Failed to cache cover art: %s', exc)
+            # artwork is None → cleared; art_meta stays empty.
 
         payload = {
             'version': _CACHE_VERSION,
@@ -233,7 +352,18 @@ class MetadataCache:
             'album': _album_to_dict(album),
             **art_meta,
         }
-        path = self._json_path(key)
+        if accuraterip is not None:
+            if accuraterip:
+                payload['accuraterip'] = accuraterip_to_dicts(accuraterip)
+                if accuraterip_offset is not None:
+                    payload['accuraterip_offset'] = int(accuraterip_offset)
+            # Explicit empty list clears stale verify icons from cache.
+        else:
+            if isinstance(prior.get('accuraterip'), list) and prior['accuraterip']:
+                payload['accuraterip'] = prior['accuraterip']
+                if 'accuraterip_offset' in prior:
+                    payload['accuraterip_offset'] = prior['accuraterip_offset']
+
         try:
             path.write_text(
                 json.dumps(payload, indent=2, ensure_ascii=False) + '\n',
@@ -243,6 +373,33 @@ class MetadataCache:
         except OSError as exc:
             log.warning('Failed to write metadata cache %s: %s', path, exc)
         self.prune()
+
+    def clear_all(self) -> int:
+        """Delete all metadata JSON and covers under the cache root.
+
+        Returns the number of files removed. Preferences / GSettings are untouched.
+        """
+        removed = 0
+        covers = self.root / 'covers'
+        for path in list(self.root.glob('*.json')):
+            try:
+                if path.is_file():
+                    path.unlink()
+                    removed += 1
+            except OSError as exc:
+                log.warning('Failed to delete cache file %s: %s', path, exc)
+        if covers.is_dir():
+            for path in list(covers.iterdir()):
+                try:
+                    if path.is_file():
+                        path.unlink()
+                        removed += 1
+                except OSError as exc:
+                    log.warning('Failed to delete cover %s: %s', path, exc)
+        self.root.mkdir(parents=True, exist_ok=True)
+        covers.mkdir(parents=True, exist_ok=True)
+        log.info('Cleared metadata cache (%s files)', removed)
+        return removed
 
     def prune(self) -> int:
         """Delete oldest cache entries until under the size budget.

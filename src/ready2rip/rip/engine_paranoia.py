@@ -240,4 +240,3 @@ class ParanoiaMixin:
             if proc is not None:
                 with self._proc_lock:
                     self._procs.discard(proc)
-

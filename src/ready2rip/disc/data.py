@@ -114,10 +114,7 @@ def _extract_one(
     for attempt in range(attempts):
         if cancelled is not None and cancelled():
             raise RuntimeError('Cancelled')
-        label = (
-            f'Data track {track.number:02d}'
-            + (f' (retry {attempt})' if attempt else '')
-        )
+        label = f'Data track {track.number:02d}' + (f' (retry {attempt})' if attempt else '')
         if test_and_copy:
             test_res = _read_to_file(
                 mmc,
@@ -247,9 +244,7 @@ def _read_to_file(
     size = path.stat().st_size
     expected = length * _SECTOR
     if size != expected:
-        raise RuntimeError(
-            f'Data track {track.number} size {size} != expected {expected}'
-        )
+        raise RuntimeError(f'Data track {track.number} size {size} != expected {expected}')
     final_mode = mode if mode in (1, 2) else 1
     out_track = DataTrackInfo(
         number=track.number,
@@ -273,9 +268,7 @@ def _read_sectors_slow(mmc: MmcDevice, lba: int, count: int) -> tuple[bytes, int
     for i in range(count):
         sector = mmc.read_raw_sector(lba + i, retries=_RETRIES)
         if sector is None or len(sector) < _SECTOR:
-            raise RuntimeError(
-                f'Failed to read data sector LBA {lba + i} after {_RETRIES} retries'
-            )
+            raise RuntimeError(f'Failed to read data sector LBA {lba + i} after {_RETRIES} retries')
         retries += 1
         parts.append(sector[:_SECTOR])
     return b''.join(parts), retries

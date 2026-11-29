@@ -9,14 +9,12 @@ from ready2rip.ui._window_shared import *  # noqa: F403
 
 
 class MetadataActionsMixin:
-
     def _artwork_source_options(self) -> ArtworkSourceOptions:
         s = self.store.get()
         return ArtworkSourceOptions(
             itunes=s.artwork_source_itunes,
             cover_art_archive=s.artwork_source_caa,
         )
-
 
     def _maybe_refetch_artwork(self) -> None:
         """Re-query covers when sources change and download is enabled."""
@@ -28,27 +26,11 @@ class MetadataActionsMixin:
             return
         self._start_artwork_fetch(self._album)
 
-
     def _on_lookup_disc(self, *_args) -> None:
-        """MusicBrainz + gnudb lookup from the inserted disc’s identifiers."""
+        """MusicBrainz lookup from the inserted disc’s DiscID."""
         if self._ripping or self._looking_up:
             return
         self._start_metadata_lookup(interactive=True)
-
-
-    def _on_lookup_gnudb(self, *_args) -> None:
-        """Query gnudb only for the inserted disc."""
-        if self._ripping or self._looking_up:
-            return
-        if self._disc is None:
-            self._toast('Insert a disc first')
-            return
-        self._start_metadata_lookup(
-            interactive=True,
-            use_musicbrainz=False,
-            use_freedb=True,
-        )
-
 
     def _on_lookup_mb_url(self, *_args) -> None:
         """Load metadata from a pasted MusicBrainz release URL or UUID."""
@@ -96,13 +78,11 @@ class MetadataActionsMixin:
         dialog.connect('response', on_response)
         dialog.present(self)
 
-
     def _start_metadata_lookup(
         self,
         *,
         interactive: bool,
         use_musicbrainz: bool | None = None,
-        use_freedb: bool | None = None,
     ) -> None:
         if self._disc is None or self._ids is None or self._looking_up:
             return
@@ -113,28 +93,18 @@ class MetadataActionsMixin:
 
         settings = self.store.get()
         use_mb = settings.use_musicbrainz if use_musicbrainz is None else use_musicbrainz
-        use_fb = settings.use_freedb if use_freedb is None else use_freedb
-        if not use_mb and not use_fb:
+        if not use_mb:
             if interactive:
-                self._toast('Enable MusicBrainz or gnudb under Metadata options')
+                self._toast('Enable MusicBrainz under Metadata options')
             return
 
         self._lookup_generation += 1
         generation = self._lookup_generation
         self._looking_up = True
         self._set_lookup_controls_sensitive(False)
-        sources: list[str] = []
-        if use_mb:
-            sources.append('MusicBrainz')
-        if use_fb:
-            sources.append('gnudb')
-        via = ' and '.join(sources) if sources else 'metadata'
-        self._show_lookup_toast(f'Looking up metadata via {via}…')
+        self._show_lookup_toast('Looking up metadata via MusicBrainz…')
 
         mb_id = self._ids.musicbrainz_discid
-        freedb_id = self._ids.freedb_id
-        offsets = self._ids.offsets
-        track_count = self._ids.last_track
 
         def worker() -> None:
             results: list[AlbumMetadata] = []
@@ -142,11 +112,8 @@ class MetadataActionsMixin:
             try:
                 results, provider_errors = lookup_metadata(
                     mb_id,
-                    freedb_id,
                     use_musicbrainz=use_mb,
-                    use_freedb=use_fb,
-                    offsets=offsets,
-                    track_count=track_count,
+                    rich_credits=bool(settings.rich_credits),
                 )
                 if not results and provider_errors:
                     error = '; '.join(provider_errors)
@@ -166,7 +133,6 @@ class MetadataActionsMixin:
             GLib.idle_add(done)
 
         threading.Thread(target=worker, daemon=True).start()
-
 
     def _start_mb_url_fetch(self, text: str) -> None:
         """Fetch a single release from a MusicBrainz link (background)."""
@@ -192,6 +158,7 @@ class MetadataActionsMixin:
                     text,
                     discid=discid,
                     preferred_track_count=track_count,
+                    rich_credits=bool(self.store.get().rich_credits),
                 )
             except ValueError as exc:
                 error = str(exc)
@@ -205,7 +172,6 @@ class MetadataActionsMixin:
             GLib.idle_add(done)
 
         threading.Thread(target=worker, daemon=True).start()
-
 
     def _on_lookup_finished(
         self,
@@ -249,7 +215,6 @@ class MetadataActionsMixin:
         # and also when auto-lookup finds several candidates.
         self._show_picker(results)
 
-
     def _on_mb_url_finished(
         self,
         generation: int,
@@ -278,7 +243,6 @@ class MetadataActionsMixin:
 
         self._apply_album(album)
 
-
     def _show_picker(self, candidates: list[AlbumMetadata]) -> None:
         disc_tracks = self._disc.track_count if self._disc is not None else 0
         dialog = MetadataPickerDialog(candidates, disc_track_count=disc_tracks)
@@ -300,7 +264,6 @@ class MetadataActionsMixin:
 
         dialog.connect('closed', on_closed)
         dialog.present(self)
-
 
     def _start_disc_meta_enrich(
         self,
@@ -355,23 +318,27 @@ class MetadataActionsMixin:
 
         threading.Thread(target=worker, daemon=True, name='ready2rip-cdmeta').start()
 
-
     def _apply_album(self, album: AlbumMetadata) -> None:
         # Keep disc track count aligned if lookup omitted some.
         self._album = album
         if self._disc is not None:
             self._ensure_album_tracks()
-        self._clear_artwork()
+        # Keep current cover in memory/disk until a new fetch replaces it.
+        # Clearing here used to wipe the cache on every MusicBrainz apply.
         self._fill_album_edit_fields(self._album)
         self._update_album_header(self._disc, self._album)
         origin = self._format_metadata_origin(album.source)
         if origin != 'No metadata':
             self._toast(origin)
-        if (
+        # Rebuild when Detailed credits chevrons need to appear or disappear.
+        want_credits = bool(self.store.get().rich_credits)
+        same_rows = (
             self._disc is not None
             and self._track_checks
             and len(self._track_checks) == self._disc.track_count
-        ):
+            and want_credits == bool(getattr(self, '_show_track_credits', False))
+        )
+        if same_rows:
             self._refresh_track_fields_from_album()
         else:
             selected = {num: check.get_active() for num, check in self._track_checks.items()}
@@ -384,7 +351,6 @@ class MetadataActionsMixin:
             self._start_artwork_fetch(self._album)
         if self.store.get().fetch_lyrics:
             self._start_lyrics_fetch(self._album)
-
 
     def _start_lyrics_fetch(self, album: AlbumMetadata) -> None:
         """Background LRCLIB lookup for tracks missing lyrics."""
@@ -413,7 +379,6 @@ class MetadataActionsMixin:
 
         threading.Thread(target=worker, daemon=True, name='ready2rip-lyrics').start()
 
-
     def _on_lyrics_finished(
         self,
         generation: int,
@@ -433,7 +398,6 @@ class MetadataActionsMixin:
             self._toast(f'Lyrics found for {count} track(s)')
         else:
             self._toast('No lyrics found')
-
 
     def _choose_local_artwork(self) -> None:
         dialog = Gtk.FileDialog(title='Choose album artwork')
@@ -482,16 +446,19 @@ class MetadataActionsMixin:
 
         dialog.open(self, None, on_done)
 
-
     def _clear_artwork(self) -> None:
         """Clear cover art from the UI."""
         self._art_generation += 1
         self._artwork = None
         self._artwork_embed = None
         self._artwork_embed_lossless = None
+        self._banner_art_rgb = None
+        self._banner_css_key = None
+        self._banner_css_frac = -1.0
+        if hasattr(self, '_apply_banner_fill'):
+            self._apply_banner_fill()
         self._show_placeholder_cover()
         self._sync_cover_action_sensitivity()
-
 
     def _start_artwork_fetch(self, album: AlbumMetadata) -> None:
         settings = self.store.get()
@@ -519,7 +486,6 @@ class MetadataActionsMixin:
 
         threading.Thread(target=worker, daemon=True).start()
 
-
     def _on_artwork_finished(
         self,
         generation: int,
@@ -542,7 +508,6 @@ class MetadataActionsMixin:
         self._show_artwork(image, announce=True)
         self._schedule_cache_save()
 
-
     def _prepare_embed_artwork(self) -> None:
         if self._artwork is None:
             self._artwork_embed = None
@@ -563,7 +528,6 @@ class MetadataActionsMixin:
         except ValueError:
             self._artwork_embed_lossless = None
 
-
     def _show_artwork(self, image: ArtworkImage, *, announce: bool = False) -> None:
         """Show *image* full-bleed in the cover frame."""
         size = getattr(self, '_cover_display_size', self._COVER_SIZE)
@@ -578,10 +542,15 @@ class MetadataActionsMixin:
         self.cover_placeholder.set_visible(False)
         self._set_cover_frame_empty(False)
         self._update_cover_size_label()
+        if hasattr(self, '_refresh_banner_art_color'):
+            self._refresh_banner_art_color()
+            self._banner_css_key = None
+            self._banner_css_frac = -1.0
+            if hasattr(self, '_apply_banner_fill'):
+                self._apply_banner_fill()
         self._sync_cover_action_sensitivity()
         if announce:
             self._toast(self._format_art_origin(image.source))
-
 
     def _show_lookup_toast(self, title: str) -> None:
         """Bottom toast while metadata lookup is in flight (no auto-dismiss)."""
@@ -594,7 +563,6 @@ class MetadataActionsMixin:
             pass
         self._lookup_toast = toast
         self.toast_overlay.add_toast(toast)
-
 
     def _dismiss_lookup_toast(self) -> None:
         toast = self._lookup_toast

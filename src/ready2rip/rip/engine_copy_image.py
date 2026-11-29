@@ -281,8 +281,7 @@ class CopyImageMixin:
                         report(
                             RipState.RIPPING,
                             extract_base,
-                            f'Retrying disc image test & copy '
-                            f'(attempt {attempt_n["n"] + 1})…',
+                            f'Retrying disc image test & copy (attempt {attempt_n["n"] + 1})…',
                         )
                         self._unlink_quiet(test_wav, copy_wav)
                         flush_drive_cache(
@@ -488,11 +487,7 @@ class CopyImageMixin:
                         crc_note = (
                             f'Image Test CRC {test_crc.upper()} / '
                             f'Copy CRC {copy_crc.upper()}'
-                            + (
-                                ' — matched'
-                                if session.matched
-                                else ' — MISMATCH'
-                            )
+                            + (' — matched' if session.matched else ' — MISMATCH')
                         )
                         notes.append(crc_note)
                         if rip_log is not None:
@@ -512,8 +507,7 @@ class CopyImageMixin:
                             rip_log.notes.append('Image: burst mode (-Z) for disc image')
                         else:
                             rip_log.notes.append(
-                                'Image: secure paranoia failed — '
-                                'burst (-Z) used for disc image'
+                                'Image: secure paranoia failed — burst (-Z) used for disc image'
                             )
 
                 if self._cancelled:
@@ -550,7 +544,6 @@ class CopyImageMixin:
                             'AccurateRip results may be unreliable'
                         )
                     report(RipState.VERIFYING, 0.68, ar_status)
-
 
                 if ar_verifier is not None:
                     self._verify_image_databases(
@@ -746,7 +739,6 @@ class CopyImageMixin:
                     if rip_log is not None:
                         rip_log.replaygain_notes.extend(rg_notes)
 
-
                 done_label = primary_out.name if primary_out else 'image'
                 if job.write_cue_file and primary_out is not None:
                     done_label = f'{primary_out.name} + {basename}.cue'
@@ -757,9 +749,7 @@ class CopyImageMixin:
                     ar_results=ar_results,
                     burst_tracks=burst_tracks,
                     notes=notes,
-                    ar_lookup_error=(
-                        ar_verifier.fetch_error if ar_verifier is not None else None
-                    ),
+                    ar_lookup_error=(ar_verifier.fetch_error if ar_verifier is not None else None),
                 )
                 done_msg = format_done_message(
                     job=job,
@@ -809,4 +799,3 @@ class CopyImageMixin:
                 archival_ok=False,
                 secure_ok=False,
             )
-

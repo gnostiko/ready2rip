@@ -106,9 +106,11 @@ def _fill_from_udev(info: DriveInfo) -> None:
     model = props.get('ID_MODEL') or props.get('ID_MODEL_FROM_DATABASE') or ''
     model = model.replace('_', ' ').strip()
     # Often "HL-DT-ST DVDRAM GUE1N" is entirely in MODEL.
-    vendor = (props.get('ID_VENDOR') or props.get('ID_VENDOR_FROM_DATABASE') or '').replace(
-        '_', ' '
-    ).strip()
+    vendor = (
+        (props.get('ID_VENDOR') or props.get('ID_VENDOR_FROM_DATABASE') or '')
+        .replace('_', ' ')
+        .strip()
+    )
     if model and not vendor and ' ' in model:
         # Split common "VENDOR MODEL…" prefixes.
         first, rest = model.split(None, 1)
@@ -118,9 +120,9 @@ def _fill_from_udev(info: DriveInfo) -> None:
     info.vendor = info.vendor or vendor
     info.model = info.model or model
     info.revision = info.revision or (props.get('ID_REVISION') or '').strip()
-    info.serial = info.serial or (
-        props.get('ID_SERIAL_SHORT') or props.get('ID_SERIAL') or ''
-    ).strip()
+    info.serial = (
+        info.serial or (props.get('ID_SERIAL_SHORT') or props.get('ID_SERIAL') or '').strip()
+    )
     info.bus = info.bus or (props.get('ID_BUS') or '').upper()
     if props.get('ID_ATA_SATA') == '1':
         info.transport = info.transport or 'SATA'

@@ -2,7 +2,7 @@
 """CD-TEXT / MCN / ISRC from the disc (MMC) plus CD-TEXT pack decoding.
 
 Live reads use READ TOC format 5 (CD-TEXT) and READ SUB-CHANNEL formats
-02h/03h (MCN / ISRC). Online MusicBrainz / gnudb metadata still wins when
+02h/03h (MCN / ISRC). Online MusicBrainz metadata still wins when
 present; disc fields only fill empty gaps.
 """
 
@@ -129,9 +129,7 @@ def enrich_album_from_disc(
     """
     cdtext = read_cd_text(device)
     codes = read_disc_codes(device, track_numbers)
-    has_disc_meta = bool(
-        (cdtext is not None and cdtext.has_useful) or codes.mcn or codes.isrcs
-    )
+    has_disc_meta = bool((cdtext is not None and cdtext.has_useful) or codes.mcn or codes.isrcs)
     if not has_disc_meta:
         return album
 
@@ -171,8 +169,7 @@ def enrich_album_from_disc(
         if num in track_by_num:
             continue
         has_track_meta = num in codes.isrcs or (
-            cdtext is not None
-            and (num in cdtext.track_titles or num in cdtext.track_artists)
+            cdtext is not None and (num in cdtext.track_titles or num in cdtext.track_artists)
         )
         if has_track_meta:
             track_by_num[num] = TrackMetadata(number=num)
@@ -189,14 +186,8 @@ def enrich_album_from_disc(
                 new_artist = cdtext.track_artists[num]
         if not new_isrc and num in codes.isrcs:
             new_isrc = codes.isrcs[num]
-        if (
-            new_title != track.title
-            or new_artist != track.artist
-            or new_isrc != track.isrc
-        ):
-            track_by_num[num] = replace(
-                track, title=new_title, artist=new_artist, isrc=new_isrc
-            )
+        if new_title != track.title or new_artist != track.artist or new_isrc != track.isrc:
+            track_by_num[num] = replace(track, title=new_title, artist=new_artist, isrc=new_isrc)
             changed = True
 
     if not changed:

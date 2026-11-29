@@ -28,9 +28,7 @@ def test_artist_names_multi_value_and_feat() -> None:
         'Guest',
         'Other',
     ]
-    assert _artist_names_for_tags(value, style='feat') == [
-        'Main feat. Guest & Other'
-    ]
+    assert _artist_names_for_tags(value, style='feat') == ['Main feat. Guest & Other']
 
 
 def test_people_tag_values_never_keeps_semicolon_blob() -> None:
@@ -47,6 +45,7 @@ def test_is_compilation_various_artists() -> None:
     assert _is_compilation(AlbumMetadata(artist='Various Artists'))
     assert _is_compilation(AlbumMetadata(artist='VA'))
     assert not _is_compilation(AlbumMetadata(artist='Radiohead'))
+    assert _is_compilation(AlbumMetadata(artist='Some Artist', compilation=True))
 
 
 def test_apply_id3_compilation_writes_tcmp_for_va() -> None:
@@ -136,13 +135,106 @@ def test_apply_vorbis_writes_date_barcode_isrc() -> None:
     assert audio['DATE'] == ['1997-06-16']
     assert audio['BARCODE'] == ['0123456789012']
     assert audio['ISRC'] == ['USRC17607839']
+    assert audio['CATALOGNUMBER'] == ['CAT']
     # Still omitted extras.
     assert 'MEDIA' not in audio
     assert 'MUSICBRAINZ_RECORDINGID' not in audio
     assert 'MUSICBRAINZ_ALBUMID' not in audio
-    assert 'CATALOGNUMBER' not in audio
     assert 'RELEASECOUNTRY' not in audio
     assert 'MUSICBRAINZ_DISCID' not in audio
+
+
+def test_apply_vorbis_writes_credits_and_classical() -> None:
+    audio: dict[str, list[str]] = {}
+    album = AlbumMetadata(
+        title='Album',
+        artist='Orchestra',
+        catalog_number='DG-123',
+        style='Chamber Music; Romantic',
+        producer='Walter Legge',
+        tracks=[
+            TrackMetadata(
+                number=1,
+                title='I. Allegro',
+                artist='Orchestra',
+                composer='Beethoven; Someone',
+                lyricist='',
+                conductor='Karajan',
+                work='Symphony no. 5',
+                movement='I. Allegro',
+                movementnumber=1,
+                movementtotal=4,
+                showmovement=True,
+                performer='Anne-Sophie Mutter (violin)',
+            )
+        ],
+    )
+    TagWriter()._apply_vorbis(
+        audio,
+        title='I. Allegro',
+        artists=['Orchestra'],
+        album='Album',
+        album_artists=['Orchestra'],
+        track_number=1,
+        total_tracks=4,
+        album_meta=album,
+        composer='Beethoven; Someone',
+        conductor='Karajan',
+        work='Symphony no. 5',
+        movement='I. Allegro',
+        movementnumber=1,
+        movementtotal=4,
+        showmovement=True,
+        producer='Walter Legge',
+        performer='Anne-Sophie Mutter (violin)',
+        style='Chamber Music; Romantic',
+        rich_credits=True,
+    )
+    assert audio['COMPOSER'] == ['Beethoven', 'Someone']
+    assert audio['CONDUCTOR'] == ['Karajan']
+    assert audio['WORK'] == ['Symphony no. 5']
+    assert audio['SHOWMOVEMENT'] == ['1']
+    assert audio['MOVEMENTNAME'] == ['I. Allegro']
+    assert audio['MOVEMENT'] == ['1']
+    assert audio['MOVEMENTTOTAL'] == ['4']
+    assert audio['PRODUCER'] == ['Walter Legge']
+    assert audio['PERFORMER'] == ['Anne-Sophie Mutter (violin)']
+    assert audio['STYLE'] == ['Chamber Music', 'Romantic']
+    assert audio['CATALOGNUMBER'] == ['DG-123']
+    assert 'COPYRIGHT' not in audio
+
+
+def test_apply_vorbis_rich_credits_off_clears_extras() -> None:
+    audio: dict[str, list[str]] = {
+        'WORK': ['W'],
+        'PRODUCER': ['P'],
+        'PERFORMER': ['Miles Davis (trumpet)'],
+        'STYLE': ['Bop'],
+        'SHOWMOVEMENT': ['1'],
+        'COMPOSER': ['Bach'],
+    }
+    TagWriter()._apply_vorbis(
+        audio,
+        title='Song',
+        artists=['A'],
+        album='Album',
+        album_artists=['A'],
+        track_number=1,
+        total_tracks=1,
+        album_meta=AlbumMetadata(title='Album', artist='A'),
+        composer='Bach',
+        work='Should not write',
+        producer='Should not write',
+        performer='Should not write',
+        style='Should not write',
+        rich_credits=False,
+    )
+    assert audio['COMPOSER'] == ['Bach']
+    assert 'WORK' not in audio
+    assert 'PRODUCER' not in audio
+    assert 'PERFORMER' not in audio
+    assert 'STYLE' not in audio
+    assert 'SHOWMOVEMENT' not in audio
 
 
 def test_apply_vorbis_encoder_and_encoded_by() -> None:
@@ -191,6 +283,58 @@ def test_date_barcode_isrc_helpers() -> None:
     assert _track_isrc(album, 1) == 'USRC17607839'
     assert _album_barcode(AlbumMetadata(barcode='123')) == ''
     assert _track_isrc(AlbumMetadata(tracks=[]), 1) == ''
+
+
+def test_apply_vorbis_clears_empty_album_fields_and_credits() -> None:
+    audio: dict[str, list[str]] = {
+        'GENRE': ['Rock'],
+        'LABEL': ['Old'],
+        'DATE': ['1990'],
+        'BARCODE': ['0123456789012'],
+        'CATALOGNUMBER': ['OLD'],
+        'COMPILATION': ['1'],
+        'COMPOSER': ['X'],
+        'WORK': ['W'],
+        'MOVEMENTNAME': ['M'],
+        'MOVEMENT': ['1'],
+        'MOVEMENTTOTAL': ['4'],
+        'SHOWMOVEMENT': ['1'],
+    }
+    TagWriter()._apply_vorbis(
+        audio,
+        title='Song',
+        artists=['A'],
+        album='Album',
+        album_artists=['A'],
+        track_number=1,
+        total_tracks=1,
+        album_meta=AlbumMetadata(title='Album', artist='A'),
+        composer='',
+        work='',
+        movement='',
+        movementnumber=0,
+        movementtotal=0,
+        showmovement=False,
+        rich_credits=True,
+    )
+    assert 'GENRE' not in audio
+    assert 'LABEL' not in audio
+    assert 'DATE' not in audio
+    assert 'BARCODE' not in audio
+    assert 'CATALOGNUMBER' not in audio
+    assert 'COMPILATION' not in audio
+    assert 'COMPOSER' not in audio
+    assert 'WORK' not in audio
+    assert 'MOVEMENTNAME' not in audio
+    assert 'MOVEMENT' not in audio
+    assert 'MOVEMENTTOTAL' not in audio
+    assert 'SHOWMOVEMENT' not in audio
+
+
+def test_is_compilation_va_not_sticky_without_flag() -> None:
+    # Editing away from VA clears compilation when the RG flag is unset.
+    assert not _is_compilation(AlbumMetadata(artist='Radiohead', compilation=False))
+    assert _is_compilation(AlbumMetadata(artist='Radiohead', compilation=True))
 
 
 def test_apply_vorbis_image_mode_omits_track_and_isrc() -> None:

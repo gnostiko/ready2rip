@@ -16,6 +16,7 @@ gi.require_version('Adw', '1')
 from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango
 
 from ready2rip import config
+from ready2rip.accuraterip import AccurateRipConfidence
 from ready2rip.artwork.fetch import (
     ArtworkImage,
     apply_artwork_to_picture,
@@ -174,11 +175,17 @@ class Ready2RipWindow(
         self._track_checks: dict[int, Gtk.CheckButton] = {}
         self._track_title_entries: dict[int, Gtk.Entry] = {}
         self._track_artist_entries: dict[int, Gtk.Entry] = {}
+        self._track_composer_entries: dict[int, Gtk.Entry] = {}
         self._track_title_labels: dict[int, Gtk.Label] = {}
         self._track_artist_labels: dict[int, Gtk.Label] = {}
-        self._track_status_labels: dict[int, Gtk.Label] = {}
+        self._track_composer_labels: dict[int, Gtk.Label] = {}
+        self._track_status_labels: dict[int, Gtk.Image] = {}
         self._track_title_fields: dict[int, Gtk.Widget] = {}
         self._track_artist_fields: dict[int, Gtk.Widget] = {}
+        self._track_composer_fields: dict[int, Gtk.Widget] = {}
+        self._track_credit_entries: dict[int, dict[str, Gtk.Entry]] = {}
+        self._track_credit_labels: dict[int, dict[str, Gtk.Label]] = {}
+        self._show_track_credits = False
         self._tracks_editing = False
         self._track_edit_button: Gtk.Button | None = None
         self._track_artist_button: Gtk.Button | None = None
@@ -190,9 +197,10 @@ class Ready2RipWindow(
         self._custom_filename_template = ''
         # Last lossy-encode custom root (cleared from the entry when leaving Custom).
         self._custom_also_directory = ''
-        # Lead (#), Verify, and Time stay locked; Title|Artist use a fixed
-        # 50/50 grid so column headers do not drift when the window is resized.
+        # Lead (#), Verify, Time, and Extras chevron stay locked;
+        # Title|Artist|Composer use a homogeneous 3-col grid so headers do not drift.
         self._track_lead_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        self._track_extras_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._track_status_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._track_dur_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._album_field_rows: list[Gtk.Widget] = []
@@ -200,9 +208,11 @@ class Ready2RipWindow(
         self._album_artist_row: Adw.EntryRow | None = None
         self._album_date_row: Adw.EntryRow | None = None
         self._album_genre_row: Adw.EntryRow | None = None
+        self._album_style_row: Adw.EntryRow | None = None
         self._album_disc_row: Adw.EntryRow | None = None
+        self._track_credit_expanders: dict[int, Gtk.ToggleButton] = {}
+        self._track_credit_revealers: dict[int, Gtk.Revealer] = {}
         self._track_header_suffix: Gtk.Widget | None = None
-        self._disc_rows: list[Adw.ActionRow] = []
         self._drive_rows: list[Gtk.Widget] = []
         self._lookup_generation = 0
         self._looking_up = False
@@ -213,6 +223,11 @@ class Ready2RipWindow(
         self._artwork: ArtworkImage | None = None
         self._artwork_embed: ArtworkImage | None = None  # lossy embed size
         self._artwork_embed_lossless: ArtworkImage | None = None
+        # Adwaita-muted RGB wash from cover for album-art progress fill.
+        self._banner_art_rgb: tuple[int, int, int] | None = None
+        # Last AccurateRip results for this disc (persisted in metadata cache).
+        self._accuraterip_results: list = []
+        self._accuraterip_offset: int | None = None
         self._art_generation = 0
         self._lyrics_generation = 0
         self._ripping = False
@@ -241,58 +256,83 @@ class Ready2RipWindow(
         self._banner_shown = 0.0
         self._banner_target = 0.0
         self._banner_css_frac = -1.0
+        self._banner_css_key = None
         self._banner_tick_id: int | None = None
         self._banner_last_us = 0
         self._banner_hold = False
         self._banner_provider = Gtk.CssProvider()
         self._flash_id: int | None = None
         self._cover_fit_id: int | None = None
+        self._cover_fit_force = False
+        self._cover_fit_retries = 0
         self._drive_tray_row: Adw.ActionRow | None = None
         self.store = store if store is not None else SettingsStore()
         self._device = self.store.get().device
 
         self._settings_dialog: Adw.Dialog | None = None
-        # Preferences pages: Ripping / Encoding / Metadata / Drive
+        # Preferences pages: Ripping / Output / Metadata / Drive
         self.verify_group = Adw.PreferencesGroup(
             title='Verify',
-            description=(
-                'Secure = local CRC; AccurateRip = online confirm'
-            ),
+            description=('Secure = local CRC; AccurateRip = online confirm'),
         )
         self.extras_group = Adw.PreferencesGroup(
             title='Extras',
             description='Disc image, hidden audio, logs, and CUE sheets',
         )
-        self.automation_group = Adw.PreferencesGroup(title='Automation')
-        self.encoding_group = Adw.PreferencesGroup(
-            title='Encoding',
-            description='Primary lossless format and optional lossy companion',
+        self.automation_group = Adw.PreferencesGroup(
+            title='Automation',
+            description='Start and finish ripping without extra clicks',
         )
-        self.files_group = Adw.PreferencesGroup(
-            title='Files',
-            description='Where ripped albums are written',
+        self.destination_group = Adw.PreferencesGroup(
+            title='Destination',
+            description='Root folder and what to do when files already exist',
+        )
+        # Back-compat alias used by older prefs helpers.
+        self.files_group = self.destination_group
+        self.primary_format_group = Adw.PreferencesGroup(
+            title='Primary format',
+            description='Lossless encode for the main rip',
+        )
+        self.encoding_group = self.primary_format_group
+        self.companion_encode_group = Adw.PreferencesGroup(
+            title='Companion encode',
+            description=(
+                'Optional lossy copies beside the primary rip. '
+                'Unavailable while Copy image is on (Ripping)'
+            ),
         )
         self.naming_group = Adw.PreferencesGroup(
             title='Naming',
-            description='Album folders, track filenames, and multi-artist style',
+            description=(
+                'Album folders, track filenames, and multi-artist style '
+                '(including the M4A feat. exception)'
+            ),
+        )
+        self.maintenance_group = Adw.PreferencesGroup(
+            title='Maintenance',
+            description='Cached metadata and covers on this computer',
         )
         self.device_group = Adw.PreferencesGroup(title='Device')
         self.lookup_group = Adw.PreferencesGroup(
             title='Lookup',
-            description='Online metadata sources',
+            description='Fetch album and track names when a disc is inserted',
         )
         self.artwork_group = Adw.PreferencesGroup(
             title='Artwork',
             description='Download covers and embed them into audio files',
         )
-        self.tags_group = Adw.PreferencesGroup(
-            title='Tags',
-            description=(
-                'Loudness, lyrics, and Encoded by (ready2rip). '
-                'Encoder always names the codec'
-            ),
+        self.loudness_group = Adw.PreferencesGroup(
+            title='Loudness',
+            description='ReplayGain and iTunes Sound Check',
         )
-        self.disc_group = Adw.PreferencesGroup(title='Disc')
+        self.lyrics_group = Adw.PreferencesGroup(
+            title='Lyrics',
+            description='LRCLIB lookup and lossless save options',
+        )
+        self.encode_tags_group = Adw.PreferencesGroup(
+            title='Tags',
+            description=('Optional Encoded by (Ready2Rip). Encoder always names the codec tool'),
+        )
         self.drive_group = Adw.PreferencesGroup(title='Drive')
         self._flac_levels = [level for level, _label in FLAC_LEVELS]
         self._wavpack_levels = [level for level, _label in WAVPACK_LEVELS]
@@ -331,7 +371,7 @@ class Ready2RipWindow(
         self._device = device
         self.status_page.set_title('Looking for a disc')
         self.status_page.set_description(f'Looking for an audio CD on {device}…')
-        # Drive identity (udev/sysfs) is cheap — fill Technical → Drive immediately.
+        # Drive identity (udev/sysfs) is cheap — fill Drive page immediately.
         try:
             self._rebuild_drive_rows(device, allow_optical=False)
         except Exception:
@@ -402,19 +442,31 @@ class Ready2RipWindow(
                 (self.verify_group, self.extras_group, self.automation_group),
             ),
             (
-                'Encoding',
+                'Output',
                 'document-properties-symbolic',
-                (self.encoding_group, self.files_group, self.naming_group),
+                (
+                    self.destination_group,
+                    self.primary_format_group,
+                    self.companion_encode_group,
+                    self.naming_group,
+                    self.maintenance_group,
+                ),
             ),
             (
                 'Metadata',
                 'audio-x-generic-symbolic',
-                (self.lookup_group, self.artwork_group, self.tags_group),
+                (
+                    self.lookup_group,
+                    self.artwork_group,
+                    self.loudness_group,
+                    self.lyrics_group,
+                    self.encode_tags_group,
+                ),
             ),
             (
                 'Drive',
                 'drive-optical-symbolic',
-                (self.device_group, self.disc_group, self.drive_group),
+                (self.device_group, self.drive_group),
             ),
         ]
 
@@ -430,11 +482,10 @@ class Ready2RipWindow(
         stack = Adw.ViewStack()
         stack.set_vexpand(True)
         stack.set_hexpand(True)
-        # Crossfade between settings pages (Adw.ViewStack, libadwaita ≥ 1.7).
+        # GNOME/Adwaita default: crossfade at the ViewStack default duration (200 ms).
         # AppImage GNOME prefix may be older; skip when unavailable.
         if hasattr(stack, 'set_enable_transitions'):
             stack.set_enable_transitions(True)
-            stack.set_transition_duration(200)
 
         switcher = Adw.ViewSwitcher(stack=stack)
         switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
@@ -442,7 +493,6 @@ class Ready2RipWindow(
         # Wide: page switcher in the header. Narrow: “Settings” title + bottom bar.
         title_stack = Gtk.Stack()
         title_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        title_stack.set_transition_duration(150)
         title_stack.add_named(switcher, 'switcher')
         title_label = Gtk.Label(label='Settings')
         title_label.add_css_class('title')
@@ -534,8 +584,10 @@ class Ready2RipWindow(
         self.cover_frame.add_controller(motion)
 
         self._attach_art_album_grid()
-        self.art_album_row.connect('notify::width', self._on_art_album_geometry)
-        self.album_edit_group.connect('notify::height', self._on_art_album_geometry)
+        # GTK4 does not emit notify::width/height on allocate — rely on map,
+        # stack page changes, and retries until the Album list is measured.
+        self.album_edit_group.connect('map', self._on_art_album_geometry)
+        self.stack.connect('notify::visible-child', self._on_stack_visible_child)
 
     def _attach_art_album_grid(self) -> None:
         """Place Artwork beside Album; cover square matches Album list height."""
@@ -547,6 +599,7 @@ class Ready2RipWindow(
         if album.get_parent() is grid:
             grid.remove(album)
         # Non-homogeneous: art column tracks the square cover; Album fills rest.
+        # 18px is Adwaita's medium spacing between adjacent preference groups.
         grid.set_column_homogeneous(False)
         grid.set_column_spacing(18)
         art.set_hexpand(False)
@@ -556,14 +609,23 @@ class Ready2RipWindow(
         grid.attach(art, 0, 0, 1, 1)
         grid.attach(album, 1, 0, 1, 1)
 
-    def _on_art_album_geometry(self, *_args) -> None:
+    def _on_stack_visible_child(self, *_args) -> None:
+        if self.stack.get_visible_child_name() == 'disc':
+            self._on_art_album_geometry(force=True)
+
+    def _on_art_album_geometry(self, *_args, force: bool = False) -> None:
+        if force:
+            self._cover_fit_force = True
+            self._cover_fit_retries = 0
         if self._cover_fit_id is not None:
             return
         self._cover_fit_id = GLib.timeout_add(32, self._run_fit_cover)
 
     def _run_fit_cover(self) -> bool:
         self._cover_fit_id = None
-        self._fit_cover_to_column()
+        force = bool(getattr(self, '_cover_fit_force', False))
+        self._cover_fit_force = False
+        self._fit_cover_to_column(force=force)
         return GLib.SOURCE_REMOVE
 
     @staticmethod
@@ -579,48 +641,85 @@ class Ready2RipWindow(
         listbox = content.get_first_child()
         return listbox if isinstance(listbox, Gtk.ListBox) else None
 
-    def _album_fields_height(self) -> int:
-        """Pixel height of the Album boxed-list (Title through Disc)."""
+    # Adwaita EntryRow header band (~50px) + boxed-list separators (~6px).
+    _ALBUM_ROW_HEIGHT_ESTIMATE = 50
+    _ALBUM_LIST_SEPARATOR_ESTIMATE = 6
+    _COVER_FIT_MAX_RETRIES = 24
+
+    def _album_fields_height(self) -> tuple[int, bool]:
+        """Return ``(height_px, measured)`` for the Album boxed list.
+
+        *measured* is True only when the listbox (or every visible row) has a
+        real allocation. Estimates are fine for a first paint but must not stop
+        retries — boxed-list separators make ``n * 50`` short of the true height,
+        and GTK4 does not notify ``height`` on allocate.
+        """
         listbox = self._preferences_listbox(self.album_edit_group)
         if listbox is not None:
             h = listbox.get_height()
             if h > 0:
-                return h
-        # Fallback before allocate: sum mapped rows.
+                return h, True
+        visible_rows = [row for row in self._album_field_rows if row.get_visible()]
+        n = len(visible_rows)
+        if n == 0:
+            return 0, False
         total = 0
         measured = 0
-        for row in self._album_field_rows:
+        for row in visible_rows:
             h = row.get_height()
             if h > 0:
                 total += h
                 measured += 1
-        if measured == 0:
-            return 0
-        n = len(self._album_field_rows)
-        if n > measured:
-            total = round(total * (n / measured))
-        return total
+        if measured == n:
+            # Row heights omit list separators; prefer listbox when possible.
+            # If the listbox is still 0, approximate separators.
+            sep = self._ALBUM_LIST_SEPARATOR_ESTIMATE * max(0, n - 1)
+            return total + sep, False
+        if measured > 0:
+            avg = total / measured
+            sep = self._ALBUM_LIST_SEPARATOR_ESTIMATE * max(0, n - 1)
+            return round(avg * n) + sep, False
+        sep = self._ALBUM_LIST_SEPARATOR_ESTIMATE * max(0, n - 1)
+        return n * self._ALBUM_ROW_HEIGHT_ESTIMATE + sep, False
 
-    def _cover_size_for_row(self) -> int | None:
-        """Square edge = exact Album list height (Title→Disc)."""
-        fields_h = self._album_fields_height()
+    def _cover_size_for_row(self) -> tuple[int | None, bool]:
+        """Square edge clamped to cover limits; second value is *measured*."""
+        fields_h, measured = self._album_fields_height()
         if fields_h <= 0:
-            return None
-        # Match the list height exactly so cover and Album block stay even.
-        return max(self._COVER_SIZE_MIN, min(self._COVER_SIZE_MAX, fields_h))
+            return None, False
+        size = max(self._COVER_SIZE_MIN, min(self._COVER_SIZE_MAX, fields_h))
+        return size, measured
 
-    def _fit_cover_to_column(self) -> None:
-        """Keep the cover square equal to the Album Title→Disc list height."""
-        size = self._cover_size_for_row()
+    def _schedule_cover_fit_retry(self) -> None:
+        """Retry fit until Album list height is measured (map / page switch)."""
+        retries = int(getattr(self, '_cover_fit_retries', 0))
+        if retries >= self._COVER_FIT_MAX_RETRIES:
+            self._cover_fit_retries = 0
+            return
+        self._cover_fit_retries = retries + 1
+        self._cover_fit_force = True
+        if self._cover_fit_id is not None:
+            return
+        self._cover_fit_id = GLib.timeout_add(50, self._run_fit_cover)
+
+    def _fit_cover_to_column(self, *, force: bool = False) -> None:
+        """Keep the cover square equal to the Album fields list height."""
+        size, measured = self._cover_size_for_row()
         if size is None:
+            self._schedule_cover_fit_retry()
             return
-        if size == getattr(self, '_cover_display_size', None):
+        prev = getattr(self, '_cover_display_size', None)
+        if size != prev or force:
+            self._apply_cover_display_size(size)
+            if self._artwork is not None:
+                apply_artwork_to_picture(self.cover_picture, self._artwork, edge=size)
+            else:
+                self._apply_blank_cover_paintable(size)
+        if not measured:
+            # Estimate (or partial row measure) — keep polling for real allocation.
+            self._schedule_cover_fit_retry()
             return
-        self._apply_cover_display_size(size)
-        if self._artwork is not None:
-            apply_artwork_to_picture(self.cover_picture, self._artwork, edge=size)
-        else:
-            self._apply_blank_cover_paintable(size)
+        self._cover_fit_retries = 0
 
     def _apply_cover_display_size(self, size: int) -> None:
         self._cover_display_size = size
@@ -659,6 +758,16 @@ class Ready2RipWindow(
             self._banner_provider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 20,
         )
+        try:
+            Adw.StyleManager.get_default().connect('notify::dark', self._on_color_scheme_changed)
+        except Exception:
+            pass
+        self._apply_banner_fill()
+
+    def _on_color_scheme_changed(self, *_args) -> None:
+        self._refresh_banner_art_color()
+        self._banner_css_key = None
+        self._banner_css_frac = -1.0
         self._apply_banner_fill()
 
     def _set_cover_actions_visible(self, visible: bool) -> None:
@@ -761,9 +870,7 @@ class Ready2RipWindow(
 
         if settings.embed_artwork_lossless and self._artwork_embed_lossless is not None:
             emb_l = self._artwork_embed_lossless
-            self.cover_embed_lossless_label.set_text(
-                f'Lossless {emb_l.width}×{emb_l.height}'
-            )
+            self.cover_embed_lossless_label.set_text(f'Lossless {emb_l.width}×{emb_l.height}')
             self.cover_embed_lossless_label.set_tooltip_text(
                 f'Lossless embed size ({emb_l.width}×{emb_l.height})'
             )
@@ -778,9 +885,7 @@ class Ready2RipWindow(
         """Detect row on the Drive page; Sample offset nests inside the expander."""
         settings = self.store.get()
         self._setup_row = Adw.ExpanderRow(title='Detect sample offset')
-        self._setup_row.set_tooltip_text(
-            "Measure this drive's AccurateRip sample offset"
-        )
+        self._setup_row.set_tooltip_text("Measure this drive's AccurateRip sample offset")
 
         # Status checkmark when calibrated (GNOME: symbolic + success).
         self._setup_ok_icon = Gtk.Image()
@@ -925,7 +1030,7 @@ class Ready2RipWindow(
         return enabled
 
     def _build_options_rows(self) -> None:
-        """Build Ripping / Encoding / Drive preference rows."""
+        """Build Ripping / Output / Drive preference rows."""
         settings = self.store.get()
         default_out = default_output_directory()
         ids = [e[0] for e in ENCODERS]
@@ -1026,7 +1131,7 @@ class Ready2RipWindow(
         build_ripping_settings(self, settings)
 
     def _build_metadata_rows(self) -> None:
-        """Build Metadata page: Lookup, Artwork, Tags."""
+        """Build Metadata page: Lookup, Artwork, Loudness, Lyrics, Encode tags."""
         from ready2rip.ui.prefs_metadata import build_metadata_rows
 
         build_metadata_rows(self, self.store.get())
@@ -1107,11 +1212,13 @@ class Ready2RipWindow(
         handler,
     ) -> None:
         if fmt in ('', 'wav', 'aiff', 'alac'):
-            # Stay in-layout (no height jump); Quality is N/A for PCM / ALAC.
+            # Hide Quality for PCM / ALAC (no compression choice).
+            row.set_visible(False)
             row.set_sensitive(False)
-            row.set_subtitle('Not applicable')
+            row.set_subtitle('')
             setattr(self, kind_attr, None)
             return
+        row.set_visible(True)
         row.set_sensitive(True)
         row.set_subtitle('')
         current_kind = getattr(self, kind_attr)
@@ -1147,12 +1254,13 @@ class Ready2RipWindow(
             else 'format_subdir'
         )
         show_also_dir = also_on and folder_id == 'custom_folder'
-        # Keep the custom-folder row in layout; dim it unless Folder is Custom.
+        # Keep the custom-folder row in layout; dim unless Location is Custom.
+        # EntryRow has no subtitle — use tooltip for the dimmed hint.
         self._also_directory_row.set_sensitive(show_also_dir)
         self._also_directory_row.set_tooltip_text(
             'Output root for the lossy encode'
             if show_also_dir
-            else 'Available when Folder is Custom folder'
+            else 'Used when Location is Custom folder'
         )
         if also_on:
             self._fill_quality_combo(
@@ -1165,9 +1273,7 @@ class Ready2RipWindow(
             self._also_quality_row.set_sensitive(True)
             self._also_folder_row.set_sensitive(True)
         if also_fmt == 'qaac' and not qaac_available():
-            self._also_format_row.set_subtitle(
-                'Requires Wine, qaac.exe, and Apple AAC codecs'
-            )
+            self._also_format_row.set_subtitle('Requires Wine, qaac.exe, and Apple AAC codecs')
         else:
             self._also_format_row.set_subtitle('')
         # Copy Image disables Also encode (engine skips companions).
@@ -1317,7 +1423,8 @@ class Ready2RipWindow(
             setattr(self, custom_attr, stored)
             entry.set_text(stored)
         else:
-            entry.set_text('')
+            # Show the preset pattern so the field never looks unset.
+            entry.set_text(schemes[idx].template)
         self._sync_naming_scheme_row_tooltip(combo, schemes)
 
     @staticmethod
@@ -1340,19 +1447,19 @@ class Ready2RipWindow(
         entry_handler,
         help_text: str,
     ) -> None:
-        """Dim template entry unless Custom; keep presets blank until typed."""
+        """Dim template entry unless Custom; presets show their pattern."""
         idx = combo.get_selected()
         custom = 0 <= idx < len(schemes) and schemes[idx].id == 'custom'
         entry.set_sensitive(custom)
-        entry.set_tooltip_text(
-            help_text if custom else 'Choose Custom… to edit this template'
-        )
-        if not custom and entry.get_text():
-            self._with_handler_blocked(
-                entry,
-                entry_handler,
-                lambda: entry.set_text(''),
-            )
+        entry.set_tooltip_text(help_text if custom else 'Choose Custom… to edit this template')
+        if not custom and 0 <= idx < len(schemes):
+            pattern = schemes[idx].template
+            if entry.get_text() != pattern:
+                self._with_handler_blocked(
+                    entry,
+                    entry_handler,
+                    lambda: entry.set_text(pattern),
+                )
         self._sync_naming_scheme_row_tooltip(combo, schemes)
 
     def _sync_naming_scheme_ui(self) -> None:
@@ -1413,8 +1520,10 @@ class Ready2RipWindow(
             self._with_handler_blocked(entry, entry_handler, lambda: entry.set_text(remembered))
             self.store.update(**{store_key: remembered or default_template})
         else:
-            # Preset: save its template; leave the entry blank (tooltip has path).
-            self._with_handler_blocked(entry, entry_handler, lambda: entry.set_text(''))
+            # Preset: save its template and show the pattern in the dimmed entry.
+            self._with_handler_blocked(
+                entry, entry_handler, lambda: entry.set_text(scheme.template)
+            )
             self.store.update(**{store_key: scheme.template})
 
         # Re-assert selection so the dropdown shows the chosen preset.
@@ -1600,8 +1709,17 @@ class Ready2RipWindow(
     def _on_mb_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         self.store.update(use_musicbrainz=row.get_active())
 
-    def _on_freedb_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(use_freedb=row.get_active())
+    def _on_rich_credits_toggled(self, row: Adw.SwitchRow, *_args) -> None:
+        self.store.update(rich_credits=row.get_active())
+        self._sync_album_style_visibility()
+        # Rebuild so Style height + track chevrons match the preference now.
+        if self._disc is not None:
+            selected = {num: check.get_active() for num, check in self._track_checks.items()}
+            self._rebuild_track_list(self._disc)
+            for num, was in selected.items():
+                if num in self._track_checks:
+                    self._track_checks[num].set_active(was)
+        self._toast('Applies on the next MusicBrainz lookup')
 
     def _on_auto_lookup_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
         self._apply_feature_enable(
@@ -1611,8 +1729,8 @@ class Ready2RipWindow(
         )
 
     def _sync_lookup_source_sensitivity(self, lookup_enabled: bool) -> None:
-        for row in (self._mb_row, self._freedb_row):
-            row.set_sensitive(lookup_enabled)
+        self._mb_row.set_sensitive(lookup_enabled)
+        # Detailed credits stays available for manual Lookup / editing.
 
     def _on_rip_mode_changed(self, row: Adw.ComboRow, *_args) -> None:
         from ready2rip.settings_defs import (
@@ -1725,9 +1843,11 @@ class Ready2RipWindow(
         *,
         values: list[int] | None = None,
     ) -> None:
-        opts = values or getattr(self, '_art_size_values_lossy', None) or [
-            px for px, _label in ARTWORK_SIZES
-        ]
+        opts = (
+            values
+            or getattr(self, '_art_size_values_lossy', None)
+            or [px for px, _label in ARTWORK_SIZES]
+        )
         try:
             row.set_selected(opts.index(int(size)))
         except ValueError:
@@ -1785,14 +1905,10 @@ class Ready2RipWindow(
     # —— Header actions ——
 
     def _setup_lookup_menu(self) -> None:
-        """Lookup menu: disc ID providers, gnudb, or a MusicBrainz release link."""
+        """Lookup menu: MusicBrainz disc ID or a pasted release link."""
         disc_action = Gio.SimpleAction.new('lookup-disc', None)
         disc_action.connect('activate', self._on_lookup_disc)
         self.add_action(disc_action)
-
-        gnudb_action = Gio.SimpleAction.new('lookup-gnudb', None)
-        gnudb_action.connect('activate', self._on_lookup_gnudb)
-        self.add_action(gnudb_action)
 
         mb_action = Gio.SimpleAction.new('lookup-mb-url', None)
         mb_action.connect('activate', self._on_lookup_mb_url)
@@ -1801,7 +1917,6 @@ class Ready2RipWindow(
         menu = Gio.Menu()
         section = Gio.Menu()
         section.append('By disc ID', 'win.lookup-disc')
-        section.append('From gnudb', 'win.lookup-gnudb')
         section.append('MusicBrainz link…', 'win.lookup-mb-url')
         menu.append_section(None, section)
         self.lookup_button.set_menu_model(menu)
@@ -1845,8 +1960,6 @@ class Ready2RipWindow(
         base = raw.split('+', 1)[0].strip()
         names = {
             'musicbrainz': 'MusicBrainz',
-            'freedb': 'gnudb',
-            'gnudb': 'gnudb',
             'cd-text': 'CD-TEXT',
             'cdtext': 'CD-TEXT',
             'cache': 'cache',
@@ -1924,12 +2037,28 @@ class Ready2RipWindow(
                 self._album_date_row.set_text(normalize_release_date(album.date) if album else '')
             if self._album_genre_row is not None:
                 self._album_genre_row.set_text(album.genre if album else '')
+            if self._album_style_row is not None:
+                self._album_style_row.set_text(album.style if album else '')
             disc_num = max(1, int(album.medium_position)) if album else 1
             disc_total = max(1, int(album.medium_count)) if album else 1
             if self._album_disc_row is not None:
                 self._album_disc_row.set_text(f'{disc_num}/{disc_total}')
+            self._sync_album_style_visibility()
         finally:
             self._suppress_meta_write = False
+
+    def _sync_album_style_visibility(self) -> None:
+        """Show Album Style with Detailed credits; refit Artwork to the new height."""
+        row = getattr(self, '_album_style_row', None)
+        if row is None:
+            return
+        want = bool(self.store.get().rich_credits)
+        if row.get_visible() == want:
+            return
+        row.set_visible(want)
+        # Drop sticky size so retries remeasure after Style is added/removed.
+        self._cover_display_size = None
+        self._on_art_album_geometry(force=True)
 
     def _on_album_field_changed(self, *_args) -> None:
         if self._suppress_meta_write or self._disc is None:
@@ -1943,6 +2072,8 @@ class Ready2RipWindow(
             album.date = normalize_release_date(self._album_date_row.get_text())
         if self._album_genre_row is not None:
             album.genre = self._album_genre_row.get_text().strip()
+        if self._album_style_row is not None and self._album_style_row.get_visible():
+            album.style = self._album_style_row.get_text().strip()
         if self._album_disc_row is not None:
             disc_num, disc_total = parse_disc_field(self._album_disc_row.get_text())
             album.medium_position = disc_num
@@ -1979,74 +2110,213 @@ class Ready2RipWindow(
             return
         if not self._meta_cache.has_useful_metadata(self._album) and self._artwork is None:
             return
+        ar = list(getattr(self, '_accuraterip_results', []) or [])
+        # Always pass a list so an empty result clears stale on-disk Verify data.
         self._meta_cache.save(
             self._disc,
             self._album,
             self._ids,
             artwork=self._artwork,
+            accuraterip=ar,
+            accuraterip_offset=getattr(self, '_accuraterip_offset', None),
         )
+
+    def _on_progress_fill_changed(self, row: Adw.ComboRow, *_args) -> None:
+        ids = getattr(self, '_progress_fill_ids', None) or []
+        idx = row.get_selected()
+        if 0 <= idx < len(ids):
+            self.store.update(progress_fill=ids[idx])
+            self._refresh_banner_art_color()
+            self._banner_css_frac = -1.0
+            self._apply_banner_fill()
+
+    def _on_clear_cache_clicked(self, *_args) -> None:
+        dialog = Adw.AlertDialog(
+            heading='Clear cache?',
+            body=(
+                'This removes cached album metadata and covers from '
+                '~/.cache/ready2rip/metadata. Your settings are not changed. '
+                'The disc currently loaded stays in memory until you eject.'
+            ),
+        )
+        dialog.add_response('cancel', 'Cancel')
+        dialog.add_response('clear', 'Clear')
+        dialog.set_response_appearance('clear', Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response('cancel')
+        dialog.set_close_response('cancel')
+
+        def on_response(_dlg: Adw.AlertDialog, response: str) -> None:
+            if response != 'clear':
+                return
+            removed = self._meta_cache.clear_all()
+            self._toast(f'Cache cleared · {removed} file{"s" if removed != 1 else ""} removed')
+
+        dialog.connect('response', on_response)
+        dialog.present(self)
+
+    def _style_is_dark(self) -> bool:
+        try:
+            return bool(Adw.StyleManager.get_default().get_dark())
+        except Exception:
+            return False
+
+    def _refresh_banner_art_color(self) -> None:
+        """Recompute album-art accent for the rip banner (or clear it)."""
+        art = self._artwork
+        if art is None or not art.data:
+            self._banner_art_rgb = None
+            return
+        try:
+            from ready2rip.artwork.color import adwaita_accent_rgb
+
+            self._banner_art_rgb = adwaita_accent_rgb(art, dark=self._style_is_dark())
+        except Exception:
+            self._banner_art_rgb = None
+
+    def _banner_fill_rgb(self) -> tuple[int, int, int] | None:
+        if self.store.get().progress_fill != 'album-art':
+            return None
+        return getattr(self, '_banner_art_rgb', None)
 
     def _rebuild_track_list(self, info: DiscInfo | None) -> None:
         from ready2rip.ui.album_edit import rebuild_track_list
 
         rebuild_track_list(self, info)
+        # Rows are new widgets — restore Verify icons from in-memory AR.
+        self._reapply_verify_icons()
+
+    def _reapply_verify_icons(self) -> None:
+        """Re-paint track Verify icons after a list rebuild (or clear them)."""
+        ar = list(getattr(self, '_accuraterip_results', []) or [])
+        self._apply_verify_results_to_rows(ar_results=ar)
+
+    def _flush_track_edits_from_entries(self) -> None:
+        """Push title/artist/credit entry text into the album model.
+
+        ``_on_track_field_changed`` is gated on ``_tracks_editing``; call this
+        while still in edit mode (Done / rip start) so the flush is not a no-op.
+        """
+        if self._suppress_meta_write or self._disc is None:
+            return
+        for num in list(self._track_title_entries):
+            self._on_track_field_changed(num)
 
     def _on_tracks_edit_toggled(self, *_args) -> None:
-        self._tracks_editing = not self._tracks_editing
-        if not self._tracks_editing:
-            # Leaving edit mode: push entry text into model + labels.
-            for num in list(self._track_title_entries):
-                self._on_track_field_changed(num)
+        if self._tracks_editing:
+            # Leaving edit mode: flush while the editing flag is still True.
+            self._flush_track_edits_from_entries()
+            self._tracks_editing = False
             self._sync_track_labels_from_entries()
+        else:
+            self._tracks_editing = True
         self._apply_tracks_edit_mode()
 
     def _apply_tracks_edit_mode(self) -> None:
         editing = self._tracks_editing
         if self._track_edit_button is not None:
             self._track_edit_button.set_label('Done' if editing else 'Edit')
-            self._track_edit_button.set_tooltip_text(
-                'Finish editing' if editing else 'Edit titles and artists'
-            )
+            if editing:
+                tip = 'Finish editing'
+            elif self._show_track_credits:
+                tip = 'Edit titles, artists, composers, and credits'
+            else:
+                tip = 'Edit titles, artists, and composers'
+            self._track_edit_button.set_tooltip_text(tip)
         if self._track_artist_button is not None:
             self._track_artist_button.set_visible(editing)
 
         for num in self._track_title_entries:
-            title_label = self._track_title_labels.get(num)
-            artist_label = self._track_artist_labels.get(num)
-            title_entry = self._track_title_entries.get(num)
-            artist_entry = self._track_artist_entries.get(num)
-            if title_label is not None and title_entry is not None:
-                title_label.set_visible(not editing)
-                title_entry.set_visible(editing)
-            if artist_label is not None and artist_entry is not None:
-                artist_label.set_visible(not editing)
-                artist_entry.set_visible(editing)
+            for labels, entries in (
+                (self._track_title_labels, self._track_title_entries),
+                (self._track_artist_labels, self._track_artist_entries),
+                (self._track_composer_labels, self._track_composer_entries),
+            ):
+                label = labels.get(num)
+                entry = entries.get(num)
+                if label is not None and entry is not None:
+                    label.set_visible(not editing)
+                    entry.set_visible(editing)
+
+        for num, entries in self._track_credit_entries.items():
+            labels = self._track_credit_labels.get(num) or {}
+            for key, entry in entries.items():
+                label = labels.get(key)
+                if label is not None:
+                    label.set_visible(not editing)
+                entry.set_visible(editing)
 
         if editing and self._track_title_entries:
             first = min(self._track_title_entries)
             self._track_title_entries[first].grab_focus()
 
+    def _sync_people_entry_label(
+        self,
+        entry: Gtk.Entry,
+        label: Gtk.Label,
+        *,
+        empty_display: str = '—',
+    ) -> str:
+        """Normalize a people field, sync entry/label, return canonical text."""
+        text = normalize_artists(entry.get_text())
+        if entry.get_text().strip() != text:
+            self._suppress_meta_write = True
+            try:
+                entry.set_text(text)
+            finally:
+                self._suppress_meta_write = False
+        label.set_label(text or empty_display)
+        label.remove_css_class('dim-label')
+        if not text:
+            label.add_css_class('dim-label')
+        return text
+
     def _sync_track_labels_from_entries(self) -> None:
         for num, title_entry in self._track_title_entries.items():
             title = title_entry.get_text().strip()
-            artist = normalize_artists(self._track_artist_entries[num].get_text())
-            # Keep entry text canonical (A; B not A;B).
-            if self._track_artist_entries[num].get_text().strip() != artist:
-                self._suppress_meta_write = True
-                try:
-                    self._track_artist_entries[num].set_text(artist)
-                finally:
-                    self._suppress_meta_write = False
             tlab = self._track_title_labels[num]
-            alab = self._track_artist_labels[num]
             tlab.set_label(title or f'Track {num:02d}')
             tlab.remove_css_class('dim-label')
             if not title:
                 tlab.add_css_class('dim-label')
-            alab.set_label(artist or '—')
-            alab.remove_css_class('dim-label')
-            if not artist:
-                alab.add_css_class('dim-label')
+
+            self._sync_people_entry_label(
+                self._track_artist_entries[num],
+                self._track_artist_labels[num],
+            )
+            composer_entry = self._track_composer_entries.get(num)
+            composer_label = self._track_composer_labels.get(num)
+            if composer_entry is not None and composer_label is not None:
+                self._sync_people_entry_label(composer_entry, composer_label)
+
+            credits = self._track_credit_entries.get(num) or {}
+            labels = self._track_credit_labels.get(num) or {}
+            people_keys = {
+                'lyricist',
+                'conductor',
+                'producer',
+                'engineer',
+                'mixer',
+                'performer',
+                'ensemble',
+                'orchestra',
+            }
+            for key, entry in credits.items():
+                text = entry.get_text().strip()
+                if key in people_keys:
+                    text = normalize_artists(text)
+                    if entry.get_text().strip() != text:
+                        self._suppress_meta_write = True
+                        try:
+                            entry.set_text(text)
+                        finally:
+                            self._suppress_meta_write = False
+                lab = labels.get(key)
+                if lab is None:
+                    continue
+                lab.set_label(text or '—')
+                lab.remove_css_class('dim-label')
+                if not text:
+                    lab.add_css_class('dim-label')
 
     def _on_track_field_changed(self, track_number: int) -> None:
         if self._suppress_meta_write or self._disc is None:
@@ -2056,8 +2326,10 @@ class Ready2RipWindow(
         album = self._ensure_album_tracks()
         title_entry = self._track_title_entries.get(track_number)
         artist_entry = self._track_artist_entries.get(track_number)
+        composer_entry = self._track_composer_entries.get(track_number)
         title = title_entry.get_text().strip() if title_entry else ''
         artist = normalize_artists(artist_entry.get_text()) if artist_entry else ''
+        composer = normalize_artists(composer_entry.get_text()) if composer_entry else ''
 
         found = None
         for t in album.tracks:
@@ -2070,6 +2342,33 @@ class Ready2RipWindow(
             album.tracks.sort(key=lambda x: x.number)
         found.title = title
         found.artist = artist
+        found.composer = composer
+        credits = self._track_credit_entries.get(track_number) or {}
+        people_map = {
+            'lyricist': 'lyricist',
+            'conductor': 'conductor',
+            'producer': 'producer',
+            'engineer': 'engineer',
+            'mixer': 'mixer',
+            'performer': 'performer',
+            'ensemble': 'ensemble',
+            'orchestra': 'orchestra',
+        }
+        for key, attr in people_map.items():
+            if key in credits:
+                setattr(found, attr, normalize_artists(credits[key].get_text()))
+        if 'work' in credits:
+            found.work = credits['work'].get_text().strip()
+        if 'movement' in credits:
+            found.movement = credits['movement'].get_text().strip()
+            if not (found.movement or '').strip():
+                found.movementnumber = 0
+                found.movementtotal = 0
+                found.showmovement = False
+            elif (found.work or '').strip():
+                found.showmovement = True
+            else:
+                found.showmovement = False
 
         mark_album_edited(album)
         self._schedule_cache_save()
@@ -2148,19 +2447,31 @@ class Ready2RipWindow(
         *,
         ar_results=None,
     ) -> None:
+        """Show a compact status icon per track; AccurateRip detail is the tooltip."""
         ar_by = {r.track_number: r for r in (ar_results or [])}
-        for num in sorted(ar_by):
-            label = self._track_status_labels.get(num)
-            if label is None:
-                continue
-            parts: list[str] = []
+        display = self.get_display()
+        for num, icon in self._track_status_labels.items():
             ar = ar_by.get(num)
-            if ar is not None and ar.message:
-                parts.append(ar.message)
-            msg = ' · '.join(parts)
-            label.set_text(msg)
-            label.set_tooltip_text(msg if msg else None)
-            # Keep the Verify column allocated so rows stay aligned.
+            for css in (
+                'ready2rip-track-status-ok',
+                'ready2rip-track-status-error',
+            ):
+                icon.remove_css_class(css)
+            if ar is None:
+                icon.set_tooltip_text('')
+                icon.set_visible(False)
+                continue
+            tip = (ar.message or '').strip() or 'AccurateRip result'
+            if ar.confidence == AccurateRipConfidence.MATCH:
+                name = 'emblem-ok-symbolic'
+                icon.add_css_class('ready2rip-track-status-ok')
+            else:
+                # Mismatch / not-in-DB / error → compact red X.
+                name = 'window-close-symbolic'
+                icon.add_css_class('ready2rip-track-status-error')
+            apply_icon(icon, name, display=display)
+            icon.set_tooltip_text(tip)
+            icon.set_visible(True)
 
     # —— Metadata lookup ——
 
@@ -2183,6 +2494,27 @@ class Ready2RipWindow(
                 artist_entry = self._track_artist_entries.get(num)
                 if artist_entry is not None:
                     artist_entry.set_text(artist)
+                composer_entry = self._track_composer_entries.get(num)
+                if composer_entry is not None and meta is not None:
+                    composer_entry.set_text(normalize_artists(meta.composer or ''))
+                credits = self._track_credit_entries.get(num) or {}
+                if credits and meta is not None:
+                    mapping = {
+                        'lyricist': normalize_artists(meta.lyricist or ''),
+                        'conductor': normalize_artists(meta.conductor or ''),
+                        'work': (meta.work or '').strip(),
+                        'movement': (meta.movement or '').strip(),
+                        'producer': normalize_artists(meta.producer or album.producer or ''),
+                        'engineer': normalize_artists(meta.engineer or album.engineer or ''),
+                        'mixer': normalize_artists(meta.mixer or album.mixer or ''),
+                        'performer': normalize_artists(meta.performer or ''),
+                        'ensemble': normalize_artists(meta.ensemble or album.ensemble or ''),
+                        'orchestra': normalize_artists(meta.orchestra or album.orchestra or ''),
+                    }
+                    for key, value in mapping.items():
+                        entry = credits.get(key)
+                        if entry is not None:
+                            entry.set_text(value)
             self._sync_track_labels_from_entries()
         finally:
             self._suppress_meta_write = False

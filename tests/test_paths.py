@@ -53,10 +53,7 @@ def test_default_schemes_are_first() -> None:
 def test_scheme_index_matches_and_custom() -> None:
     assert scheme_index(FOLDER_SCHEMES, DEFAULT_ALBUM_FOLDER_TEMPLATE) == 0
     assert scheme_index(FILENAME_SCHEMES, DEFAULT_FILENAME_TEMPLATE) == 0
-    assert (
-        scheme_index(FOLDER_SCHEMES, '{album_artist}/{album} ({year})/{disc_folder}')
-        == 1
-    )
+    assert scheme_index(FOLDER_SCHEMES, '{album_artist}/{album} ({year})/{disc_folder}') == 1
     assert scheme_index(FOLDER_SCHEMES, '{album_artist}/{album}/{disc_folder}') == 2
     assert scheme_index(FOLDER_SCHEMES, '{album_artist}/Weird') == len(FOLDER_SCHEMES) - 1
     assert len(FOLDER_SCHEMES) == 4
@@ -132,9 +129,7 @@ def test_build_output_paths_multi_disc_uses_cd_folder() -> None:
         track_number=2,
         extension='flac',
     )
-    assert album_dir == Path(
-        '/tmp/music/Radiohead/(1997-06-16) - OK Computer/CD1'
-    )
+    assert album_dir == Path('/tmp/music/Radiohead/(1997-06-16) - OK Computer/CD1')
     assert path.name == '02 - Paranoid Android.flac'
 
 

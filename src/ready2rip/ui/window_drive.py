@@ -9,7 +9,6 @@ from ready2rip.ui._window_shared import *  # noqa: F403
 
 
 class DriveMonitorMixin:
-
     def _start_async_probe(
         self,
         device: str,
@@ -94,7 +93,6 @@ class DriveMonitorMixin:
 
         threading.Thread(target=work, daemon=True, name=f'ready2rip-probe-{reason}').start()
 
-
     def _drive_poll_interval_ms(self) -> int:
         """Poll faster while waiting for a disc; back off when stable."""
         if self.stack.get_visible_child_name() == 'empty':
@@ -108,7 +106,6 @@ class DriveMonitorMixin:
             return 750
         return 2000
 
-
     def _start_drive_monitor(self) -> None:
         """Poll tray/media state so we notice open trays and new discs."""
         if self._poll_id is not None:
@@ -116,20 +113,17 @@ class DriveMonitorMixin:
         self._poll_drive(force_refresh=False)
         self._schedule_drive_poll()
 
-
     def _schedule_drive_poll(self) -> None:
         if self._poll_id is not None:
             GLib.source_remove(self._poll_id)
             self._poll_id = None
         self._poll_id = GLib.timeout_add(self._drive_poll_interval_ms(), self._on_drive_poll)
 
-
     def _on_drive_poll(self) -> bool:
         self._poll_id = None
         self._poll_drive(force_refresh=False)
         self._schedule_drive_poll()
         return GLib.SOURCE_REMOVE
-
 
     def _poll_drive(self, *, force_refresh: bool) -> None:
         """Schedule a non-blocking tray check (never ioctl/cdparanoia on GTK thread)."""
@@ -160,7 +154,6 @@ class DriveMonitorMixin:
             GLib.idle_add(finish)
 
         threading.Thread(target=work, daemon=True, name='ready2rip-drive-poll').start()
-
 
     def _handle_drive_poll_result(
         self,
@@ -209,7 +202,6 @@ class DriveMonitorMixin:
             if need_load and not self._probe_in_flight:
                 self._refresh_disc(from_monitor=True)
 
-
     def _apply_drive_status_to_ui(self, status: DriveStatus) -> None:
         if self._drive_tray_row is not None:
             self._drive_tray_row.set_subtitle(status.label)
@@ -219,14 +211,12 @@ class DriveMonitorMixin:
         device = status.device or self._device or '/dev/sr0'
         self._rebuild_drive_rows(device, allow_optical=False)
 
-
     def _set_status_page_icon(self, icon_name: str | None) -> None:
         """Show a status-page icon, or hide it when *icon_name* is None."""
         if icon_name:
             apply_icon(self.status_page, icon_name, display=self.get_display())
         else:
             self.status_page.set_icon_name(None)
-
 
     def _clear_disc_ui_for_empty(
         self,
@@ -238,6 +228,8 @@ class DriveMonitorMixin:
         self._disc = None
         self._ids = None
         self._album = None
+        self._accuraterip_results = []
+        self._accuraterip_offset = None
         self._clear_artwork()
         self.stack.set_visible_child_name('empty')
         self._set_rip_sensitive(False)
@@ -247,7 +239,6 @@ class DriveMonitorMixin:
         self.status_page.set_description(description)
         self._rebuild_track_list(None)
         self._fill_album_edit_fields(None)
-        self._rebuild_disc_rows(None, None)
         if self._drive_tray_row is not None and self._drive_status is not None:
             self._apply_drive_status_to_ui(self._drive_status)
         else:
@@ -257,7 +248,6 @@ class DriveMonitorMixin:
             )
         self._update_album_header(None, None)
 
-
     def _disc_identity_key(self, info: DiscInfo, ids: DiscIdentifiers | None) -> str:
         if ids is not None:
             if ids.musicbrainz_discid:
@@ -266,7 +256,6 @@ class DriveMonitorMixin:
                 return f'cddb:{ids.freedb_id}'
         total = sum(t.length_sectors for t in info.tracks)
         return f'toc:{info.device}:{info.track_count}:{total}'
-
 
     def _maybe_schedule_auto_rip(self, disc_key: str) -> None:
         settings = self.store.get()
@@ -296,7 +285,6 @@ class DriveMonitorMixin:
         delay = 1200 if settings.auto_lookup_metadata else 400
         GLib.timeout_add(delay, _start)
 
-
     def _refresh_disc(self, *, from_monitor: bool = False) -> None:
         """Kick off a background probe (never blocks the GTK main loop)."""
         settings = self.store.get()
@@ -310,7 +298,6 @@ class DriveMonitorMixin:
             reason='refresh',
             from_monitor=from_monitor,
         )
-
 
     def _apply_probe_result(
         self,
@@ -343,6 +330,8 @@ class DriveMonitorMixin:
         self._disc = info
         self._album = None
         self._ids = None
+        self._accuraterip_results = []
+        self._accuraterip_offset = None
         self._clear_artwork()
 
         if info is None or not info.tracks:
@@ -364,7 +353,7 @@ class DriveMonitorMixin:
                         'A disc is in the drive, but no paranoia binary was found.\n'
                         'Prefer libcdio-paranoia (Debian/Ubuntu: sudo apt install '
                         'cd-paranoia). Classic cdparanoia also works. '
-                        'Then re-insert the disc or reopen ready2rip.'
+                        'Then re-insert the disc or reopen Ready2Rip.'
                     )
                 else:
                     self.status_page.set_title('No audio CD detected')
@@ -375,7 +364,6 @@ class DriveMonitorMixin:
             self._album = None
             self._rebuild_track_list(None)
             self._fill_album_edit_fields(None)
-            self._rebuild_disc_rows(None, None)
             self._update_album_header(None, None)
             return
 
@@ -387,7 +375,9 @@ class DriveMonitorMixin:
         self._set_lookup_controls_sensitive(not self._ripping and not self._looking_up)
 
         # Restore cached metadata for this disc when available.
-        cached_album, cached_art = self._meta_cache.load(info, self._ids)
+        cached = self._meta_cache.load(info, self._ids)
+        cached_album = cached.album
+        cached_art = cached.artwork
         if cached_album is not None and self._meta_cache.has_useful_metadata(cached_album):
             self._album = cached_album
             restored = True
@@ -395,10 +385,24 @@ class DriveMonitorMixin:
             self._album = self._blank_album_for_disc(info)
             restored = False
 
-        self._rebuild_disc_rows(info, self._ids)
         self._fill_album_edit_fields(self._album)
         self._rebuild_track_list(info)
         self._update_album_header(info, self._album)
+        # Disc page was unmapped at launch — force Artwork to match Album now.
+        self._on_art_album_geometry(force=True)
+
+        # Restore Verify icons when AR was saved with the same drive offset.
+        self._accuraterip_results = []
+        self._accuraterip_offset = None
+        offset_now = int(settings.drive_sample_offset)
+        if (
+            cached.accuraterip
+            and cached.accuraterip_offset is not None
+            and int(cached.accuraterip_offset) == offset_now
+        ):
+            self._accuraterip_results = list(cached.accuraterip)
+            self._accuraterip_offset = offset_now
+            self._apply_verify_results_to_rows(ar_results=self._accuraterip_results)
 
         if cached_art is not None:
             self._art_generation += 1
@@ -439,61 +443,6 @@ class DriveMonitorMixin:
         if settings.auto_rip:
             self._maybe_schedule_auto_rip(disc_key)
 
-
-    def _rebuild_disc_rows(
-        self,
-        info: DiscInfo | None,
-        ids: DiscIdentifiers | None,
-    ) -> None:
-        for row in self._disc_rows:
-            self.disc_group.remove(row)
-        self._disc_rows.clear()
-
-        if info is None:
-            self.disc_group.set_description(None)
-            row = Adw.ActionRow(
-                title='Status',
-                subtitle='No disc',
-            )
-            self.disc_group.add(row)
-            self._disc_rows.append(row)
-            return
-
-        n_data = len(info.data_tracks)
-        if n_data:
-            self.disc_group.set_description(
-                f'{info.track_count} audio · {n_data} data · {info.device}'
-            )
-        else:
-            self.disc_group.set_description(f'{info.track_count} tracks · {info.device}')
-
-        rows = [
-            ('Device', info.device),
-            ('Audio tracks', str(info.track_count)),
-        ]
-        if n_data:
-            data_lab = ', '.join(
-                f'#{d.number} {d.cue_mode}' + (f' (session {d.session})' if d.session > 1 else '')
-                for d in info.data_tracks
-            )
-            rows.append(('Data tracks', data_lab))
-        if ids and ids.musicbrainz_discid:
-            rows.append(('MusicBrainz DiscID', ids.musicbrainz_discid))
-        if ids and ids.freedb_id:
-            rows.append(('gnudb disc ID', ids.freedb_id))
-
-        total_sectors = sum(t.length_sectors for t in info.tracks)
-        minutes, seconds = divmod(round(total_sectors / 75.0), 60)
-        rows.append(('Duration', f'{minutes}:{seconds:02d}'))
-        rows.append(('Total sectors', str(total_sectors)))
-
-        for title, subtitle in rows:
-            row = Adw.ActionRow(title=title, subtitle=subtitle)
-            row.set_tooltip_text(subtitle)
-            self.disc_group.add(row)
-            self._disc_rows.append(row)
-
-
     def _rebuild_drive_rows(
         self,
         device: str,
@@ -501,7 +450,7 @@ class DriveMonitorMixin:
         drive_info: DriveInfo | None = None,
         allow_optical: bool = False,
     ) -> None:
-        """Rebuild Technical → Drive rows.
+        """Rebuild Drive preference rows.
 
         Default *allow_optical=False*: never run cdparanoia/ioctls on the GTK
         thread (that froze the UI while “reading disc”). Optical identity is
@@ -512,7 +461,6 @@ class DriveMonitorMixin:
         self._drive_rows.clear()
         self._drive_tray_row = None
 
-        settings = self.store.get()
         info = drive_info if drive_info is not None else self._drive_info
         if info is None or info.device != device:
             try:
@@ -546,16 +494,6 @@ class DriveMonitorMixin:
             self.drive_group.add(row)
             self._drive_rows.append(row)
 
-        offset_sub = f'{settings.drive_sample_offset} samples'
-        if settings.drive_offset_configured:
-            offset_sub += f' · saved for {settings.drive_offset_device or device}'
-        else:
-            offset_sub += ' · not calibrated'
-        offset_row = Adw.ActionRow(title='Sample offset', subtitle=offset_sub)
-        self.drive_group.add(offset_row)
-        self._drive_rows.append(offset_row)
-
-
     def present_drive_setup(self, *_args) -> None:
         """Show the sample-offset dialog; defer metadata until it closes."""
         self.set_drive_setup_open(True)
@@ -574,7 +512,6 @@ class DriveMonitorMixin:
 
         dialog.connect('closed', on_closed)
         dialog.present(self)
-
 
     def set_drive_setup_open(self, is_open: bool) -> None:
         """Block metadata lookup while the drive-setup popup is showing."""

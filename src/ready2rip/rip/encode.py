@@ -425,8 +425,7 @@ def encode_command_summary(
             flag_txt = ' '.join(flags) if flags else '(default)'
             return f'wavpack {flag_txt} ({label}; lossless; PCM unaltered)'
         return (
-            f'ffmpeg -c:a wavpack -compression_level {ff_level} '
-            f'({label}; lossless; PCM unaltered)'
+            f'ffmpeg -c:a wavpack -compression_level {ff_level} ({label}; lossless; PCM unaltered)'
         )
     if fmt == 'alac':
         return 'ffmpeg -c:a alac (Apple Lossless .m4a; PCM unaltered)'

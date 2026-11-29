@@ -212,10 +212,10 @@
 
     <key name="add-ripper-tag" type="b">
       <default>true</default>
-      <summary>Write ready2rip and version into Encoded by (Ripper tag)</summary>
+      <summary>Write Ready2Rip and version into Encoded by (Ripper tag)</summary>
       <description>
         When enabled, Encoded by (ENCODED-BY / TENC / ©enc) receives
-        “ready2rip &lt;version&gt;”. Encoder (ENCODER / TSSE / ©too) always
+        “Ready2Rip &lt;version&gt;”. Encoder (ENCODER / TSSE / ©too) always
         records the codec tool and its version.
       </description>
     </key>
@@ -252,9 +252,26 @@
       <summary>Look up metadata on MusicBrainz</summary>
     </key>
 
-    <key name="use-freedb" type="b">
+    <key name="rich-credits" type="b">
       <default>true</default>
-      <summary>Look up metadata on gnudb (FreeDB-compatible)</summary>
+      <summary>Show Style and track credit extras; import them from MusicBrainz</summary>
+      <description>
+        When enabled, the Album Style field and per-track credit chevrons are
+        shown. MusicBrainz lookups import Work, movement, producers, engineers,
+        mixers, performers, ensemble/orchestra, and secondary genres (Style).
+        Disable for a minimal title/artist/album/genre tag set.
+        Applies on the next lookup; tag writes honor the current setting.
+      </description>
+    </key>
+
+    <key name="progress-fill" type="s">
+      <default>'theme'</default>
+      <summary>Rip progress bar fill style</summary>
+      <description>
+        theme — Adwaita success green wash (default).
+        album-art — soft accent derived from the current cover (falls back to
+        theme green when no artwork is loaded).
+      </description>
     </key>
 
     <key name="auto-lookup-metadata" type="b">
@@ -518,7 +535,7 @@
       <default>false</default>
       <summary>Automatically start ripping when a disc is inserted</summary>
       <description>
-        When enabled, ready2rip starts a full-disc rip shortly after a new audio
+        When enabled, Ready2Rip starts a full-disc rip shortly after a new audio
         CD is detected (tray closed, media ready).
       </description>
     </key>

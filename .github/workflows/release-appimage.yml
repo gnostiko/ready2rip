@@ -296,7 +296,7 @@ jobs:
           else
             tag="v${VERSION}"
           fi
-          title="ready2rip ${tag#v}"
+          title="Ready2Rip ${tag#v}"
           notes_file="$(mktemp)"
           python3 .github/scripts/release-notes-from-metainfo.py >"$notes_file"
           if gh release view "$tag" >/dev/null 2>&1; then

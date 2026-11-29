@@ -61,17 +61,10 @@ def build_cue_tracks(
     for t in disc.tracks:
         meta = track_meta_for(album, t.number)
         title = (meta.title if meta and meta.title else '') or f'Track {t.number:02d}'
-        performer = (
-            (meta.artist if meta and meta.artist else '')
-            or album_artist
-        )
+        performer = (meta.artist if meta and meta.artist else '') or album_artist
         index00: int | None = None
         pregap_cmd = 0
-        if (
-            htoa_index00
-            and t.number == 1
-            and t.start_sector > file_start_sector
-        ):
+        if htoa_index00 and t.number == 1 and t.start_sector > file_start_sector:
             index00 = file_start_sector
         elif t.number == 1 and not htoa_index00 and t.pregap_sectors > 0:
             pregap_cmd = t.pregap_sectors
@@ -216,9 +209,7 @@ def write_multi_file_cue_sheet(
             continue
         meta = track_meta_for(album, number)
         title = (meta.title if meta and meta.title else '') or f'Track {number:02d}'
-        performer = (
-            (meta.artist if meta and meta.artist else '') or album_artist
-        )
+        performer = (meta.artist if meta and meta.artist else '') or album_artist
         tinfo = track_info.get(number)
         fname = path.name
 
@@ -240,12 +231,7 @@ def write_multi_file_cue_sheet(
             continue
 
         pregap = tinfo.pregap_sectors if tinfo is not None else 0
-        if (
-            tinfo is not None
-            and pregap > 0
-            and prev_audio is not None
-            and number > 1
-        ):
+        if tinfo is not None and pregap > 0 and prev_audio is not None and number > 1:
             rel = prev_audio.length_sectors - pregap
             if rel < 0:
                 rel = 0
@@ -264,12 +250,7 @@ def write_multi_file_cue_sheet(
             lines.append(f'    PERFORMER {_cue_quote(performer)}')
             if isrc:
                 lines.append(f'    ISRC {isrc}')
-            if (
-                tinfo is not None
-                and tinfo.number == 1
-                and htoa_file is None
-                and pregap > 0
-            ):
+            if tinfo is not None and tinfo.number == 1 and htoa_file is None and pregap > 0:
                 lines.append(f'    PREGAP {sectors_to_msf(pregap)}')
             elif tinfo is not None and pregap > 0 and prev_audio is None:
                 # Pregap not stored in a previous ripped file.
@@ -411,9 +392,7 @@ def _multi_comment(
 ) -> str:
     has_gaps = bool(disc and any(t.pregap_sectors for t in disc.tracks))
     if has_gaps:
-        comment = (
-            'ready2rip — Multiple files with gaps appended to previous track'
-        )
+        comment = 'ready2rip — Multiple files with gaps appended to previous track'
     else:
         comment = 'ready2rip — Multiple files with left-out gaps (secure rip)'
     if data_files:

@@ -132,9 +132,7 @@ def test_resize_png_under_max_edge_is_jpeg_q90_not_original() -> None:
 
 def test_scaled_embed_never_returns_source_bytes() -> None:
     png = _png_noise(64)
-    src = ArtworkImage(
-        data=png, mime='image/png', width=64, height=64, source='test'
-    )
+    src = ArtworkImage(data=png, mime='image/png', width=64, height=64, source='test')
     out = scaled_embed(src, 1200)
     assert out is not None
     assert out.data != png
@@ -144,9 +142,7 @@ def test_scaled_embed_never_returns_source_bytes() -> None:
 def test_prepare_artwork_folder_original_embeds_jpeg(tmp_path: Path) -> None:
     """Folder cover keeps original bytes; embeds are always JPEG Q90."""
     png = _png_noise(900)
-    folder = ArtworkImage(
-        data=png, mime='image/png', width=900, height=900, source='caa'
-    )
+    folder = ArtworkImage(data=png, mime='image/png', width=900, height=900, source='caa')
     job = RipJob(
         device='/dev/null',
         output_directory=tmp_path,

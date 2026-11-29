@@ -42,8 +42,6 @@ _FETCH_HOST_SUFFIXES = (
     'itunes.apple.com',
     'mzstatic.com',  # iTunes artwork CDN
     'accuraterip.com',
-    'gnudb.org',
-    'gnudb.gnudb.org',
     'lrclib.net',  # lyrics
 )
 
@@ -313,9 +311,7 @@ def is_safe_http_url(url: str) -> bool:
         pass
 
     # Numeric IPv4 spellings urllib leaves as hostnames (e.g. 2130706433).
-    if re.fullmatch(r'\d{1,10}', host) or re.fullmatch(
-        r'\d{1,3}(?:\.\d{1,3}){1,3}', host
-    ):
+    if re.fullmatch(r'\d{1,10}', host) or re.fullmatch(r'\d{1,3}(?:\.\d{1,3}){1,3}', host):
         return False
 
     try:
@@ -335,10 +331,7 @@ def is_safe_http_url(url: str) -> bool:
 
 
 def _is_allowed_fetch_host(host: str) -> bool:
-    return any(
-        host == suffix or host.endswith('.' + suffix)
-        for suffix in _FETCH_HOST_SUFFIXES
-    )
+    return any(host == suffix or host.endswith('.' + suffix) for suffix in _FETCH_HOST_SUFFIXES)
 
 
 def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -368,9 +361,7 @@ def ensure_path_under(base: Path, path: Path) -> Path:
     try:
         candidate.relative_to(base_resolved)
     except ValueError as exc:
-        raise ValueError(
-            f'Path {path} escapes output directory {base_resolved}'
-        ) from exc
+        raise ValueError(f'Path {path} escapes output directory {base_resolved}') from exc
     return candidate
 
 

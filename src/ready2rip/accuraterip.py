@@ -178,15 +178,10 @@ class AccurateRipFetchResult:
     error: str | None = None
 
 
-def fetch_database(
-    ids: AccurateRipDiscIds, timeout: float = 15.0
-) -> AccurateRipFetchResult:
+def fetch_database(ids: AccurateRipDiscIds, timeout: float = 15.0) -> AccurateRipFetchResult:
     """Download and parse AccurateRip binary data for *ids*."""
     dir_ = f'{ids.ar_id1[-1]}/{ids.ar_id1[-2]}/{ids.ar_id1[-3]}/'
-    file_ = (
-        f'dBAR-0{ids.num_tracks:02d}-'
-        f'{ids.ar_id1}-{ids.ar_id2}-{ids.freedb_id}.bin'
-    )
+    file_ = f'dBAR-0{ids.num_tracks:02d}-{ids.ar_id1}-{ids.ar_id2}-{ids.freedb_id}.bin'
     url = AR_BASE + dir_ + file_
     from ready2rip.util import drain_http_error, is_safe_http_url, read_limited
 
@@ -317,17 +312,114 @@ def compute_checksums_samples(
 # Calibration tries these before any wider search.
 POPULAR_OFFSETS = (
     # Very common consumer / notebook drives
-    6, 48, 102, 667, 0, 12, 18, 30, 98, 116, 594, 618, 676, 679, 685, 691,
-    704, 738, 784, 103, 86, 87, 91, 97, 99, 100, 105, 108, 112, 120, 126,
-    129, 138, 150, 182, 234, 258, 294, 318, 366, 390, 438, 462, 564,
-    690, 696, 702, 723, 739, 740, 742, 772, 810, 855, 984, 1020, 1035,
-    1104, 1162, 1176, 1194, 1290, 1332, 1380, 1488, 1506, 1548, 1674,
-    24, 54, 66, 72, 84, 96,
+    6,
+    48,
+    102,
+    667,
+    0,
+    12,
+    18,
+    30,
+    98,
+    116,
+    594,
+    618,
+    676,
+    679,
+    685,
+    691,
+    704,
+    738,
+    784,
+    103,
+    86,
+    87,
+    91,
+    97,
+    99,
+    100,
+    105,
+    108,
+    112,
+    120,
+    126,
+    129,
+    138,
+    150,
+    182,
+    234,
+    258,
+    294,
+    318,
+    366,
+    390,
+    438,
+    462,
+    564,
+    690,
+    696,
+    702,
+    723,
+    739,
+    740,
+    742,
+    772,
+    810,
+    855,
+    984,
+    1020,
+    1035,
+    1104,
+    1162,
+    1176,
+    1194,
+    1290,
+    1332,
+    1380,
+    1488,
+    1506,
+    1548,
+    1674,
+    24,
+    54,
+    66,
+    72,
+    84,
+    96,
     # Common negative offsets
-    -6, -12, -24, -48, -54, -72, -96, -116, -147, -192, -270, -376, -436,
-    -488, -540, -589, -647, -667, -685, -697, -738, -769, -784, -889, -968,
-    -984, -992, -1044, -1164, -1303, -1473,
+    -6,
+    -12,
+    -24,
+    -48,
+    -54,
+    -72,
+    -96,
+    -116,
+    -147,
+    -192,
+    -270,
+    -376,
+    -436,
+    -488,
+    -540,
+    -589,
+    -647,
+    -667,
+    -685,
+    -697,
+    -738,
+    -769,
+    -784,
+    -889,
+    -968,
+    -984,
+    -992,
+    -1044,
+    -1164,
+    -1303,
+    -1473,
 )
+
 
 class AccurateRipVerifier:
     """Fetch DB once, then verify tracks as they are ripped."""
@@ -352,17 +444,11 @@ class AccurateRipVerifier:
         fetched = fetch_database(self._ids)
         if fetched.error:
             self._fetch_error = fetched.error
-            return (
-                f'AccurateRip: lookup failed ({fetched.error}) '
-                f'[{self._ids.disc_id_string}]'
-            )
+            return f'AccurateRip: lookup failed ({fetched.error}) [{self._ids.disc_id_string}]'
         if fetched.not_in_db or fetched.database is None:
             return f'AccurateRip: disc not in database ({self._ids.disc_id_string})'
         self._db = fetched.database
-        return (
-            f'AccurateRip: {self._db.response_count} response(s) '
-            f'for {self._ids.disc_id_string}'
-        )
+        return f'AccurateRip: {self._db.response_count} response(s) for {self._ids.disc_id_string}'
 
     def set_total_tracks(self, total: int) -> None:
         """Override disc track count used for first/last AR sample skip rules."""
@@ -394,9 +480,7 @@ class AccurateRipVerifier:
         samples = memoryview(raw).cast('I')
         return self.verify_samples(samples, track_number)
 
-    def verify_samples(
-        self, samples: memoryview, track_number: int
-    ) -> AccurateRipResult:
+    def verify_samples(self, samples: memoryview, track_number: int) -> AccurateRipResult:
         if self._fetch_error:
             return AccurateRipResult(
                 track_number=track_number,
@@ -424,10 +508,7 @@ class AccurateRipVerifier:
                 message=f'CRC error: {exc}',
             )
         result = self._db.best_match(track_number, v1, v2)
-        if (
-            result.confidence == AccurateRipConfidence.MISMATCH
-            and self.sample_offset == 0
-        ):
+        if result.confidence == AccurateRipConfidence.MISMATCH and self.sample_offset == 0:
             result.message = (
                 f'{result.message} · try Detect sample offset in Settings → Drive '
                 f'(accuraterip.com/driveoffsets.htm)'

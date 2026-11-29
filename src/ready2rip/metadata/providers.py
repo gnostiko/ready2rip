@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Metadata providers: MusicBrainz and FreeDB/gnudb."""
+"""Metadata providers: MusicBrainz."""
 
 from __future__ import annotations
 
@@ -15,11 +15,13 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from ready2rip import config
-from ready2rip.metadata.cddb_parse import (
-    _parse_cddb_entry,
-    _parse_cddb_query_matches,
+from ready2rip.metadata.mb_credits import (
+    credits_from_recording,
+    credits_from_release,
+    release_group_is_compilation,
+    release_group_primary_type,
 )
-from ready2rip.metadata.mb_parse import _mb_primary_genre
+from ready2rip.metadata.mb_parse import _mb_primary_genre, _mb_style_genres
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.util import (
     drain_http_error,
@@ -40,19 +42,20 @@ _MB_MIN_INTERVAL = 1.1
 _MB_LOCK = threading.Lock()
 _MB_LAST_REQUEST = 0.0
 
-# gnudb CGI (try HTTPS first; fall back to HTTP). Service outages show as
-# errno 111 / connection refused — we surface that clearly to the UI.
-GNUDB_CGI_URLS = (
-    'https://gnudb.gnudb.org/~cddb/cddb.cgi',
-    'https://gnudb.org/~cddb/cddb.cgi',
-    'http://gnudb.gnudb.org/~cddb/cddb.cgi',
-    'http://gnudb.org/~cddb/cddb.cgi',
+# Release fetch: identity + recording/work credit graph (+media for tracks).
+# Relation includes are valid on /release only — /discid rejects them (HTTP 400).
+_MB_RELEASE_INC = (
+    'artists+recordings+release-groups+labels'
+    '+artist-credits+genres+tags+isrcs'
+    '+recording-level-rels+work-level-rels+work-rels+artist-rels'
+    '+release-rels'
 )
-GNUDB_REST_URLS = (
-    'https://gnudb.gnudb.org/gnudb',
-    'http://gnudb.gnudb.org/gnudb',
-)
-GNUDB_BASE = GNUDB_REST_URLS[0]
+_MB_RELEASE_INC_MEDIA = _MB_RELEASE_INC + '+media'
+# DiscID lookup: do NOT pass +media (MB returns HTTP 400). Request
+# recordings so nested media/tracks are populated; no *-rels here either
+# (those are /release-only). Hydrate credits via get_release afterward.
+_MB_DISCID_INC = 'artists+recordings+release-groups+labels+artist-credits+genres+tags+isrcs'
+
 
 # MusicBrainz release UUID (with optional URL / release: prefix).
 _MB_RELEASE_ID_RE = re.compile(
@@ -64,12 +67,8 @@ _MB_RELEASE_ID_RE = re.compile(
 
 # Re-exported for ``from ready2rip.metadata.providers import …``.
 __all__ = [
-    'GNUDB_BASE',
-    'GNUDB_CGI_URLS',
-    'GNUDB_REST_URLS',
     'USER_AGENT',
     'AlbumMetadata',
-    'FreeDBProvider',
     'MetadataProvider',
     'MusicBrainzProvider',
     'TrackMetadata',
@@ -88,26 +87,26 @@ class MetadataProvider(ABC):
 class MusicBrainzProvider(MetadataProvider):
     """MusicBrainz Web Service v2 (JSON)."""
 
-    def __init__(self, user_agent: str = USER_AGENT, timeout: float = 20.0) -> None:
+    def __init__(
+        self,
+        user_agent: str = USER_AGENT,
+        timeout: float = 20.0,
+        *,
+        rich_credits: bool = True,
+    ) -> None:
         self.user_agent = user_agent
         self.timeout = timeout
+        self.rich_credits = bool(rich_credits)
         self.last_error: str | None = None
 
     def lookup_by_discid(self, discid: str) -> list[AlbumMetadata]:
         if not discid:
             return []
         self.last_error = None
-        params = {
-            'fmt': 'json',
-            'inc': (
-                'artists+recordings+release-groups+labels'
-                '+artist-credits+genres+tags+isrcs'
-            ),
-        }
-        url = (
-            f'{MB_BASE}/discid/{urllib.parse.quote(discid)}'
-            f'?{urllib.parse.urlencode(params)}'
-        )
+        # DiscID rejects +media and *-rels (HTTP 400). recordings fills tracks;
+        # get_release then loads composer/work relations.
+        params = {'fmt': 'json', 'inc': _MB_DISCID_INC}
+        url = f'{MB_BASE}/discid/{urllib.parse.quote(discid)}?{urllib.parse.urlencode(params)}'
         data = self._get_json(url)
         if not data:
             return []
@@ -116,6 +115,23 @@ class MusicBrainzProvider(MetadataProvider):
         # When the discid is not in MB, API may return an empty list or error object.
         albums: list[AlbumMetadata] = []
         for release in releases:
+            rid = release.get('id') if isinstance(release, dict) else None
+            track_hint = 0
+            if isinstance(release, dict):
+                for medium in release.get('media') or []:
+                    discs = medium.get('discs') or []
+                    if any(d.get('id') == discid for d in discs if isinstance(d, dict)):
+                        track_hint = len(medium.get('tracks') or [])
+                        break
+            if rid:
+                full = self.get_release(
+                    rid,
+                    discid=discid,
+                    preferred_track_count=track_hint,
+                )
+                if full is not None:
+                    albums.append(full)
+                    continue
             album = self._release_to_album(release, discid)
             if album is not None:
                 albums.append(album)
@@ -124,18 +140,22 @@ class MusicBrainzProvider(MetadataProvider):
 
     def _fill_missing_genres(self, albums: list[AlbumMetadata]) -> None:
         """One release-group genres fetch per unique RG when nested data omitted it."""
-        cache: dict[str, str] = {}
+        cache: dict[str, tuple[str, str]] = {}
         for album in albums:
-            if album.genre or not album.musicbrainz_release_group_id:
+            need_genre = not album.genre
+            need_style = self.rich_credits and not album.style
+            if (not need_genre and not need_style) or not album.musicbrainz_release_group_id:
                 continue
             rg_id = album.musicbrainz_release_group_id
             if rg_id not in cache:
-                cache[rg_id] = self.get_release_group_genre(rg_id)
-            album.genre = cache[rg_id]
+                cache[rg_id] = self.get_release_group_genres(rg_id)
+            genre, style = cache[rg_id]
+            if need_genre:
+                album.genre = genre
+            if need_style:
+                album.style = style
 
-    def search(
-        self, artist: str, album_title: str, limit: int = 10
-    ) -> list[AlbumMetadata]:
+    def search(self, artist: str, album_title: str, limit: int = 10) -> list[AlbumMetadata]:
         query_parts = []
         if artist:
             query_parts.append(f'artist:"{artist}"')
@@ -154,16 +174,13 @@ class MusicBrainzProvider(MetadataProvider):
             return []
         albums: list[AlbumMetadata] = []
         for release in data.get('releases') or []:
-            # Search results are shallow; fetch full release when possible.
+            # Search hits are shallow (no media/tracks). Only keep full fetches.
             rid = release.get('id')
-            if rid:
-                full = self.get_release(rid)
-                if full is not None:
-                    albums.append(full)
-                    continue
-            parsed = self._release_to_album(release, discid='')
-            if parsed is not None:
-                albums.append(parsed)
+            if not rid:
+                continue
+            full = self.get_release(rid)
+            if full is not None:
+                albums.append(full)
         return albums
 
     def get_release(
@@ -173,13 +190,7 @@ class MusicBrainzProvider(MetadataProvider):
         discid: str = '',
         preferred_track_count: int = 0,
     ) -> AlbumMetadata | None:
-        params = {
-            'fmt': 'json',
-            'inc': (
-                'artists+recordings+release-groups+labels'
-                '+artist-credits+media+genres+tags+isrcs'
-            ),
-        }
+        params = {'fmt': 'json', 'inc': _MB_RELEASE_INC_MEDIA}
         url = f'{MB_BASE}/release/{urllib.parse.quote(release_id)}?{urllib.parse.urlencode(params)}'
         data = self._get_json(url)
         if not data:
@@ -190,23 +201,35 @@ class MusicBrainzProvider(MetadataProvider):
             preferred_track_count=preferred_track_count,
         )
         # Nested release-group payloads sometimes omit genres; one extra call.
-        if album is not None and not album.genre and album.musicbrainz_release_group_id:
-            album.genre = self.get_release_group_genre(
-                album.musicbrainz_release_group_id
-            )
+        if album is not None and album.musicbrainz_release_group_id:
+            need_genre = not album.genre
+            need_style = self.rich_credits and not album.style
+            if need_genre or need_style:
+                genre, style = self.get_release_group_genres(album.musicbrainz_release_group_id)
+                if need_genre:
+                    album.genre = genre
+                if need_style:
+                    album.style = style
         return album
 
     def get_release_group_genre(self, release_group_id: str) -> str:
         """Fetch the top genre for a release-group (dedicated genres+tags call)."""
+        genre, _style = self.get_release_group_genres(release_group_id)
+        return genre
+
+    def get_release_group_genres(self, release_group_id: str) -> tuple[str, str]:
+        """Return ``(primary_genre, style)`` for a release-group."""
         if not release_group_id:
-            return ''
+            return '', ''
         params = {'fmt': 'json', 'inc': 'genres+tags'}
         url = (
             f'{MB_BASE}/release-group/{urllib.parse.quote(release_group_id)}'
             f'?{urllib.parse.urlencode(params)}'
         )
         data = self._get_json(url)
-        return _mb_primary_genre(data) if data else ''
+        if not data:
+            return '', ''
+        return _mb_primary_genre(data), _mb_style_genres(data)
 
     def _throttle(self) -> None:
         """Respect MusicBrainz anonymous rate limit (≈1 req/s)."""
@@ -240,9 +263,7 @@ class MusicBrainzProvider(MetadataProvider):
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     final = response.geturl()
                     if final and not is_safe_http_url(final):
-                        log.warning(
-                            'Refusing metadata redirect to unsafe URL: %s', final
-                        )
+                        log.warning('Refusing metadata redirect to unsafe URL: %s', final)
                         self.last_error = 'unsafe MusicBrainz redirect'
                         return None
                     body = read_limited(response).decode('utf-8')
@@ -251,7 +272,20 @@ class MusicBrainzProvider(MetadataProvider):
             except urllib.error.HTTPError as exc:
                 code = exc.code
                 retry_after = exc.headers.get('Retry-After') if exc.headers else None
-                drain_http_error(exc)
+                detail = ''
+                try:
+                    raw = exc.read().decode('utf-8', errors='replace').strip()
+                    if raw.startswith('{'):
+                        err_obj = json.loads(raw)
+                        detail = str(err_obj.get('error') or '').strip()
+                    elif raw:
+                        detail = raw.splitlines()[0][:160]
+                except Exception:
+                    drain_http_error(exc)
+                    detail = ''
+                else:
+                    # Body already consumed; still clear any residual.
+                    pass
                 if code in (429, 503) and attempt + 1 < 5:
                     delay = _retry_delay_seconds(retry_after, attempt)
                     log.warning(
@@ -264,8 +298,8 @@ class MusicBrainzProvider(MetadataProvider):
                     time.sleep(delay)
                     last_err = f'HTTP {code} (service busy)'
                     continue
-                last_err = f'HTTP {code}'
-                log.warning('MusicBrainz HTTP %s for %s', code, url)
+                last_err = f'HTTP {code}' + (f': {detail}' if detail else '')
+                log.warning('MusicBrainz HTTP %s for %s (%s)', code, url, detail or 'no body')
                 break
             except (
                 urllib.error.URLError,
@@ -314,12 +348,16 @@ class MusicBrainzProvider(MetadataProvider):
         rg_id = rg.get('id') or ''
         # Genres live mainly on the release-group; fall back to release (+ tags).
         genre = _mb_primary_genre(rg) or _mb_primary_genre(release)
+        style = ''
+        if self.rich_credits:
+            style = _mb_style_genres(rg) or _mb_style_genres(release)
         # Prefer the most complete of release date vs RG first-release-date
         # (YYYY / YYYY-MM / YYYY-MM-DD).
         date = normalize_release_date(
             release.get('date') or '',
             rg.get('first-release-date') or '',
         )
+        release_credits = credits_from_release(release, rich=self.rich_credits)
 
         label = ''
         catalog = ''
@@ -367,6 +405,7 @@ class MusicBrainzProvider(MetadataProvider):
                     cleaned = ''.join(ch for ch in raw if ch.isalnum())
                     if len(cleaned) == 12:
                         isrc = cleaned
+                credits = credits_from_recording(recording, rich=self.rich_credits)
                 tracks.append(
                     TrackMetadata(
                         number=number,
@@ -377,17 +416,36 @@ class MusicBrainzProvider(MetadataProvider):
                         or artist,
                         musicbrainz_recording_id=recording.get('id') or '',
                         isrc=isrc,
+                        composer=str(credits.get('composer') or ''),
+                        lyricist=str(credits.get('lyricist') or ''),
+                        conductor=str(credits.get('conductor') or ''),
+                        work=str(credits.get('work') or ''),
+                        movement=str(credits.get('movement') or ''),
+                        movementnumber=int(credits.get('movementnumber') or 0),
+                        movementtotal=int(credits.get('movementtotal') or 0),
+                        showmovement=bool(credits.get('showmovement')),
+                        producer=str(credits.get('producer') or ''),
+                        engineer=str(credits.get('engineer') or ''),
+                        mixer=str(credits.get('mixer') or ''),
+                        performer=str(credits.get('performer') or ''),
+                        ensemble=str(credits.get('ensemble') or ''),
+                        orchestra=str(credits.get('orchestra') or ''),
                     )
                 )
 
         # cover_url left empty: ArtworkFetcher uses musicbrainz_release_id +
         # Cover Art Archive JSON to download the original front image.
 
+        # Only the MB secondary-type flag is sticky on the model; VA album
+        # artists are detected at tag time so editing away from VA clears cpil.
+        compilation = release_group_is_compilation(rg)
+
         return AlbumMetadata(
             title=title,
             artist=artist,
             date=date,
             genre=genre,
+            style=style,
             barcode=barcode,
             label=label,
             catalog_number=catalog,
@@ -402,187 +460,14 @@ class MusicBrainzProvider(MetadataProvider):
             disambiguation=disambiguation,
             medium_count=len(media) if media else 1,
             medium_position=medium_position,
+            compilation=compilation,
+            release_group_primary_type=release_group_primary_type(rg),
+            producer=str(release_credits.get('producer') or ''),
+            engineer=str(release_credits.get('engineer') or ''),
+            mixer=str(release_credits.get('mixer') or ''),
+            ensemble=str(release_credits.get('ensemble') or ''),
+            orchestra=str(release_credits.get('orchestra') or ''),
         )
-
-
-class FreeDBProvider(MetadataProvider):
-    """FreeDB-compatible lookup via gnudb CDDB HTTP CGI.
-
-    ``discid`` here is the 8-hex FreeDB ID, not the MusicBrainz DiscID.
-    Pass MusicBrainz-style TOC *offsets* (leadout first) when available so we
-    can issue a proper ``cddb query`` instead of probing every genre path.
-    """
-
-    _CDDB_CATEGORIES = (
-        'rock',
-        'pop',
-        'blues',
-        'classical',
-        'country',
-        'data',
-        'folk',
-        'jazz',
-        'misc',
-        'newage',
-        'reggae',
-        'soundtrack',
-    )
-
-    def __init__(
-        self,
-        base_url: str = GNUDB_BASE,
-        user_agent: str = USER_AGENT,
-        timeout: float = 15.0,
-        offsets: tuple[int, ...] = (),
-        track_count: int = 0,
-    ) -> None:
-        self.base_url = base_url.rstrip('/')
-        self.user_agent = user_agent
-        self.timeout = timeout
-        self.offsets = offsets
-        self.track_count = track_count
-        self._cgi_url: str | None = None
-        self._network_dead = False
-        self.last_error: str | None = None
-
-    def lookup_by_discid(self, discid: str) -> list[AlbumMetadata]:
-        """Look up FreeDB ID. Also accepts ``category/id`` paths."""
-        if not discid:
-            return []
-        self.last_error = None
-
-        if '/' in discid:
-            return self._fetch_rest_entry(discid)
-
-        albums = self._cddb_query_and_read(discid)
-        if albums or self._network_dead:
-            return albums
-        return self._lookup_id_only(discid)
-
-    def _cddb_hello(self) -> str:
-        # gnudb expects identifiable hello; email-shaped user reduces blocks.
-        version = getattr(config, 'APPLICATION_VERSION', '0')
-        return (
-            f'ready2rip@users.noreply.github.com localhost '
-            f'{config.APPLICATION_NAME} {version}'
-        )
-
-    def _cddb_query_and_read(self, freedb_id: str) -> list[AlbumMetadata]:
-        if len(self.offsets) < 2:
-            return []
-        ntracks = self.track_count or (len(self.offsets) - 1)
-        if ntracks < 1:
-            return []
-        starts = [int(o) for o in self.offsets[1 : 1 + ntracks]]
-        leadout = int(self.offsets[0])
-        if not starts or leadout <= starts[-1]:
-            return []
-        total_sec = max(1, leadout // 75)
-        cmd = (
-            f'cddb query {freedb_id} {ntracks} '
-            f'{" ".join(str(s) for s in starts)} {total_sec}'
-        )
-        text = self._cddb_request(cmd)
-        if not text:
-            return []
-
-        matches = _parse_cddb_query_matches(text, fallback_id=freedb_id)
-        albums: list[AlbumMetadata] = []
-        for category, disc_id in matches[:3]:
-            body = self._cddb_request(f'cddb read {category} {disc_id}')
-            album = _parse_cddb_entry(
-                body or '', source='gnudb', category=category
-            )
-            if album is not None:
-                albums.append(album)
-        return albums
-
-    def _cddb_request(self, cmd: str) -> str | None:
-        if self._network_dead:
-            return None
-        params = {
-            'cmd': cmd,
-            'hello': self._cddb_hello(),
-            'proto': '6',
-        }
-        query = urllib.parse.urlencode(params)
-        urls = ((self._cgi_url,) if self._cgi_url else GNUDB_CGI_URLS)
-        last_exc: Exception | None = None
-        for base in urls:
-            if not is_safe_http_url(base):
-                continue
-            url = f'{base}?{query}'
-            text, exc = self._http_get_text(url)
-            if text is not None:
-                self._cgi_url = base
-                return text
-            last_exc = exc
-            if _is_connection_refused(exc):
-                continue
-        if last_exc is not None:
-            self._network_dead = _is_connection_refused(last_exc)
-            self.last_error = f'gnudb: {_short_network_error(last_exc)}'
-            log.warning('gnudb request failed: %s', last_exc)
-        return None
-
-    def _lookup_id_only(self, freedb_id: str) -> list[AlbumMetadata]:
-        results: list[AlbumMetadata] = []
-        for category in self._CDDB_CATEGORIES:
-            if self._network_dead:
-                break
-            found = self._fetch_rest_entry(f'{category}/{freedb_id}')
-            results.extend(found)
-            if results:
-                break
-        return results
-
-    def _fetch_rest_entry(self, path: str) -> list[AlbumMetadata]:
-        # Keep path relative; never allow scheme injection via FreeDB id.
-        safe = path.lstrip('/')
-        parts = safe.split('/')
-        if '..' in parts or safe.startswith('http'):
-            return []
-        category = parts[0] if len(parts) >= 2 else ''
-        last_exc: Exception | None = None
-        for base in GNUDB_REST_URLS:
-            url = f'{base.rstrip("/")}/{safe}'
-            if not is_safe_http_url(url):
-                continue
-            text, exc = self._http_get_text(url)
-            if text is not None:
-                album = _parse_cddb_entry(
-                    text, source='gnudb', category=category
-                )
-                return [album] if album else []
-            last_exc = exc
-            if _is_connection_refused(exc):
-                self._network_dead = True
-                break
-        if last_exc is not None:
-            self.last_error = f'gnudb: {_short_network_error(last_exc)}'
-            log.warning('gnudb request failed: %s', last_exc)
-        return []
-
-    def _http_get_text(self, url: str) -> tuple[str | None, Exception | None]:
-        request = urllib.request.Request(
-            url,
-            headers={'User-Agent': self.user_agent},
-            method='GET',
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                final = response.geturl()
-                if final and not is_safe_http_url(final):
-                    return None, ValueError('unsafe redirect')
-                text = read_limited(response).decode('utf-8', errors='replace')
-                return text, None
-        except urllib.error.HTTPError as exc:
-            if exc.code != 404:
-                log.debug('gnudb HTTP %s for %s', exc.code, url)
-            drain_http_error(exc)
-            return None, exc
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            return None, exc
 
 
 def _retry_delay_seconds(retry_after: str | None, attempt: int) -> float:
@@ -690,6 +575,7 @@ def fetch_album_from_musicbrainz_link(
     *,
     discid: str = '',
     preferred_track_count: int = 0,
+    rich_credits: bool = True,
 ) -> AlbumMetadata | None:
     """Load one album from a MusicBrainz release URL or UUID.
 
@@ -699,19 +585,16 @@ def fetch_album_from_musicbrainz_link(
     release_id = parse_musicbrainz_release_id(text)
     if not release_id:
         raise ValueError(
-            'Not a MusicBrainz release link. '
-            'Use musicbrainz.org/release/… (not release-group).'
+            'Not a MusicBrainz release link. Use musicbrainz.org/release/… (not release-group).'
         )
-    provider = MusicBrainzProvider()
+    provider = MusicBrainzProvider(rich_credits=rich_credits)
     album = provider.get_release(
         release_id,
         discid=discid,
         preferred_track_count=preferred_track_count,
     )
     if album is None:
-        raise ValueError(
-            provider.last_error or 'Could not load that MusicBrainz release'
-        )
+        raise ValueError(provider.last_error or 'Could not load that MusicBrainz release')
     if discid and not album.discid:
         album.discid = discid
     return album
@@ -719,17 +602,14 @@ def fetch_album_from_musicbrainz_link(
 
 def lookup_metadata(
     musicbrainz_discid: str | None,
-    freedb_id: str | None,
     *,
     use_musicbrainz: bool = True,
-    use_freedb: bool = True,
-    offsets: tuple[int, ...] = (),
-    track_count: int = 0,
+    rich_credits: bool = True,
 ) -> tuple[list[AlbumMetadata], list[str]]:
-    """Query enabled providers; return ``(candidates, provider_errors)``.
+    """Query MusicBrainz; return ``(candidates, provider_errors)``.
 
-    MusicBrainz is tried first. Provider failures are collected so the UI can
-    distinguish “no match” from “service busy / unreachable”.
+    Provider failures are collected so the UI can distinguish “no match”
+    from “service busy / unreachable”.
     """
     results: list[AlbumMetadata] = []
     errors: list[str] = []
@@ -748,26 +628,12 @@ def lookup_metadata(
 
     if use_musicbrainz and musicbrainz_discid:
         try:
-            mb = MusicBrainzProvider()
+            mb = MusicBrainzProvider(rich_credits=rich_credits)
             _add(mb.lookup_by_discid(musicbrainz_discid))
             if not results and mb.last_error:
                 errors.append(mb.last_error)
         except Exception as exc:
             log.exception('MusicBrainz lookup failed')
             errors.append(f'MusicBrainz: {exc}')
-
-    if use_freedb and freedb_id:
-        try:
-            gnudb = FreeDBProvider(
-                offsets=offsets,
-                track_count=track_count,
-            )
-            before = len(results)
-            _add(gnudb.lookup_by_discid(freedb_id))
-            if len(results) == before and gnudb.last_error:
-                errors.append(gnudb.last_error)
-        except Exception as exc:
-            log.exception('gnudb lookup failed')
-            errors.append(f'gnudb: {exc}')
 
     return results, errors

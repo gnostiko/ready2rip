@@ -26,7 +26,7 @@ def test_run_paranoia_emits_monotonic_progress(tmp_path: Path) -> None:
     script = tmp_path / 'fake_paranoia.py'
     wav = tmp_path / 'track.wav'
     script.write_text(
-        '''\
+        """\
 import sys
 import time
 from pathlib import Path
@@ -40,7 +40,7 @@ for frame in frames:
         fh.write(b"\\x00" * 2352 * 4)
     time.sleep(0.04)
 print("##: 15 [finished] @ 20000", flush=True, file=sys.stderr)
-''',
+""",
         encoding='utf-8',
     )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
@@ -72,7 +72,7 @@ def test_run_paranoia_creeps_during_reread_stall(tmp_path: Path) -> None:
     script = tmp_path / 'fake_paranoia_stall.py'
     wav = tmp_path / 'track.wav'
     script.write_text(
-        '''\
+        """\
 import sys
 import time
 from pathlib import Path
@@ -91,7 +91,7 @@ for frame in (20000, 15000, 10000, 5000, 0, 8000, 12000, 18000, 22000):
     print(f"##: 2 [verify] @ {frame}", flush=True, file=sys.stderr)
     time.sleep(0.35)
 print("##: 15 [finished] @ 23520", flush=True, file=sys.stderr)
-''',
+""",
         encoding='utf-8',
     )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
@@ -116,9 +116,7 @@ print("##: 15 [finished] @ 23520", flush=True, file=sys.stderr)
     assert seen[-1] == 1.0
     # Must keep moving after the write span while re-reads are happening.
     after_write = [v for v in seen if v > _WRITE_PROGRESS_SPAN]
-    assert after_write, (
-        f'expected creep past write span {_WRITE_PROGRESS_SPAN}; saw {seen!r}'
-    )
+    assert after_write, f'expected creep past write span {_WRITE_PROGRESS_SPAN}; saw {seen!r}'
     assert max(after_write) >= _WRITE_PROGRESS_SPAN + 0.01
 
 
@@ -127,7 +125,7 @@ def test_run_paranoia_seeds_progress_before_frames(tmp_path: Path) -> None:
     script = tmp_path / 'fake_paranoia_seek.py'
     wav = tmp_path / 'track.wav'
     script.write_text(
-        '''\
+        """\
 import sys
 import time
 from pathlib import Path
@@ -139,7 +137,7 @@ out.write_bytes(header + b"\\x00" * (2352 * 8))
 print("##: 0 [read] @ 0", flush=True, file=sys.stderr)
 print("##: 0 [read] @ 8000", flush=True, file=sys.stderr)
 print("##: 15 [finished] @ 8000", flush=True, file=sys.stderr)
-''',
+""",
         encoding='utf-8',
     )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)

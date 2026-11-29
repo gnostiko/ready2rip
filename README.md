@@ -1,6 +1,6 @@
-# ready2rip
+# Ready2Rip
 
-ready2rip is a secure CD ripper for Linux. It extracts with full cdparanoia, checks the result against AccurateRip, and tags the files from MusicBrainz or gnudb, along with any CD-TEXT, MCN, and ISRC the drive can read.
+ready2rip is a secure CD ripper for Linux. It extracts with full cdparanoia, checks the result against AccurateRip, and tags the files from MusicBrainz, along with any CD-TEXT, MCN, and ISRC the drive can read.
 
 
 <img width="1050" height="750" alt="Screenshot From 2026-11-25 16-17-42" src="https://github.com/user-attachments/assets/a321d149-9de2-4559-afa9-9a9ac880f980" />
@@ -28,19 +28,19 @@ Rip mode defaults to Archival: secure paranoia with retries, plus a test-and-cop
 
 Hidden Track One Audio (a longer, non-silent track-1 pregap, saved as track 00) and mixed-mode or CD-Extra data tracks (raw `.bin`) are on. A rip log and a CUE sheet are written in the album folder. AccurateRip verification is on. Strict archival (fail the rip on database mismatches) and burst fallback after secure retries fail are both off. Auto-rip and auto-eject are off. If a destination already exists, the default is to overwrite it; you can switch that to Ask, Skip existing, or Keep both.
 
-MusicBrainz and gnudb lookups are on. ReplayGain is written by default, and iTunes Sound Check is written on MP3, M4A, AIFF, and WAV. Cover art comes from the Cover Art Archive and iTunes. It is embedded in lossy files at 600 px by default; lossless embed is off unless you turn it on, and `cover.jpg` in the album folder stays full resolution. Lyrics from LRCLIB are off until you enable them, and then they are only saved with lossless rips (tags, `.lrc`/`.txt` sidecars, or both).
+MusicBrainz lookup is on. ReplayGain is written by default, and iTunes Sound Check is written on MP3, M4A, AIFF, and WAV. Cover art comes from the Cover Art Archive and iTunes. It is embedded in lossy files at 600 px by default; lossless embed is off unless you turn it on, and `cover.jpg` in the album folder stays full resolution. Lyrics from LRCLIB are off until you enable them, and then they are only saved with lossless rips (tags, `.lrc`/`.txt` sidecars, or both).
 
 The optical device defaults to `/dev/sr0`.
 
 ## Install
 
-Builds for the current release are on the [Releases](https://github.com/gnostiko/ready2rip/releases) page. 0.4.77 ships an AppImage, a deb, and an rpm, each for x86_64 and aarch64.
+Builds for the current release are on the [Releases](https://github.com/gnostiko/ready2rip/releases) page. 0.5.0 ships an AppImage, a deb, and an rpm, each for x86_64 and aarch64.
 
 ### AppImage
 
 ```bash
-chmod +x ready2rip-0.4.77-x86_64.AppImage   # or …-aarch64.AppImage
-./ready2rip-0.4.77-x86_64.AppImage
+chmod +x ready2rip-0.5.0-x86_64.AppImage   # or …-aarch64.AppImage
+./ready2rip-0.5.0-x86_64.AppImage
 ```
 
 You need a matching CPU arch, glibc 2.43 or newer (the image is built on Ubuntu 26.04), permission to use the optical drive (usually the `cdrom` group), FUSE (`fusermount3`), and a normal graphics stack. [Gear Lever](https://github.com/mijorus/gearlever) can add a menu icon and updates if you want that. On older hosts, use the deb or rpm, an earlier AppImage, or run from source.
@@ -54,7 +54,7 @@ sudo apt install fuse3
 If the image fails to mount with `Permission denied` on Ubuntu 25.10 or later, try:
 
 ```bash
-./ready2rip-0.4.77-x86_64.AppImage --appimage-extract-and-run
+./ready2rip-0.5.0-x86_64.AppImage --appimage-extract-and-run
 ```
 
 Or, if AppArmor is blocking the FUSE helper: `sudo aa-complain fusermount3`.
@@ -62,13 +62,13 @@ Or, if AppArmor is blocking the FUSE helper: `sudo aa-complain fusermount3`.
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ready2rip_0.4.77-1_amd64.deb   # or _arm64.deb
+sudo apt install ./ready2rip_0.5.0-1_amd64.deb   # or _arm64.deb
 ```
 
 ### Fedora / RPM
 
 ```bash
-sudo dnf install ./ready2rip-0.4.77-1.x86_64.rpm   # or .aarch64.rpm
+sudo dnf install ./ready2rip-0.5.0-1.x86_64.rpm   # or .aarch64.rpm
 ```
 
 ## From source

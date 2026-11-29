@@ -87,9 +87,7 @@ def parse_cdrdao_toc(text: str) -> list[ParsedGap]:
         pregap = start_sectors
         if index00 is not None and index01 is not None and index01 >= index00:
             pregap = index01 - index00
-        gaps.append(
-            ParsedGap(number=number, pregap_sectors=max(0, pregap), is_data=is_data)
-        )
+        gaps.append(ParsedGap(number=number, pregap_sectors=max(0, pregap), is_data=is_data))
         start_sectors = 0
         index00 = None
         index01 = None

@@ -24,19 +24,14 @@ from ready2rip.util import drain_http_error, is_safe_http_url, read_limited
 log = logging.getLogger(__name__)
 
 LRCLIB_BASE = 'https://lrclib.net'
-USER_AGENT = (
-    f'{APPLICATION_NAME}/{APPLICATION_VERSION} '
-    f'(https://github.com/gnostiko/ready2rip)'
-)
+USER_AGENT = f'{APPLICATION_NAME}/{APPLICATION_VERSION} (https://github.com/gnostiko/ready2rip)'
 
 # Stay under the identified-client ~90/min allowance for batch album fetches.
 _MIN_INTERVAL = 0.35
 _LOCK = threading.Lock()
 _LAST_REQUEST = 0.0
 
-_LRC_LINE = re.compile(
-    r'^\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)$'
-)
+_LRC_LINE = re.compile(r'^\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)$')
 
 
 @dataclass(frozen=True)
@@ -263,9 +258,7 @@ class LrclibClient:
                 time.sleep(wait)
             _LAST_REQUEST = time.monotonic()
 
-    def _request_json(
-        self, url: str, *, allow_404: bool = False, attempt: int = 0
-    ) -> Any | None:
+    def _request_json(self, url: str, *, allow_404: bool = False, attempt: int = 0) -> Any | None:
         if not is_safe_http_url(url):
             log.warning('Refusing non-allowlisted lyrics URL: %s', url)
             return None
@@ -301,9 +294,7 @@ class LrclibClient:
                 time.sleep(delay)
                 if code == 429 and attempt >= 1:
                     raise _RateLimitFatal(f'HTTP {code} after retry') from None
-                return self._request_json(
-                    url, allow_404=allow_404, attempt=attempt + 1
-                )
+                return self._request_json(url, allow_404=allow_404, attempt=attempt + 1)
             log.debug('LRCLIB HTTP %s for %s', code, url)
             drain_http_error(exc)
             return None

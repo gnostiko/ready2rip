@@ -86,10 +86,7 @@ class VerifyMixin:
         image_had_errors = False
         intentional_burst = bool(
             rip_log is not None
-            and (
-                rip_log.burst_mode
-                or (rip_log.rip_mode or '').strip().lower() == 'burst'
-            )
+            and (rip_log.burst_mode or (rip_log.rip_mode or '').strip().lower() == 'burst')
         )
         if image_stats is not None:
             total_secs = sum(int(t.length_sectors) for t in disc.tracks)

@@ -69,15 +69,15 @@ class DriveSetupDialog(Adw.Dialog):
         toolbar = Adw.ToolbarView()
 
         self._stack = Gtk.Stack(vexpand=True, hexpand=True)
+        # Gtk.Stack default duration (200 ms); GNOME-style crossfade only.
         self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self._stack.set_transition_duration(200)
 
         intro = self._page()
         intro.append(self._heading('Detect sample offset'))
         intro.append(
             self._body(
                 'Insert a commercial audio CD. ready2rip will measure the '
-                "AccurateRip sample offset for this drive."
+                'AccurateRip sample offset for this drive.'
             )
         )
 
@@ -152,8 +152,7 @@ class DriveSetupDialog(Adw.Dialog):
         manual.append(self._heading('Sample offset'))
         manual.append(
             self._body(
-                'Enter the AccurateRip value for this drive. '
-                'See accuraterip.com/driveoffsets.htm.'
+                'Enter the AccurateRip value for this drive. See accuraterip.com/driveoffsets.htm.'
             )
         )
         offset_group = Adw.PreferencesGroup()
@@ -370,16 +369,8 @@ class DriveSetupDialog(Adw.Dialog):
             self._prog_status.set_label(f'{result.offset:+d} samples')
             self._flash('success')
             self._result_title.set_label('Sample offset detected')
-            conf = (
-                f' · confidence {result.confidence}'
-                if result.confidence
-                else ''
-            )
-            track = (
-                f' · track {result.track_number}'
-                if result.track_number
-                else ''
-            )
+            conf = f' · confidence {result.confidence}' if result.confidence else ''
+            track = f' · track {result.track_number}' if result.track_number else ''
             snap = self._store.get()
             from ready2rip.disc.overread import (
                 capability_from_settings,
@@ -395,8 +386,7 @@ class DriveSetupDialog(Adw.Dialog):
                 sample_offset=int(result.offset),
             )
             self._result_desc.set_label(
-                f'{result.offset:+d} samples{conf}{track}\n'
-                f'Saved for {device}.\n{over_sub}.'
+                f'{result.offset:+d} samples{conf}{track}\nSaved for {device}.\n{over_sub}.'
             )
             self._retry_btn.set_visible(False)
             self._manual_btn.set_visible(False)
@@ -405,9 +395,7 @@ class DriveSetupDialog(Adw.Dialog):
 
         self._flash('error')
         self._result_title.set_label('Could not detect offset')
-        detail = (result.message or '').strip() or (
-            'No AccurateRip match for this disc and drive.'
-        )
+        detail = (result.message or '').strip() or ('No AccurateRip match for this disc and drive.')
         self._result_desc.set_label(
             f'{detail}\nTry another commercial CD, or enter the offset manually.'
         )
@@ -437,9 +425,7 @@ class DriveSetupDialog(Adw.Dialog):
             ),
             sample_offset=offset,
         )
-        self._result_desc.set_label(
-            f'Saved {offset:+d} samples for {device}.\n{over_sub}.'
-        )
+        self._result_desc.set_label(f'Saved {offset:+d} samples for {device}.\n{over_sub}.')
         self._retry_btn.set_visible(False)
         self._manual_btn.set_visible(False)
         self._stack.set_visible_child_name('result')

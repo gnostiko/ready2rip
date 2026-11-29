@@ -314,7 +314,6 @@ class RipEngine(
                 message=status,
             )
 
-
         disc_track_count = job.disc_track_count or (
             job.disc_info.track_count if job.disc_info else (max(tracks) if tracks else 0)
         )
@@ -335,7 +334,6 @@ class RipEngine(
 
         try:
             with rip_scratch_dir(job.output_directory) as tmp_path:
-
                 # --- HTOA ---
                 if htoa_info is not None and not self._cancelled:
                     report(
@@ -379,7 +377,11 @@ class RipEngine(
                     elif not htoa_ok:
                         raise RuntimeError(
                             next(
-                                (n for n in htoa_notes if 'fail' in n.lower() or 'mismatch' in n.lower()),
+                                (
+                                    n
+                                    for n in htoa_notes
+                                    if 'fail' in n.lower() or 'mismatch' in n.lower()
+                                ),
                                 'HTOA extract failed',
                             )
                         )
@@ -585,16 +587,13 @@ class RipEngine(
                 archival_ok=False,
             )
 
-
         fail_reasons, tiers = evaluate_archival(
             job,
             ar_results=ar_results,
             burst_tracks=burst_tracks,
             notes=notes,
             skipped_unverified=skipped_unverified,
-            ar_lookup_error=(
-                ar_verifier.fetch_error if ar_verifier is not None else None
-            ),
+            ar_lookup_error=(ar_verifier.fetch_error if ar_verifier is not None else None),
         )
         done_msg = format_done_message(
             job=job,

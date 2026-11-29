@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Files / naming preference rows for the main window."""
+"""Destination / naming / maintenance preference rows for the main window."""
 
 from __future__ import annotations
 
@@ -29,18 +29,14 @@ if TYPE_CHECKING:
     from ready2rip.window import Ready2RipWindow
 
 
-def build_files_naming_settings(
-    window: Ready2RipWindow, settings: Any, default_out: str
-) -> None:
-    """Populate files + naming groups: output, existing files, templates."""
+def build_files_naming_settings(window: Ready2RipWindow, settings: Any, default_out: str) -> None:
+    """Populate Destination, Naming, and Maintenance groups."""
     window._output_row = Adw.EntryRow(title='Output folder')
     window._output_row.set_text(settings.output_directory or default_out)
     window._output_row.set_tooltip_text(default_out)
     window._output_row.connect('changed', window._on_output_changed)
-    window._output_row.add_suffix(
-        window._folder_browse_button(window._on_choose_output_folder)
-    )
-    window._add_pref(window.files_group, window._output_row)
+    window._output_row.add_suffix(window._folder_browse_button(window._on_choose_output_folder))
+    window._add_pref(window.destination_group, window._output_row)
 
     window._existing_files = [sid for sid, _label in EXISTING_FILE_POLICIES]
     window._existing_files_row = Adw.ComboRow(title='Existing files')
@@ -58,10 +54,8 @@ def build_files_naming_settings(
         window._existing_files,
         normalize_existing_files_policy(settings.existing_files),
     )
-    window._existing_files_row.connect(
-        'notify::selected', window._on_existing_files_changed
-    )
-    window._add_pref(window.files_group, window._existing_files_row)
+    window._existing_files_row.connect('notify::selected', window._on_existing_files_changed)
+    window._add_pref(window.destination_group, window._existing_files_row)
 
     window._folder_scheme_row = Adw.ComboRow(title='Album folder scheme')
     window._folder_template_row = Adw.EntryRow(title='Album folder template')
@@ -87,13 +81,9 @@ def build_files_naming_settings(
         default_template=DEFAULT_FILENAME_TEMPLATE,
     )
 
-    window._folder_scheme_row.connect(
-        'notify::selected', window._on_folder_scheme_changed
-    )
+    window._folder_scheme_row.connect('notify::selected', window._on_folder_scheme_changed)
     window._folder_template_row.connect('changed', window._on_folder_template_changed)
-    window._filename_scheme_row.connect(
-        'notify::selected', window._on_filename_scheme_changed
-    )
+    window._filename_scheme_row.connect('notify::selected', window._on_filename_scheme_changed)
     window._filename_row.connect('changed', window._on_filename_changed)
 
     window._add_pref(window.naming_group, window._folder_scheme_row)
@@ -103,9 +93,7 @@ def build_files_naming_settings(
     window._sync_naming_scheme_ui()
 
     window._artist_style_row = Adw.ComboRow(title='Multiple artists')
-    window._artist_style_row.set_model(
-        Gtk.StringList.new([label for _sid, label in ARTIST_STYLES])
-    )
+    window._artist_style_row.set_model(Gtk.StringList.new([label for _sid, label in ARTIST_STYLES]))
     window._select_combo(
         window._artist_style_row,
         [sid for sid, _label in ARTIST_STYLES],
@@ -117,9 +105,7 @@ def build_files_naming_settings(
         'feat. writes a single artist string '
         '(Primary feat. Guest & Other) and leaves the title clean'
     )
-    window._artist_style_row.connect(
-        'notify::selected', window._on_artist_style_changed
-    )
+    window._artist_style_row.connect('notify::selected', window._on_artist_style_changed)
     window._add_pref(window.naming_group, window._artist_style_row)
 
     window._m4a_feat_row = window._make_switch_row(
@@ -134,3 +120,16 @@ def build_files_naming_settings(
         handler=window._on_m4a_feat_toggled,
     )
     window._add_pref(window.naming_group, window._m4a_feat_row)
+
+    clear_row = Adw.ActionRow(title='Clear cache')
+    clear_row.set_subtitle(
+        'Remove cached metadata and covers (~/.cache/ready2rip/metadata). Preferences are kept.'
+    )
+    clear_btn = Gtk.Button(label='Clear…')
+    clear_btn.add_css_class('destructive-action')
+    clear_btn.set_valign(Gtk.Align.CENTER)
+    clear_btn.connect('clicked', window._on_clear_cache_clicked)
+    clear_row.add_suffix(clear_btn)
+    clear_row.set_activatable_widget(clear_btn)
+    window._clear_cache_row = clear_row
+    window._add_pref(window.maintenance_group, clear_row)

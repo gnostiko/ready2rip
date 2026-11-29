@@ -32,19 +32,11 @@ def _tracks_csv(nums: list[int]) -> str:
 
 
 def _ar_mismatch_tracks(ar_results: list[AccurateRipResult]) -> list[int]:
-    return [
-        r.track_number
-        for r in ar_results
-        if r.confidence == AccurateRipConfidence.MISMATCH
-    ]
+    return [r.track_number for r in ar_results if r.confidence == AccurateRipConfidence.MISMATCH]
 
 
 def _ar_error_tracks(ar_results: list[AccurateRipResult]) -> list[int]:
-    return [
-        r.track_number
-        for r in ar_results
-        if r.confidence == AccurateRipConfidence.ERROR
-    ]
+    return [r.track_number for r in ar_results if r.confidence == AccurateRipConfidence.ERROR]
 
 
 def archival_db_warnings(
@@ -57,9 +49,7 @@ def archival_db_warnings(
     if job.verify_accuraterip and ar_results:
         bad = _ar_mismatch_tracks(ar_results)
         if bad:
-            warnings.append(
-                f'AccurateRip mismatch on track(s) {_tracks_csv(bad)}'
-            )
+            warnings.append(f'AccurateRip mismatch on track(s) {_tracks_csv(bad)}')
     return warnings
 
 
@@ -81,10 +71,7 @@ def archival_fail_reasons(
     # Intentional Burst mode already opted out of secure extract — do not
     # fail solely because every track used -Z. Fallback burst still fails.
     if burst_tracks and not job.burst_mode:
-        reasons.append(
-            f'Insecure burst (-Z) extraction on track(s) '
-            f'{_tracks_csv(burst_tracks)}'
-        )
+        reasons.append(f'Insecure burst (-Z) extraction on track(s) {_tracks_csv(burst_tracks)}')
     if skipped_unverified:
         reasons.append(
             f'Skipped existing track(s) {_tracks_csv(list(skipped_unverified))} '
@@ -97,25 +84,15 @@ def archival_fail_reasons(
         if ar_results:
             errors = _ar_error_tracks(ar_results)
             if errors:
-                reasons.append(
-                    f'AccurateRip error on track(s) {_tracks_csv(errors)}'
-                )
+                reasons.append(f'AccurateRip error on track(s) {_tracks_csv(errors)}')
         elif expect_verify:
             reasons.append('AccurateRip: verification produced no results')
         if job.require_db_match:
-            matches = [
-                r
-                for r in ar_results
-                if r.confidence == AccurateRipConfidence.MATCH
-            ]
+            matches = [r for r in ar_results if r.confidence == AccurateRipConfidence.MATCH]
             if not ar_results:
-                reasons.append(
-                    'AccurateRip: no verify results (require ≥1 MATCH is on)'
-                )
+                reasons.append('AccurateRip: no verify results (require ≥1 MATCH is on)')
             elif not matches:
-                reasons.append(
-                    'AccurateRip: no tracks matched (require ≥1 MATCH is on)'
-                )
+                reasons.append('AccurateRip: no tracks matched (require ≥1 MATCH is on)')
     if job.archival_strict:
         reasons.extend(archival_db_warnings(job, ar_results=ar_results))
     return reasons
@@ -125,9 +102,7 @@ def summarize_ar(results: list[AccurateRipResult]) -> str:
     if not results:
         return ''
     matches = sum(1 for r in results if r.confidence == AccurateRipConfidence.MATCH)
-    mismatches = sum(
-        1 for r in results if r.confidence == AccurateRipConfidence.MISMATCH
-    )
+    mismatches = sum(1 for r in results if r.confidence == AccurateRipConfidence.MISMATCH)
     missing = sum(1 for r in results if r.confidence == AccurateRipConfidence.NOT_IN_DB)
     errors = sum(1 for r in results if r.confidence == AccurateRipConfidence.ERROR)
     parts = [f'AR {matches}/{len(results)} match']
@@ -152,11 +127,7 @@ def compute_tiers(
 
     rip_mode = normalize_rip_mode(job.rip_mode)
     # Secure OK only for archival dual-pass without burst recovery.
-    secure_ok = (
-        rip_mode == 'archival'
-        and not bool(burst_tracks)
-        and not bool(job.burst_mode)
-    )
+    secure_ok = rip_mode == 'archival' and not bool(burst_tracks) and not bool(job.burst_mode)
     db_verified = _db_verified(job, ar_results=ar_results)
     archival_ok = not fail_reasons
     summary = _tier_summary(
@@ -282,18 +253,12 @@ def format_done_message(
         if mismatches:
             tracks_txt = ', '.join(str(n) for n in mismatches)
             done_msg = (
-                f'{done_msg} · test & copy mismatch on track(s) {tracks_txt} '
-                '(burst recovery)'
+                f'{done_msg} · test & copy mismatch on track(s) {tracks_txt} (burst recovery)'
             )
         else:
             done_msg = f'{done_msg} · test & copy OK'
     # Prefix Secure OK when local CRC passed but DB did not confirm.
-    if (
-        tiers.archival_ok
-        and tiers.secure_ok
-        and not tiers.db_verified
-        and ar_results
-    ):
+    if tiers.archival_ok and tiers.secure_ok and not tiers.db_verified and ar_results:
         if 'Secure OK' not in done_msg:
             done_msg = f'Secure OK · {done_msg}'
     return done_msg
@@ -383,15 +348,9 @@ def apply_burst_notes(
     else:
         subject = f'track(s) {_tracks_csv(burst_tracks)}'
     if job.burst_mode:
-        msg = (
-            f'Burst mode (-Z) on {subject} '
-            '(paranoia disabled; not archival-grade)'
-        )
+        msg = f'Burst mode (-Z) on {subject} (paranoia disabled; not archival-grade)'
     else:
-        msg = (
-            f'Insecure burst extraction on {subject} '
-            '(not archival-grade; rip marked failed)'
-        )
+        msg = f'Insecure burst extraction on {subject} (not archival-grade; rip marked failed)'
     if msg not in notes:
         notes.append(msg)
 
@@ -434,9 +393,7 @@ def evaluate_archival(
     )
     soft = archival_db_warnings(job, ar_results=ar_results)
     apply_burst_notes(job, burst_tracks=burst_tracks, notes=notes)
-    append_archival_notes(
-        notes, fail_reasons=fail_reasons, soft_warnings=soft
-    )
+    append_archival_notes(notes, fail_reasons=fail_reasons, soft_warnings=soft)
     tiers = compute_tiers(
         job,
         ar_results=ar_results,

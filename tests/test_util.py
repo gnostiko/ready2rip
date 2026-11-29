@@ -57,14 +57,10 @@ def test_is_safe_http_url_rejects_private_resolve(
 def test_argv_primary_executable_skips_env_and_stdbuf() -> None:
     assert argv_primary_executable(['flac', '-5', 'a.wav']) == 'flac'
     assert (
-        argv_primary_executable(
-            ['env', 'WINEPREFIX=/tmp/w', 'wine', 'qaac64.exe', '-o', 'x.m4a']
-        )
+        argv_primary_executable(['env', 'WINEPREFIX=/tmp/w', 'wine', 'qaac64.exe', '-o', 'x.m4a'])
         == 'wine'
     )
-    assert argv_primary_executable(['stdbuf', '-oL', '-eL', 'cdparanoia', '-Q']) == (
-        'cdparanoia'
-    )
+    assert argv_primary_executable(['stdbuf', '-oL', '-eL', 'cdparanoia', '-Q']) == ('cdparanoia')
 
 
 def test_subprocess_env_for_scrubs_host_tools(

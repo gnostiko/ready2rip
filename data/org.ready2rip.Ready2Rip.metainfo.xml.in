@@ -3,7 +3,7 @@
   <id>@APPLICATION_ID@</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>ready2rip</name>
+  <name>Ready2Rip</name>
   <summary>Secure CD ripper for Linux</summary>
   <icon type="stock">@APPLICATION_ID@</icon>
   <description>
@@ -14,9 +14,9 @@
       AccurateRip.
     </p>
     <p>
-      It also looks up metadata via MusicBrainz (and FreeDB-compatible services),
-      writes ReplayGain, and fetches album art with optional embed sizes—so you
-      get trustworthy rips and complete tags in one place.
+      It also looks up metadata via MusicBrainz, writes ReplayGain, and fetches
+      album art with optional embed sizes—so you get trustworthy rips and
+      complete tags in one place.
     </p>
   </description>
   <launchable type="desktop-id">@APPLICATION_ID@.desktop</launchable>
@@ -26,7 +26,18 @@
     <name>gnostiko</name>
   </developer>
   <releases>
-    <release version="@APPLICATION_VERSION@" date="2026-11-28">
+    <release version="@APPLICATION_VERSION@" date="2026-11-29">
+      <description>
+        <p>
+          0.5.0: Ready2Rip branding; track strip with Verify/Time and
+          Detailed credits chevron; Album Style; artwork height matches
+          Album; progress fill from theme or album art; metadata cache
+          improvements (500 MiB, clear cache, AccurateRip icons);
+          Settings Output layout; remove CDDB.
+        </p>
+      </description>
+    </release>
+    <release version="0.4.77" date="2026-11-28">
       <description>
         <p>
           0.4.77: Always embed artwork as JPEG Q90; folder cover stays

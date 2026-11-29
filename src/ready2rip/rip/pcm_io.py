@@ -89,15 +89,11 @@ def open_cdda_wav_mmap(path: Path) -> CddaWavView:
         mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
         end = pcm_offset + nframes * 4
         if end > len(mm):
-            raise ValueError(
-                f'WAV PCM extends past file end ({end} > {len(mm)}): {path}'
-            )
+            raise ValueError(f'WAV PCM extends past file end ({end} > {len(mm)}): {path}')
     except Exception:
         fh.close()
         raise
-    return CddaWavView(
-        path=path, mm=mm, pcm_offset=pcm_offset, nframes=nframes, _fh=fh
-    )
+    return CddaWavView(path=path, mm=mm, pcm_offset=pcm_offset, nframes=nframes, _fh=fh)
 
 
 def image_track_pcm(

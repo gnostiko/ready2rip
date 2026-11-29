@@ -117,9 +117,7 @@ def run_secure_test_and_copy(
         # Final audio is burst — do not keep secure test CRC as verified.
         result.test_crc = ''
         result.matched = False
-        result.attempt_log.append(
-            f'burst recovery CRC={result.copy_crc.upper() or "?"}'
-        )
+        result.attempt_log.append(f'burst recovery CRC={result.copy_crc.upper() or "?"}')
         result.error = reason
         return result
 
@@ -150,9 +148,7 @@ def run_secure_test_and_copy(
                 if not (burst_fallback and extract_burst is not None and not cancelled()):
                     raise
                 log.warning('%s copy pass failed (%s); burst recovery', label, copy_exc)
-                result.attempt_log.append(
-                    f'pass {attempt + 1}: copy failed ({copy_exc})'
-                )
+                result.attempt_log.append(f'pass {attempt + 1}: copy failed ({copy_exc})')
                 return _burst_recover(
                     reason=(
                         f'{label} copy pass failed secure; recovered in burst '
@@ -183,8 +179,7 @@ def run_secure_test_and_copy(
 
             result.matched = False
             result.error = (
-                f'{label} test/copy CRC mismatch '
-                f'(test={result.test_crc} copy={result.copy_crc})'
+                f'{label} test/copy CRC mismatch (test={result.test_crc} copy={result.copy_crc})'
             )
             result.attempt_log.append(
                 f'pass {attempt + 1}: CRC MISMATCH '

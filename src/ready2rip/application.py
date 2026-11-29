@@ -117,18 +117,63 @@ class Application(Adw.Application):
             copyright='© 2026 gnostiko',
             license_type=Gtk.License.GPL_3_0,
             comments=(
-                'Secure CD ripper for Linux. ready2rip uses full cdparanoia, '
+                'Secure CD ripper for Linux. Ready2Rip uses full cdparanoia, '
                 'secure extraction, test and copy, cache defeat, AccurateRip, '
-                'AccurateRip, MusicBrainz metadata, ReplayGain, and album artwork.'
+                'MusicBrainz metadata, ReplayGain, and album artwork.'
             ),
             website='https://github.com/gnostiko/ready2rip',
             issue_url='https://github.com/gnostiko/ready2rip/issues',
         )
         about.present(self.props.active_window)
+        self._center_about_body_text(about)
 
-    def create_action(
-        self, name: str, callback, shortcuts: list[str] | None = None
-    ) -> None:
+    @staticmethod
+    def _center_about_body_text(about: Adw.AboutDialog) -> None:
+        """Center-align Details and Legal body copy (Adwaita defaults to left)."""
+        comments = (about.get_comments() or '').strip()
+        copyright_ = (about.get_copyright() or '').strip()
+
+        def should_center(label: Gtk.Label) -> bool:
+            text = (label.get_text() or label.get_label() or '').strip()
+            if not text:
+                return False
+            css = set(label.get_css_classes())
+            if 'body' not in css:
+                return False
+            # Details comments
+            if comments and (text == comments or comments[:40] in text):
+                return True
+            # Legal: copyright + warranty / GPL blurb
+            if copyright_ and copyright_ in text:
+                return True
+            return 'GNU General Public License' in text
+
+        def walk(widget: Gtk.Widget) -> None:
+            if isinstance(widget, Gtk.Label) and should_center(widget):
+                widget.set_justify(Gtk.Justification.CENTER)
+                widget.set_xalign(0.5)
+                widget.set_halign(Gtk.Align.FILL)
+            try:
+                model = widget.observe_children()
+                children = [model.get_item(i) for i in range(model.get_n_items())]
+            except Exception:
+                children = []
+                child = widget.get_first_child()
+                while child is not None:
+                    children.append(child)
+                    child = child.get_next_sibling()
+            for child in children:
+                if isinstance(child, Gtk.Widget):
+                    walk(child)
+
+        def apply() -> bool:
+            walk(about)
+            return GLib.SOURCE_REMOVE
+
+        # Pages/labels are built when the dialog is presented.
+        GLib.idle_add(apply)
+
+    def create_action(self, name: str, callback, shortcuts: list[str] | None = None) -> None:
         action = Gio.SimpleAction.new(name, None)
         action.connect('activate', callback)
         self.add_action(action)

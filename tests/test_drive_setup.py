@@ -29,9 +29,7 @@ def test_calibration_tracks_prefers_last_then_first() -> None:
 
 def test_confirm_span_last_track_uses_end() -> None:
     last = TrackInfo(number=4, start_sector=60_000, length_sectors=19_000)
-    start, end = _confirm_span_sectors(
-        last, track_count=4, sample_offset=6, sector_count=60
-    )
+    start, end = _confirm_span_sectors(last, track_count=4, sample_offset=6, sector_count=60)
     assert end == 79_000
     assert end - start == 60
     assert start == 78_940
@@ -39,18 +37,14 @@ def test_confirm_span_last_track_uses_end() -> None:
 
 def test_confirm_span_first_track_uses_start() -> None:
     first = TrackInfo(number=1, start_sector=0, length_sectors=20_000)
-    start, end = _confirm_span_sectors(
-        first, track_count=4, sample_offset=-48, sector_count=60
-    )
+    start, end = _confirm_span_sectors(first, track_count=4, sample_offset=-48, sector_count=60)
     assert start == 0
     assert end == 60
 
 
 def test_confirm_span_grows_for_large_offset() -> None:
     last = TrackInfo(number=4, start_sector=60_000, length_sectors=19_000)
-    start, end = _confirm_span_sectors(
-        last, track_count=4, sample_offset=1674, sector_count=60
-    )
+    start, end = _confirm_span_sectors(last, track_count=4, sample_offset=1674, sector_count=60)
     # margin for 1674 samples ≈ 3 sectors; n >= 5 + 3 + 8 = 16, still capped by
     # max(60, …) so length stays 60 unless margin pushes above.
     assert end - start >= 60

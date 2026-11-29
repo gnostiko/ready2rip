@@ -23,10 +23,8 @@ if TYPE_CHECKING:
     from ready2rip.window import Ready2RipWindow
 
 
-def build_encoding_settings(
-    window: Ready2RipWindow, settings: Any, ids: list[str]
-) -> None:
-    """Populate encoding group: primary format + also-encode expander."""
+def build_encoding_settings(window: Ready2RipWindow, settings: Any, ids: list[str]) -> None:
+    """Populate Primary format + Companion encode groups."""
     window._encoder_row = Adw.ComboRow(title='Format')
     window._encoder_row.set_tooltip_text(
         'Primary format is always lossless (FLAC, WAV, AIFF, WavPack, or ALAC)'
@@ -34,26 +32,25 @@ def build_encoding_settings(
     window._encoder_row.set_model(Gtk.StringList.new([label for _id, label in ENCODERS]))
     window._select_combo(window._encoder_row, ids, settings.encode_format)
     window._encoder_row.connect('notify::selected', window._on_encoder_changed)
-    window._add_pref(window.encoding_group, window._encoder_row)
+    window._add_pref(window.primary_format_group, window._encoder_row)
 
     window._quality_row = Adw.ComboRow(title='Quality')
     window._quality_row.connect('notify::selected', window._on_quality_changed)
-    window._add_pref(window.encoding_group, window._quality_row)
+    window._add_pref(window.primary_format_group, window._quality_row)
 
     window._also_encode_row = window._make_feature_expander(
         title='Also encode lossy',
-        tooltip='Encode a second lossy copy from the same verified rip',
+        tooltip=(
+            'Encode a second lossy copy from the same verified rip. '
+            'Unavailable while Copy image is on (Ripping → Extras)'
+        ),
         enabled=bool(settings.also_encode),
         handler=window._on_also_encode_toggled,
     )
 
     window._also_format_row = Adw.ComboRow(title='Format')
-    window._also_format_row.set_tooltip_text(
-        'Lossy companion: LAME MP3, FDK AAC, QAAC, or Opus'
-    )
-    window._also_format_row.set_model(
-        Gtk.StringList.new([label for _id, label in ALSO_ENCODERS])
-    )
+    window._also_format_row.set_tooltip_text('Lossy companion: LAME MP3, FDK AAC, QAAC, or Opus')
+    window._also_format_row.set_model(Gtk.StringList.new([label for _id, label in ALSO_ENCODERS]))
     window._select_combo(
         window._also_format_row,
         window._also_formats,
@@ -63,12 +60,10 @@ def build_encoding_settings(
     window._also_encode_row.add_row(window._also_format_row)
 
     window._also_quality_row = Adw.ComboRow(title='Quality')
-    window._also_quality_row.connect(
-        'notify::selected', window._on_also_quality_changed
-    )
+    window._also_quality_row.connect('notify::selected', window._on_also_quality_changed)
     window._also_encode_row.add_row(window._also_quality_row)
 
-    window._also_folder_row = Adw.ComboRow(title='Folder')
+    window._also_folder_row = Adw.ComboRow(title='Location')
     window._also_folder_row.set_model(
         Gtk.StringList.new([label for _id, label in ALSO_FOLDER_LAYOUTS])
     )
@@ -91,7 +86,7 @@ def build_encoding_settings(
     if also_dir_default:
         window._also_directory_row.set_text(also_dir_default)
     window._also_directory_row.set_tooltip_text(
-        'Output root for the lossy encode when Folder is Custom folder'
+        'Output root for the lossy encode when Location is Custom folder'
     )
     window._also_directory_row.connect('changed', window._on_also_directory_changed)
     window._also_directory_row.add_suffix(
@@ -99,5 +94,5 @@ def build_encoding_settings(
     )
     window._also_encode_row.add_row(window._also_directory_row)
 
-    window._add_pref(window.encoding_group, window._also_encode_row)
+    window._add_pref(window.companion_encode_group, window._also_encode_row)
     window._sync_encoding_ui()

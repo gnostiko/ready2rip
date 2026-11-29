@@ -14,8 +14,9 @@ _EASE = 'cubic-bezier(0.33, 1, 0.68, 1)'
 
 
 def window_css() -> str:
-    """Compact app CSS aligned with Adwaita spacing.
+    """App CSS aligned with Adwaita / GNOME HIG spacing.
 
+    Prefer stock AdwEntryRow and PreferencesGroup metrics for Album.
     Cover size is set via widget size_request, not CSS, so resize does not
     force a stylesheet reload.
     """
@@ -42,11 +43,15 @@ def window_css() -> str:
     box-shadow: none;
 }}
 
+.ready2rip-cover-frame {{
+    /* Square art preview (overrides Adwaita .card radius). */
+    border-radius: 0;
+}}
 .ready2rip-cover-frame.ready2rip-cover-empty {{
     background-color: alpha(@window_fg_color, 0.06);
 }}
 .ready2rip-cover-picture {{
-    border-radius: 12px;
+    border-radius: 0;
 }}
 image.ready2rip-cover-placeholder {{
     color: alpha(@window_fg_color, 0.35);
@@ -59,14 +64,11 @@ label.ready2rip-cover-bubble {{
     min-height: 22px;
 }}
 .ready2rip-album-locked {{
+    /* Keep text readable while ripping; do not grey EntryRows. */
     opacity: 1;
 }}
-.ready2rip-album-group row {{
-    min-height: 36px;
-}}
-.ready2rip-album-group row entry {{
-    min-height: 28px;
-}}
+/* Album uses stock AdwEntryRow metrics (header min-height 50px, 12px
+   side margins). Avoid compact overrides that fight Adwaita. */
 
 .ready2rip-rip-bar {{
     background-color: @window_bg_color;
@@ -106,17 +108,17 @@ button.ready2rip-cover-trash:active {{
     box-shadow: none;
 }}
 
+/* Match AdwActionRow / AdwEntryRow: 12px side inset, 50px header band. */
 .ready2rip-track-row {{
-    padding: 10px 12px;
-    min-height: 44px;
+    padding: 0 12px;
+    min-height: 50px;
 }}
 .ready2rip-track-header {{
     opacity: 0.85;
 }}
 .ready2rip-track-header .ready2rip-track-row {{
-    padding-top: 6px;
-    padding-bottom: 6px;
-    min-height: 28px;
+    padding: 0 12px;
+    min-height: 50px;
 }}
 .ready2rip-track-lead {{
     min-width: 3.6em;
@@ -136,40 +138,75 @@ button.ready2rip-cover-trash:active {{
     font-feature-settings: "tnum";
     opacity: 0.7;
 }}
-.ready2rip-track-artist {{
-    min-width: 96px;
+.ready2rip-track-title,
+.ready2rip-track-artist,
+.ready2rip-track-composer {{
+    min-width: 72px;
 }}
+.ready2rip-track-extras-slot {{
+    min-width: 1.5em;
+}}
+/* Reserve room for the Verify caption and a 16px check/X icon. */
 .ready2rip-track-status {{
-    min-width: 7em;
-    font-feature-settings: "tnum";
-    opacity: 0.75;
+    min-width: 3.2em;
+    min-height: 24px;
+}}
+.ready2rip-track-status-icon {{
+    min-width: 16px;
+    min-height: 16px;
+}}
+.ready2rip-track-status-ok {{
+    color: @success_color;
+}}
+.ready2rip-track-status-error {{
+    color: @error_color;
+}}
+button.ready2rip-track-extras-toggle {{
+    padding: 0;
+    min-height: 24px;
+    min-width: 24px;
+}}
+.ready2rip-track-credits-panel {{
+    padding: 6px 12px 12px 12px;
 }}
 .ready2rip-track-dur {{
     min-width: 3em;
     font-feature-settings: "tnum";
     opacity: 0.65;
 }}
+/* Match stock Adwaita entry height used inside EntryRows. */
 entry.ready2rip-track-entry {{
     min-height: 34px;
 }}
 """
 
 
-def banner_fill_css(fraction: float) -> str:
-    """GNOME success-green left-to-right fill for the rip banner."""
+def banner_fill_css(
+    fraction: float,
+    *,
+    rgb: tuple[int, int, int] | None = None,
+) -> str:
+    """Left-to-right rip banner fill (theme success green or album-art RGB)."""
     selector = '.ready2rip-rip-bar'
     percent = max(0.0, min(100.0, fraction * 100.0))
     if percent <= 0.001:
         return f'{selector} {{ background-image: none; }}'
     soft = min(2.5, max(0.15, percent * 0.35))
     edge = max(0.0, percent - soft)
+    if rgb is None:
+        solid = 'alpha(@success_bg_color, 0.72)'
+        soft_stop = 'alpha(@success_bg_color, 0.28)'
+    else:
+        r, g, b = (max(0, min(255, int(c))) for c in rgb)
+        solid = f'rgba({r}, {g}, {b}, 0.72)'
+        soft_stop = f'rgba({r}, {g}, {b}, 0.28)'
     return f"""
 {selector} {{
     background-image: linear-gradient(
         to right,
-        alpha(@success_bg_color, 0.72) 0%,
-        alpha(@success_bg_color, 0.72) {edge:.2f}%,
-        alpha(@success_bg_color, 0.28) {percent:.2f}%,
+        {solid} 0%,
+        {solid} {edge:.2f}%,
+        {soft_stop} {percent:.2f}%,
         transparent {percent:.2f}%
     );
 }}

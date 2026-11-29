@@ -49,9 +49,7 @@ def prepare_artwork(
     # as the folder cover (those are JPEG Q90 and may be smaller).
     folder_art = job.folder_artwork
     if folder_art is None:
-        candidates = [
-            img for img in (job.artwork, job.artwork_lossless) if img is not None
-        ]
+        candidates = [img for img in (job.artwork, job.artwork_lossless) if img is not None]
         folder_art = max(candidates, key=lambda img: img.max_edge) if candidates else None
 
     cover_path: Path | None = None
@@ -64,8 +62,7 @@ def prepare_artwork(
             # Write source bytes as-is — do not re-encode folder cover.
             cover_path.write_bytes(folder_art.data)
             notes.append(
-                f'Folder cover written '
-                f'({folder_art.width}×{folder_art.height} {folder_art.source})'
+                f'Folder cover written ({folder_art.width}×{folder_art.height} {folder_art.source})'
             )
         except OSError as exc:
             log.warning('Could not write cover file: %s', exc)

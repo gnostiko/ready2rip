@@ -74,9 +74,7 @@ class ExtractMixin:
                     _htoa_extract(test_wav, pass_mode='burst')
                     mode = 'burst'
                     htoa_burst_recovered = True
-                    notes.append(
-                        f'Secure HTOA extract failed ({exc}); recovered in burst mode'
-                    )
+                    notes.append(f'Secure HTOA extract failed ({exc}); recovered in burst mode')
                 except Exception as exc2:
                     notes.append(f'HTOA extract failed: {exc2}')
                     if log_entry is not None:
@@ -110,8 +108,7 @@ class ExtractMixin:
             mode = 'burst'
             if not job.burst_mode:
                 notes.append(
-                    'HTOA extracted in burst mode '
-                    '(secure mode failed; disc may be scratched)'
+                    'HTOA extracted in burst mode (secure mode failed; disc may be scratched)'
                 )
 
         dual_pass = False
@@ -183,9 +180,7 @@ class ExtractMixin:
                         except ValueError:
                             pass_n = 0
                         if pass_n > 1:
-                            notes.append(
-                                f'HTOA test/copy CRC matched on retry {pass_n - 1}'
-                            )
+                            notes.append(f'HTOA test/copy CRC matched on retry {pass_n - 1}')
             test_crc = session.test_crc
             copy_crc = session.copy_crc
             peak = session.peak
@@ -638,15 +633,12 @@ class ExtractMixin:
                         if track_no not in skipped_unverified:
                             skipped_unverified.append(track_no)
                         notes.append(
-                            f'Skipped track {track_no} '
-                            '(exists; not re-verified — non-archival)'
+                            f'Skipped track {track_no} (exists; not re-verified — non-archival)'
                         )
                         if log_entry is not None:
                             log_entry.status = 'skipped (exists, unverified)'
                     else:
-                        notes.append(
-                            f'Skipped track {track_no} (exists; re-verified from file)'
-                        )
+                        notes.append(f'Skipped track {track_no} (exists; re-verified from file)')
                         if log_entry is not None:
                             log_entry.status = 'skipped (exists, re-verified)'
                     report(
@@ -971,9 +963,7 @@ class ExtractMixin:
 
         def _extract_test(dest: Path) -> str:
             attempt = attempt_idx['n']
-            test_label = f'Testing track {track_no}' + (
-                f' (retry {attempt})' if attempt else ''
-            )
+            test_label = f'Testing track {track_no}' + (f' (retry {attempt})' if attempt else '')
             report(
                 track_no,
                 RipState.RIPPING,
@@ -1106,10 +1096,7 @@ class ExtractMixin:
             )
 
         def _on_mismatch(test_crc: str, copy_crc: str, _attempt: int) -> None:
-            msg = (
-                f'Test/Copy CRC mismatch on track {track_no}: '
-                f'test={test_crc} copy={copy_crc}'
-            )
+            msg = f'Test/Copy CRC mismatch on track {track_no}: test={test_crc} copy={copy_crc}'
             log.warning('%s', msg)
             notes.append(msg)
 
@@ -1120,8 +1107,7 @@ class ExtractMixin:
                 index=idx,
                 sub=0.40,
                 message=(
-                    f'Test & copy failed on track {track_no} — '
-                    f'recovering that track in burst…'
+                    f'Test & copy failed on track {track_no} — recovering that track in burst…'
                 ),
                 total_units=total_units,
             )
@@ -1138,9 +1124,7 @@ class ExtractMixin:
                 report=report,
             )
             track_stats.merge(recovered.stats)
-            notes.append(
-                f'Track {track_no}: recovered in burst after secure test & copy mismatch'
-            )
+            notes.append(f'Track {track_no}: recovered in burst after secure test & copy mismatch')
             return 'burst'
 
         session = run_secure_test_and_copy(
@@ -1382,9 +1366,7 @@ class ExtractMixin:
           - ``'secure'`` — archival secure only (``-X``, no burst)
           - ``'normal'`` — paranoia with repair (no ``-X``)
         """
-        primary_mode = (
-            force_mode if force_mode in ('secure', 'normal', 'burst') else 'secure'
-        )
+        primary_mode = force_mode if force_mode in ('secure', 'normal', 'burst') else 'secure'
         edge = None
         disc = job.disc_info if job is not None else None
         if disc is not None and disc.tracks:
@@ -1565,9 +1547,7 @@ class ExtractMixin:
         *progress_expected_bytes* should match the actual read span when
         overread widens the extract (defaults to *expected_bytes*).
         """
-        primary_mode = (
-            force_mode if force_mode in ('secure', 'normal', 'burst') else 'secure'
-        )
+        primary_mode = force_mode if force_mode in ('secure', 'normal', 'burst') else 'secure'
         if timeout_secure is None:
             timeout_secure = _extract_timeout(expected_bytes, mode=primary_mode)
         if timeout_burst is None:
@@ -1758,4 +1738,3 @@ class ExtractMixin:
             elif expected_bytes and expected_bytes > 1000:
                 return True
         return False
-

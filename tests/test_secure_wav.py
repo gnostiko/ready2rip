@@ -41,22 +41,16 @@ def test_overread_usage_and_settings_status() -> None:
     assert 'used for offset' in overread_usage_label(667, yes)
     assert 'silence fill' in overread_usage_label(667, no)
 
-    sub, tip = format_overread_settings_status(
-        probed=False, overread=no, sample_offset=0
-    )
+    sub, tip = format_overread_settings_status(probed=False, overread=no, sample_offset=0)
     assert 'Not probed' in sub
     assert 'calibrated' in tip.lower() or 'offset' in tip.lower()
 
-    sub2, tip2 = format_overread_settings_status(
-        probed=True, overread=yes, sample_offset=667
-    )
+    sub2, tip2 = format_overread_settings_status(probed=True, overread=yes, sample_offset=667)
     assert 'Detected: Yes' in sub2
     assert 'Used' in sub2
     assert '667' in tip2 or '+667' in tip2
 
-    sub3, _tip3 = format_overread_settings_status(
-        probed=True, overread=no, sample_offset=667
-    )
+    sub3, _tip3 = format_overread_settings_status(probed=True, overread=no, sample_offset=667)
     assert 'Detected: No' in sub3
     assert 'Not used' in sub3 or 'silence' in sub3.lower()
 
@@ -140,5 +134,3 @@ def test_trim_wav_to_expected_in_place(tmp_path: Path) -> None:
     assert header[0:4] == b'RIFF'
     assert struct.unpack_from('<I', header, 4)[0] == expected - 8
     assert struct.unpack_from('<I', header, 40)[0] == toc_pcm
-
-

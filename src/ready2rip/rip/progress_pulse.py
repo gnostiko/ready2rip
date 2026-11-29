@@ -40,9 +40,7 @@ class ProgressPulse:
                 except Exception:
                     pass
 
-        self._thread = threading.Thread(
-            target=_loop, name='r2r-progress-pulse', daemon=True
-        )
+        self._thread = threading.Thread(target=_loop, name='r2r-progress-pulse', daemon=True)
         self._thread.start()
 
     def stop(self) -> None:

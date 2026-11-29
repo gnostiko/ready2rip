@@ -26,19 +26,21 @@ _PEAK_RE2 = re.compile(r'Peak:\s*([+-]?\d+(?:\.\d+)?)\s*dBFS', re.IGNORECASE)
 # filter_complex concat argv grows with track count; beyond this fall back.
 _MAX_ALBUM_CONCAT_INPUTS = 40
 
-_AUDIO_SUFFIXES = frozenset({
-    '.flac',
-    '.wv',
-    '.mp3',
-    '.m4a',
-    '.mp4',
-    '.aac',
-    '.opus',
-    '.ogg',
-    '.wav',
-    '.aiff',
-    '.aif',
-})
+_AUDIO_SUFFIXES = frozenset(
+    {
+        '.flac',
+        '.wv',
+        '.mp3',
+        '.m4a',
+        '.mp4',
+        '.aac',
+        '.opus',
+        '.ogg',
+        '.wav',
+        '.aiff',
+        '.aif',
+    }
+)
 
 # Prefer lossless/PCM for album loudness when Also-encode companions are present.
 # ``.m4a`` is omitted here (ALAC vs AAC); see ``album_reference_paths``.
@@ -104,11 +106,7 @@ def album_reference_paths(paths: list[Path]) -> list[Path]:
     if primary:
         return primary
     # ALAC lives in ``.m4a``; skip the Also-encode ``M4A/`` companion folder.
-    alac = [
-        p
-        for p in paths
-        if p.suffix.lower() == '.m4a' and p.parent.name != 'M4A'
-    ]
+    alac = [p for p in paths if p.suffix.lower() == '.m4a' and p.parent.name != 'M4A']
     if alac:
         return alac
     # No lossless set — use the largest single-extension group (first-seen tie-break).
@@ -183,9 +181,7 @@ def apply_replaygain(
     else:
         album_gain = sum(v.track_gain_db for _p, v in ref_analyzed) / len(ref_analyzed)
         ref_album_peak = max(v.track_peak for _p, v in ref_analyzed)
-        album_method = (
-            f'mean of {len(ref_analyzed)} primary track gain(s) (fallback)'
-        )
+        album_method = f'mean of {len(ref_analyzed)} primary track gain(s) (fallback)'
 
     peaks_by_suffix: dict[str, float] = defaultdict(float)
     for path, values in analyzed:

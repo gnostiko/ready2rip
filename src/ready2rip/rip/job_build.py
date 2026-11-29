@@ -48,9 +48,7 @@ def job_from_settings(
     artwork_embed_lossless: ArtworkImage | None = None,
 ) -> RipJob:
     """Map current preferences + UI session state into a RipJob."""
-    resolved_device = validate_device_path(
-        device or settings.device or '/dev/sr0'
-    )
+    resolved_device = validate_device_path(device or settings.device or '/dev/sr0')
     also_folder = normalize_also_encode_folder(settings.also_encode_folder)
     mode = normalize_rip_mode(settings.rip_mode)
     _mode, burst, test_and_copy = derive_extract_flags(mode)
@@ -71,22 +69,19 @@ def job_from_settings(
         also_encode_format=normalize_also_encode_format(settings.also_encode_format),
         also_encode_folder=also_folder,
         also_encode_directory=(
-            str(settings.resolved_also_encode_directory())
-            if also_folder == 'custom_folder'
-            else ''
+            str(settings.resolved_also_encode_directory()) if also_folder == 'custom_folder' else ''
         ),
         apply_replaygain=settings.apply_replaygain,
         write_sound_check=settings.write_sound_check,
         add_ripper_tag=settings.add_ripper_tag,
         embed_lyrics=settings.embed_lyrics,
         lyrics_save_mode=normalize_lyrics_save_mode(settings.lyrics_save_mode),
+        rich_credits=bool(getattr(settings, 'rich_credits', True)),
         embed_artwork=settings.embed_artwork,
         embed_artwork_lossless=settings.embed_artwork_lossless,
         artwork=((artwork_embed or folder_art) if settings.embed_artwork else None),
         artwork_lossless=(
-            (artwork_embed_lossless or folder_art)
-            if settings.embed_artwork_lossless
-            else None
+            (artwork_embed_lossless or folder_art) if settings.embed_artwork_lossless else None
         ),
         folder_artwork=folder_art,
         album=album,

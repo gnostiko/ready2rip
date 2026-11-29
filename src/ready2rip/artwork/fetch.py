@@ -298,9 +298,7 @@ class ArtworkFetcher:
         else:
             nw, nh = w, h
         # GdkPixbuf JPEG export is baseline; pin quality to match Pillow path.
-        ok, buf = pixbuf.save_to_bufferv(
-            'jpeg', ['quality'], [str(JPEG_EMBED_QUALITY)]
-        )
+        ok, buf = pixbuf.save_to_bufferv('jpeg', ['quality'], [str(JPEG_EMBED_QUALITY)])
         if not ok or not buf:
             raise ValueError(f'Could not encode artwork as JPEG Q{JPEG_EMBED_QUALITY}')
         label = f'embed-{max_edge}' if max_edge > 0 else 'embed'
@@ -613,9 +611,7 @@ def texture_from_artwork(image: ArtworkImage, display_max: int = 0):
         except Exception:
             pass
 
-    pixbuf = pixbuf_from_artwork(
-        image, display_max=display_max if display_max > 0 else 4096
-    )
+    pixbuf = pixbuf_from_artwork(image, display_max=display_max if display_max > 0 else 4096)
     if pixbuf is None:
         # Last try: raw decode without prior scale limit.
         if image.data:
@@ -692,9 +688,7 @@ def blank_cover_texture(edge: int, *, scale: int = 1):
     return _texture_from_pixbuf(pixbuf)
 
 
-def apply_artwork_to_picture(
-    picture_widget, image: ArtworkImage, *, edge: int = 240
-) -> bool:
+def apply_artwork_to_picture(picture_widget, image: ArtworkImage, *, edge: int = 240) -> bool:
     """Show *image* full-bleed on a fixed-size ``Gtk.Picture`` cover.
 
     *edge* is the logical CSS-pixel size of the cover widget. The texture is

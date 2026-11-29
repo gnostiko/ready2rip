@@ -54,8 +54,12 @@ def test_prune_drops_oldest_when_over_budget(tmp_path: Path) -> None:
     old = _disc('bbbb2222')
     new = _disc('cccc3333')
     blob = 8000
-    cache.save(old, AlbumMetadata(title='Old'), artwork=_art(b'\xff\xd8' + b'o' * blob + b'\xff\xd9'))
-    cache.save(new, AlbumMetadata(title='New'), artwork=_art(b'\xff\xd8' + b'n' * blob + b'\xff\xd9'))
+    cache.save(
+        old, AlbumMetadata(title='Old'), artwork=_art(b'\xff\xd8' + b'o' * blob + b'\xff\xd9')
+    )
+    cache.save(
+        new, AlbumMetadata(title='New'), artwork=_art(b'\xff\xd8' + b'n' * blob + b'\xff\xd9')
+    )
 
     # Force Old to be older in saved_at.
     for path in tmp_path.glob('*.json'):
@@ -107,8 +111,7 @@ def test_prune_prefers_aged_entries_when_over_budget(tmp_path: Path) -> None:
     removed = cache.prune()
     assert removed >= 1
     titles = [
-        json.loads(p.read_text(encoding='utf-8'))['album']['title']
-        for p in tmp_path.glob('*.json')
+        json.loads(p.read_text(encoding='utf-8'))['album']['title'] for p in tmp_path.glob('*.json')
     ]
     assert 'Recent' in titles
     assert 'Aged' not in titles
@@ -144,7 +147,8 @@ def test_load_touches_saved_at_for_lru(tmp_path: Path) -> None:
     payload['saved_at'] = (datetime.now(UTC) - timedelta(days=30)).isoformat()
     path.write_text(json.dumps(payload), encoding='utf-8')
 
-    album, _art_out = cache.load(info)
+    loaded = cache.load(info)
+    album = loaded.album
     assert album is not None
     refreshed = json.loads(path.read_text(encoding='utf-8'))['saved_at']
     age = datetime.now(UTC) - datetime.fromisoformat(refreshed.replace('Z', '+00:00'))
@@ -157,3 +161,100 @@ def test_prune_removes_orphan_covers(tmp_path: Path) -> None:
     orphan.write_bytes(b'\xff\xd8\xff\xd9')
     assert cache.prune() == 0
     assert not orphan.exists()
+
+
+def test_cache_budget_is_500_mb() -> None:
+    from ready2rip.metadata.cache import CACHE_MAX_BYTES
+
+    assert CACHE_MAX_BYTES == 500 * 1024 * 1024
+
+
+def test_clear_all_removes_json_and_covers(tmp_path: Path) -> None:
+    cache = MetadataCache(tmp_path, prune_on_init=False)
+    cache.save(
+        _disc('hhhh8888'),
+        AlbumMetadata(title='Wipe'),
+        artwork=_art(b'\xff\xd8' + b'x' * 40 + b'\xff\xd9'),
+    )
+    assert list(tmp_path.glob('*.json'))
+    assert list((tmp_path / 'covers').iterdir())
+    removed = cache.clear_all()
+    assert removed >= 2
+    assert not list(tmp_path.glob('*.json'))
+    assert not list((tmp_path / 'covers').iterdir())
+
+
+def test_accuraterip_round_trip(tmp_path: Path) -> None:
+    from ready2rip.accuraterip import AccurateRipConfidence, AccurateRipResult
+
+    cache = MetadataCache(tmp_path, prune_on_init=False)
+    info = _disc('iiii9999')
+    results = [
+        AccurateRipResult(
+            track_number=1,
+            confidence=AccurateRipConfidence.MATCH,
+            confidence_count=12,
+            message='AccurateRip v2 match',
+        ),
+        AccurateRipResult(
+            track_number=2,
+            confidence=AccurateRipConfidence.MISMATCH,
+            message='no match',
+        ),
+    ]
+    cache.save(
+        info,
+        AlbumMetadata(title='Verified'),
+        accuraterip=results,
+        accuraterip_offset=6,
+    )
+    loaded = cache.load(info)
+    assert loaded.album is not None
+    assert loaded.accuraterip_offset == 6
+    assert len(loaded.accuraterip) == 2
+    assert loaded.accuraterip[0].confidence == AccurateRipConfidence.MATCH
+    assert loaded.accuraterip[1].confidence == AccurateRipConfidence.MISMATCH
+
+    # Metadata-only save preserves AR.
+    cache.save(info, AlbumMetadata(title='Verified edit'))
+    loaded2 = cache.load(info)
+    assert loaded2.album is not None
+    assert loaded2.album.title == 'Verified edit'
+    assert len(loaded2.accuraterip) == 2
+    assert loaded2.accuraterip_offset == 6
+
+
+def test_metadata_only_save_preserves_artwork(tmp_path: Path) -> None:
+    cache = MetadataCache(tmp_path, prune_on_init=False)
+    info = _disc('jjjj0000')
+    blob = b'\xff\xd8' + b'c' * 80 + b'\xff\xd9'
+    cache.save(info, AlbumMetadata(title='Covered'), artwork=_art(blob, name='cover'))
+    loaded = cache.load(info)
+    assert loaded.artwork is not None
+    assert loaded.artwork.data == blob
+
+    cache.save(info, AlbumMetadata(title='Covered edit'))
+    loaded2 = cache.load(info)
+    assert loaded2.album is not None
+    assert loaded2.album.title == 'Covered edit'
+    assert loaded2.artwork is not None
+    assert loaded2.artwork.data == blob
+    assert loaded2.artwork.source == 'cover'
+
+
+def test_explicit_none_artwork_clears_cover(tmp_path: Path) -> None:
+    cache = MetadataCache(tmp_path, prune_on_init=False)
+    info = _disc('kkkk1111')
+    cache.save(
+        info,
+        AlbumMetadata(title='Has art'),
+        artwork=_art(b'\xff\xd8' + b'y' * 40 + b'\xff\xd9'),
+    )
+    assert cache.load(info).artwork is not None
+
+    cache.save(info, AlbumMetadata(title='Cleared'), artwork=None)
+    loaded = cache.load(info)
+    assert loaded.album is not None
+    assert loaded.album.title == 'Cleared'
+    assert loaded.artwork is None
+    assert not list((tmp_path / 'covers').iterdir())

@@ -3,7 +3,7 @@
   <requires lib="gtk" version="4.0"/>
   <requires lib="Adw" version="1.0"/>
   <template class="Ready2RipWindow" parent="AdwApplicationWindow">
-    <property name="title">ready2rip</property>
+    <property name="title">Ready2Rip</property>
     <property name="icon-name">org.ready2rip.Ready2Rip</property>
     <property name="default-width">1000</property>
     <property name="default-height">700</property>
@@ -17,7 +17,7 @@
           <object class="AdwHeaderBar" id="header_bar">
             <property name="title-widget">
               <object class="AdwWindowTitle" id="window_title">
-                <property name="title">ready2rip</property>
+                <property name="title">Ready2Rip</property>
               </object>
             </property>
             <!-- About start; Settings + Lookup + Eject + Rip on the end. -->

@@ -19,9 +19,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line('markers', 'network: tests that hit the public internet')
 
 
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     if config.getoption('--network'):
         return
     skip_network = pytest.mark.skip(reason='needs --network')

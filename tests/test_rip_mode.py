@@ -43,21 +43,11 @@ def test_rip_mode_tooltip_distinguishes_secure_ok() -> None:
 
 
 def test_migrate_from_legacy_bools() -> None:
+    assert migrate_rip_mode_from_legacy(burst_mode=True, test_and_copy=True) == 'burst'
+    assert migrate_rip_mode_from_legacy(burst_mode=False, test_and_copy=True) == 'archival'
+    assert migrate_rip_mode_from_legacy(burst_mode=False, test_and_copy=False) == 'normal'
     assert (
-        migrate_rip_mode_from_legacy(burst_mode=True, test_and_copy=True) == 'burst'
-    )
-    assert (
-        migrate_rip_mode_from_legacy(burst_mode=False, test_and_copy=True)
-        == 'archival'
-    )
-    assert (
-        migrate_rip_mode_from_legacy(burst_mode=False, test_and_copy=False)
-        == 'normal'
-    )
-    assert (
-        migrate_rip_mode_from_legacy(
-            burst_mode=True, test_and_copy=False, stored='normal'
-        )
+        migrate_rip_mode_from_legacy(burst_mode=True, test_and_copy=False, stored='normal')
         == 'normal'
     )
 
@@ -174,12 +164,8 @@ def test_format_extract_mode_labels() -> None:
         ),
         test_and_copy=True,
     )
-    assert 'normal' in ExtractMixin._format_extract_mode(
-        _ext('normal'), test_and_copy=False
-    )
-    assert 'burst' in ExtractMixin._format_extract_mode(
-        _ext('burst'), test_and_copy=False
-    )
+    assert 'normal' in ExtractMixin._format_extract_mode(_ext('normal'), test_and_copy=False)
+    assert 'burst' in ExtractMixin._format_extract_mode(_ext('burst'), test_and_copy=False)
 
 
 def test_apply_extract_to_log_no_self_nameerror() -> None:
@@ -289,4 +275,3 @@ def test_apply_extract_to_log_intentional_burst_not_errors() -> None:
     assert entry.had_errors is True
     assert entry.status == 'finished with errors'
     assert any('Secure paranoia failed' in n for n in entry.notes)
-

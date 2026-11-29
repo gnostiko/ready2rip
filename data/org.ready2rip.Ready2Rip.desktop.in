@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=ready2rip
+Name=Ready2Rip
 Comment=Secure CD ripper for Linux
 Exec=ready2rip
 Icon=@APPLICATION_ID@

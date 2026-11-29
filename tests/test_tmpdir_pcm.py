@@ -51,9 +51,7 @@ def test_mmap_slice_matches_bytes(tmp_path: Path) -> None:
         fh.write(b'\x11' * 2352)
 
     with open_cdda_wav_mmap(wav) as view:
-        sliced = image_track_pcm_from_view(
-            view, start_sector=2, length_sectors=1, file_start=0
-        )
+        sliced = image_track_pcm_from_view(view, start_sector=2, length_sectors=1, file_start=0)
         full = image_track_pcm(
             memoryview(view.mm)[view.pcm_offset : view.pcm_offset + view.pcm_nbytes],
             start_sector=2,

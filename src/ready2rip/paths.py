@@ -19,7 +19,10 @@ from ready2rip.util import ensure_path_under
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _MULTI_SPACE = re.compile(r'\s+')
 _WIN_RESERVED = {
-    'CON', 'PRN', 'AUX', 'NUL',
+    'CON',
+    'PRN',
+    'AUX',
+    'NUL',
     *(f'COM{i}' for i in range(1, 10)),
     *(f'LPT{i}' for i in range(1, 10)),
 }
@@ -175,6 +178,7 @@ def sanitize_component(name: str, *, fallback: str = 'Unknown') -> str:
 
 def format_template(template: str, values: dict) -> str:
     """Format *template* with ``str.format_map``, falling back on KeyError."""
+
     class _Safe(dict):
         def __missing__(self, key: str) -> str:
             return '{' + key + '}'
@@ -249,9 +253,7 @@ def template_values(
     display_track_artist = format_artists(track_artist, style)
     display_title = track_title
 
-    safe_artist = sanitize_component(
-        _path_safe_artist(display_album_artist, style)
-    )
+    safe_artist = sanitize_component(_path_safe_artist(display_album_artist, style))
     safe_album = sanitize_component(album_title)
     return {
         'album_artist': safe_artist,
@@ -260,17 +262,13 @@ def template_values(
         'year': sanitize_component(year, fallback=''),
         'date': sanitize_component(date, fallback=''),
         # (YYYY-MM-DD) - Album when a date is known; otherwise just the album.
-        'dated_album': sanitize_component(
-            f'({date}) - {album_title}' if date else album_title
-        ),
+        'dated_album': sanitize_component(f'({date}) - {album_title}' if date else album_title),
         'genre': sanitize_component(genre or 'Unknown Genre'),
         'label': sanitize_component(label, fallback='') if label else '',
         'track': track_number,
         'track_total': track_total,
         'title': sanitize_component(display_title),
-        'artist': sanitize_component(
-            _path_safe_artist(display_track_artist, style)
-        ),
+        'artist': sanitize_component(_path_safe_artist(display_track_artist, style)),
         'disc': disc,
         'totaldiscs': total_discs,
         'disc_prefix': disc_prefix,

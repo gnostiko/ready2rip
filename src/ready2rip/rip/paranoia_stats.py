@@ -86,12 +86,7 @@ class ParanoiaStats:
 
     @property
     def fixup_total(self) -> int:
-        return (
-            self.fixup_edge
-            + self.fixup_atom
-            + self.fixup_dropped
-            + self.fixup_duped
-        )
+        return self.fixup_edge + self.fixup_atom + self.fixup_dropped + self.fixup_duped
 
     @property
     def hard_errors(self) -> int:
@@ -206,8 +201,7 @@ class ParanoiaStats:
         # Optional activity footprint for forensics.
         if self.reads or self.verifies:
             lines.append(
-                f'Read activity         : {self.reads} reads, '
-                f'{self.verifies} verify passes'
+                f'Read activity         : {self.reads} reads, {self.verifies} verify passes'
             )
 
         for pos in self.suspicious_msf_labels():

@@ -50,6 +50,22 @@ def normalize_lyrics_save_mode(value: str | None) -> str:
     return DEFAULT_LYRICS_SAVE_MODE
 
 
+# Rip banner fill: Adwaita success green vs album-art accent wash.
+PROGRESS_FILL_MODES: tuple[tuple[str, str], ...] = (
+    ('theme', 'Theme green'),
+    ('album-art', 'Album art'),
+)
+PROGRESS_FILL_MODE_IDS = frozenset(m[0] for m in PROGRESS_FILL_MODES)
+DEFAULT_PROGRESS_FILL = 'theme'
+
+
+def normalize_progress_fill(value: str | None) -> str:
+    raw = (value or '').strip().lower().replace('_', '-')
+    if raw in PROGRESS_FILL_MODE_IDS:
+        return raw
+    return DEFAULT_PROGRESS_FILL
+
+
 def lyrics_mode_writes_tags(mode: str | None) -> bool:
     return normalize_lyrics_save_mode(mode) in ('embed', 'both')
 
@@ -111,6 +127,7 @@ def rip_log_wavpack_level(level: str) -> str:
         if lid == key:
             return label
     return key
+
 
 # LAME presets: VBR (-V n) and CBR (-b n) — lowest quality → highest.
 # (LAME V5 is the lowest VBR quality here; V0 is the highest.)

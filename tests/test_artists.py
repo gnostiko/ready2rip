@@ -39,15 +39,10 @@ def test_format_artists_styles() -> None:
 
 def test_format_title_with_artists_leaves_title_clean() -> None:
     # Guests belong on the artist string; title is never rewritten.
-    assert (
-        format_title_with_artists('Song', 'Main; Guest; Other', ARTIST_STYLE_FEAT)
-        == 'Song'
-    )
+    assert format_title_with_artists('Song', 'Main; Guest; Other', ARTIST_STYLE_FEAT) == 'Song'
     assert format_title_with_artists('Song', 'Main; Guest', ARTIST_STYLE_SLASH) == 'Song'
     assert (
-        format_title_with_artists(
-            'Song feat. Someone', 'Main; Guest', ARTIST_STYLE_FEAT
-        )
+        format_title_with_artists('Song feat. Someone', 'Main; Guest', ARTIST_STYLE_FEAT)
         == 'Song feat. Someone'
     )
 

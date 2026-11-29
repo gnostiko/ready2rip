@@ -15,7 +15,7 @@ from ready2rip.metadata.picker_text import subtitle, track_count_mismatch
 
 
 class MetadataPickerDialog(Adw.Dialog):
-    """Let the user choose one album match from MusicBrainz / gnudb."""
+    """Let the user choose one album match from MusicBrainz."""
 
     def __init__(
         self,
@@ -51,8 +51,7 @@ class MetadataPickerDialog(Adw.Dialog):
         clamp = Adw.Clamp(maximum_size=520, tightening_threshold=400)
         if self._disc_track_count > 0:
             description = (
-                f'Choose the release that matches this disc '
-                f'({self._disc_track_count} tracks)'
+                f'Choose the release that matches this disc ({self._disc_track_count} tracks)'
             )
         else:
             description = 'Choose the release that matches this disc'
@@ -92,9 +91,7 @@ class MetadataPickerDialog(Adw.Dialog):
                 warn = Gtk.Label(label=mismatch)
                 warn.add_css_class('caption')
                 warn.add_css_class('error')
-                warn.set_tooltip_text(
-                    'This medium’s track count does not match the inserted disc'
-                )
+                warn.set_tooltip_text('This medium’s track count does not match the inserted disc')
                 suffix.append(warn)
 
             source = (album.source or 'unknown').strip() or 'unknown'

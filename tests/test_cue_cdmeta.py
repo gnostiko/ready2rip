@@ -16,7 +16,7 @@ from ready2rip.disc.cdmeta import (
     read_mcn,
 )
 from ready2rip.disc.probe import DiscInfo, TrackInfo
-from ready2rip.metadata.mb_parse import _mb_primary_genre
+from ready2rip.metadata.mb_parse import _mb_primary_genre, _mb_style_genres
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.rip.cue import multi_file_cue_basename, write_multi_file_cue_sheet
 
@@ -124,10 +124,7 @@ def test_cdmeta_failed_device_returns_empty_without_inventing() -> None:
     codes = read_disc_codes('/dev/null', [1, 2])
     assert codes.mcn == ''
     assert codes.isrcs == {}
-    assert (
-        enrich_album_from_disc(album, device='/dev/null', track_numbers=[1])
-        is album
-    )
+    assert enrich_album_from_disc(album, device='/dev/null', track_numbers=[1]) is album
 
 
 def test_mb_primary_genre_picks_highest_count() -> None:
@@ -151,3 +148,16 @@ def test_mb_primary_genre_falls_back_to_tags() -> None:
         ],
     }
     assert _mb_primary_genre(entity) == 'Dream Pop'
+
+
+def test_mb_style_genres_skips_primary() -> None:
+    entity = {
+        'genres': [
+            {'name': 'jazz', 'count': 10},
+            {'name': 'hard bop', 'count': 5},
+            {'name': 'modal', 'count': 3},
+        ]
+    }
+    assert _mb_primary_genre(entity) == 'Jazz'
+    assert _mb_style_genres(entity) == 'Hard Bop; Modal'
+    assert _mb_style_genres({'genres': [{'name': 'jazz', 'count': 1}]}) == ''

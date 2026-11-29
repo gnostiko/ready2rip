@@ -75,6 +75,22 @@ ICON_FALLBACKS: dict[str, tuple[str, ...]] = {
         'dialog-warning-symbolic',
         'dialog-warning',
     ),
+    'dialog-error-symbolic': (
+        'dialog-error-symbolic',
+        'dialog-error',
+        'dialog-warning-symbolic',
+    ),
+    'dialog-question-symbolic': (
+        'dialog-question-symbolic',
+        'dialog-question',
+        'dialog-information-symbolic',
+    ),
+    'window-close-symbolic': (
+        'window-close-symbolic',
+        'window-close',
+        'edit-delete-symbolic',
+        'process-stop-symbolic',
+    ),
 }
 
 
@@ -171,38 +187,14 @@ def _app_icon_file(*, symbolic: bool = False) -> Path | None:
 def _install_user_app_icon(src: Path, *, symbolic: bool = False) -> None:
     """Copy one app icon file into the user hicolor tree."""
     if symbolic:
-        dest_dir = (
-            Path.home()
-            / '.local'
-            / 'share'
-            / 'icons'
-            / 'hicolor'
-            / 'symbolic'
-            / 'apps'
-        )
+        dest_dir = Path.home() / '.local' / 'share' / 'icons' / 'hicolor' / 'symbolic' / 'apps'
         dest = dest_dir / f'{config.APPLICATION_ID}-symbolic.svg'
     elif src.suffix.lower() == '.png':
         # Keep raster installs under a common size so the shell finds them.
-        dest_dir = (
-            Path.home()
-            / '.local'
-            / 'share'
-            / 'icons'
-            / 'hicolor'
-            / '128x128'
-            / 'apps'
-        )
+        dest_dir = Path.home() / '.local' / 'share' / 'icons' / 'hicolor' / '128x128' / 'apps'
         dest = dest_dir / f'{config.APPLICATION_ID}.png'
     else:
-        dest_dir = (
-            Path.home()
-            / '.local'
-            / 'share'
-            / 'icons'
-            / 'hicolor'
-            / 'scalable'
-            / 'apps'
-        )
+        dest_dir = Path.home() / '.local' / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps'
         dest = dest_dir / f'{config.APPLICATION_ID}.svg'
     dest_dir.mkdir(parents=True, exist_ok=True)
     try:

@@ -72,9 +72,7 @@ def needs_drive_setup(store) -> bool:
         return True
     # Re-prompt if the calibrated device path changed.
     if settings.drive_offset_device and settings.device:
-        if os.path.realpath(settings.drive_offset_device) != os.path.realpath(
-            settings.device
-        ):
+        if os.path.realpath(settings.drive_offset_device) != os.path.realpath(settings.device):
             return True
     return False
 
@@ -150,8 +148,7 @@ def calibrate_drive_offset(
         return CalibrationResult(
             success=False,
             message=(
-                f'AccurateRip lookup failed ({fetched.error}). '
-                'Check the network and try again.'
+                f'AccurateRip lookup failed ({fetched.error}). Check the network and try again.'
             ),
             disc_id=ids.disc_id_string,
         )
@@ -204,9 +201,7 @@ def calibrate_drive_offset(
                 )
                 continue
 
-            extract_timeout = min(
-                _EXTRACT_TIMEOUT_SEC, max(15, int(remaining() - 15))
-            )
+            extract_timeout = min(_EXTRACT_TIMEOUT_SEC, max(15, int(remaining() - 15)))
             progress(
                 f'Reading track {track.number} ({track.duration_label})',
                 0.20 + 0.05 * index,
@@ -295,9 +290,7 @@ def calibrate_drive_offset(
                         disc_id=ids.disc_id_string,
                         track_number=track.number,
                     )
-                confirm_timeout = min(
-                    _CONFIRM_TIMEOUT_SEC, max(12, int(remaining() - 5))
-                )
+                confirm_timeout = min(_CONFIRM_TIMEOUT_SEC, max(12, int(remaining() - 5)))
                 if _confirm_offset_secure(
                     cdparanoia=cdparanoia,
                     device=device,
@@ -386,11 +379,7 @@ def _calibration_tracks(info: DiscInfo) -> list[TrackInfo]:
         return []
 
     by_num = {t.number: t for t in info.tracks}
-    long_enough = [
-        t
-        for t in info.tracks
-        if t.length_sectors * 588 >= _MIN_CALIBRATION_SAMPLES
-    ]
+    long_enough = [t for t in info.tracks if t.length_sectors * 588 >= _MIN_CALIBRATION_SAMPLES]
     if not long_enough:
         long_enough = list(info.tracks)
 
@@ -434,6 +423,7 @@ def _scan_offsets(
     Order: popular offsets → native full-range → Python popular retry.
     Respects *deadline* (monotonic seconds).
     """
+
     def remaining() -> float:
         return deadline - time.monotonic()
 
@@ -521,9 +511,7 @@ def _try_offset_list(
         if on_progress is not None and (i % 3 == 0 or i + 1 == total):
             frac = progress_lo + (progress_hi - progress_lo) * (i / total)
             on_progress(f'Trying offset {off:+d} ({i + 1}/{total})', frac)
-        v1, v2 = compute_checksums_samples(
-            samples, track_number, total_tracks, sample_offset=off
-        )
+        v1, v2 = compute_checksums_samples(samples, track_number, total_tracks, sample_offset=off)
         if v1 not in targets and v2 not in targets:
             continue
         match = db.best_match(track_number, v1, v2)
@@ -543,10 +531,7 @@ def _try_offset_list(
                 samples, track_number, total_tracks, sample_offset=fine
             )
             fm = db.best_match(track_number, fv1, fv2)
-            if (
-                fm.confidence.name == 'MATCH'
-                and fm.confidence_count > best_conf
-            ):
+            if fm.confidence.name == 'MATCH' and fm.confidence_count > best_conf:
                 best_off, best_conf, best_v1, best_v2 = (
                     fine,
                     fm.confidence_count,

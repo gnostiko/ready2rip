@@ -183,11 +183,7 @@ def extract_htoa(
     if completed.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size < 1000:
         detail = (completed.stderr or completed.stdout or '').strip()
         # Drop dense progress lines for the error message.
-        diag = [
-            ln
-            for ln in detail.splitlines()
-            if ln.strip() and not ln.strip().startswith('##:')
-        ]
+        diag = [ln for ln in detail.splitlines() if ln.strip() and not ln.strip().startswith('##:')]
         detail = ' | '.join(diag[-6:]) if diag else detail
         if len(detail) > 300:
             detail = detail[:300] + '…'

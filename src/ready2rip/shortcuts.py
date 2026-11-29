@@ -47,9 +47,7 @@ def present_keyboard_shortcuts(parent: Gtk.Window | None) -> None:
         group = Adw.PreferencesGroup(title=title)
         for name, accel in rows:
             row = Adw.ActionRow(title=name, activatable=False)
-            label_cls = getattr(Gtk, 'ShortcutLabel', None) or getattr(
-                Gtk, 'ShortcutsLabel', None
-            )
+            label_cls = getattr(Gtk, 'ShortcutLabel', None) or getattr(Gtk, 'ShortcutsLabel', None)
             if label_cls is not None:
                 badge = label_cls(accelerator=accel)
                 badge.set_valign(Gtk.Align.CENTER)

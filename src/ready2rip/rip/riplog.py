@@ -443,9 +443,9 @@ class RipLog:
                 lines.append(f'     Audio CRC {entry.copy_crc.upper()} (single-pass)')
             if entry.accuraterip is not None:
                 lines.append(f'     {_format_ar_line(entry.accuraterip)}')
-            elif self.verify_accuraterip and not (
-                entry.extract_mode or ''
-            ).lower().startswith('raw'):
+            elif self.verify_accuraterip and not (entry.extract_mode or '').lower().startswith(
+                'raw'
+            ):
                 lines.append('     AccurateRip result missing')
             # Error correction block (skip duplicate quality line).
             for ec in entry.error_correction_lines:
@@ -551,7 +551,9 @@ class RipLog:
                 outcome = f'{outcome} ({self.outcome_summary})'
             lines.append(outcome)
 
-        intentional_burst = bool(self.burst_mode) or (self.rip_mode or '').strip().lower() == 'burst'
+        intentional_burst = (
+            bool(self.burst_mode) or (self.rip_mode or '').strip().lower() == 'burst'
+        )
         recovery_burst = bool(burst) and not intentional_burst
         if self.cancelled:
             lines.append('Extraction cancelled by user')
@@ -695,5 +697,3 @@ def _format_ar_line(ar: AccurateRipResult) -> str:
     if ar.confidence == AccurateRipConfidence.ERROR:
         return f'AccurateRip error: {ar.message}'
     return f'AccurateRip: {ar.message or "unknown"}'
-
-

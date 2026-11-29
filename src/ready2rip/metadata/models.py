@@ -17,6 +17,23 @@ class TrackMetadata:
     lyrics: str = ''
     lyrics_synced: str = ''
     lyrics_source: str = ''
+    # MusicBrainz credits / classical (semicolon-separated people strings).
+    composer: str = ''
+    lyricist: str = ''
+    conductor: str = ''
+    work: str = ''
+    movement: str = ''
+    movementnumber: int = 0  # 0 = unset
+    movementtotal: int = 0  # 0 = unset
+    showmovement: bool = False
+    # Production / performance credits (rich credits).
+    producer: str = ''
+    engineer: str = ''
+    mixer: str = ''
+    # PERFORMER values already include "Name (instrument)" form.
+    performer: str = ''
+    ensemble: str = ''
+    orchestra: str = ''
 
 
 @dataclass
@@ -27,6 +44,8 @@ class AlbumMetadata:
     artist: str = ''
     date: str = ''
     genre: str = ''
+    # Secondary / finer genres (STYLE tag); semicolon-joined for UI/cache.
+    style: str = ''
     barcode: str = ''
     label: str = ''
     catalog_number: str = ''
@@ -35,12 +54,22 @@ class AlbumMetadata:
     discid: str = ''
     tracks: list[TrackMetadata] = field(default_factory=list)
     cover_url: str = ''
-    source: str = ''  # musicbrainz | gnudb | freedb | manual
+    source: str = ''  # musicbrainz | cd-text | manual
     country: str = ''
     status: str = ''
     disambiguation: str = ''
     medium_count: int = 1
     medium_position: int = 1
+    # True when VA heuristic or MB release-group secondary type Compilation.
+    compilation: bool = False
+    # Release-group primary type from MusicBrainz (e.g. Album, Classical).
+    release_group_primary_type: str = ''
+    # Album-level production / group credits (fill track gaps at tag time).
+    producer: str = ''
+    engineer: str = ''
+    mixer: str = ''
+    ensemble: str = ''
+    orchestra: str = ''
 
     @property
     def display_label(self) -> str:
@@ -59,3 +88,49 @@ class AlbumMetadata:
         if extra:
             return f'{" – ".join(bits)} ({", ".join(extra)})'
         return ' – '.join(bits)
+
+
+def track_has_rich_credits(track: TrackMetadata | None) -> bool:
+    """True when a track has any disclosure-worthy credit fields."""
+    if track is None:
+        return False
+    return bool(
+        (track.lyricist or '').strip()
+        or (track.conductor or '').strip()
+        or (track.work or '').strip()
+        or (track.movement or '').strip()
+        or int(track.movementnumber or 0) > 0
+        or (track.producer or '').strip()
+        or (track.engineer or '').strip()
+        or (track.mixer or '').strip()
+        or (track.performer or '').strip()
+        or (track.ensemble or '').strip()
+        or (track.orchestra or '').strip()
+    )
+
+
+def album_shows_credit_fields(album: AlbumMetadata | None) -> bool:
+    """True when track UI should show the credits disclosure affordance."""
+    if album is None:
+        return False
+    primary = (album.release_group_primary_type or '').strip().casefold()
+    if primary == 'classical':
+        return True
+    # Whole-token match so "opera" does not hit unrelated genre strings.
+    genre_tokens = {
+        tok
+        for raw in (album.genre or '').replace('/', ';').replace(',', ';').split(';')
+        if (tok := raw.strip().casefold())
+    }
+    if genre_tokens & {'classical', 'opera', 'orchestral'}:
+        return True
+    if (album.producer or '').strip() or (album.engineer or '').strip():
+        return True
+    if (album.mixer or '').strip() or (album.ensemble or '').strip():
+        return True
+    if (album.orchestra or '').strip() or (album.style or '').strip():
+        return True
+    for track in album.tracks or []:
+        if (track.composer or '').strip() or track_has_rich_credits(track):
+            return True
+    return False

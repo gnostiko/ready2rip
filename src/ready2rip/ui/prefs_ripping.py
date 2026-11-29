@@ -27,9 +27,7 @@ def build_ripping_settings(window: Ready2RipWindow, settings: Any) -> None:
     mode = normalize_rip_mode(settings.rip_mode)
     window._rip_modes = [mid for mid, _label in RIP_MODES]
     window._rip_mode_row = Adw.ComboRow(title='Rip mode')
-    window._rip_mode_row.set_model(
-        Gtk.StringList.new([label for _mid, label in RIP_MODES])
-    )
+    window._rip_mode_row.set_model(Gtk.StringList.new([label for _mid, label in RIP_MODES]))
     window._rip_mode_row.set_tooltip_text(rip_mode_tooltip(mode))
     window._select_combo(window._rip_mode_row, window._rip_modes, mode)
     window._rip_mode_row.set_subtitle(rip_mode_subtitle(mode))
@@ -73,7 +71,8 @@ def build_ripping_settings(window: Ready2RipWindow, settings: Any) -> None:
             '_copy_image_row',
             window.extras_group,
             'Copy image',
-            'Write one continuous disc image instead of per-track files',
+            'Write one continuous disc image instead of per-track files. '
+            'Companion encode (Output) is unavailable while this is on',
             settings.copy_image,
             window._on_copy_image_toggled,
         ),
@@ -127,9 +126,7 @@ def build_ripping_settings(window: Ready2RipWindow, settings: Any) -> None:
         ),
     ]
     for attr, group, title, tooltip, active, handler in switches:
-        row = window._make_switch_row(
-            title=title, tooltip=tooltip, active=active, handler=handler
-        )
+        row = window._make_switch_row(title=title, tooltip=tooltip, active=active, handler=handler)
         setattr(window, attr, row)
         window._add_pref(group, row)
     window._sync_rip_mode_sensitivity(mode)

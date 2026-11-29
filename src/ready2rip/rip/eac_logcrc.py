@@ -12,9 +12,7 @@ import re
 from ready2rip.eac_rijndael import rijndael
 
 # Fixed 256-bit key for the log checksum signature.
-_EAC_KEY = bytes.fromhex(
-    '9378716cf13e4265ae55338e940b376184da389e50647726b35f6f341ee3efd9'
-)
+_EAC_KEY = bytes.fromhex('9378716cf13e4265ae55338e940b376184da389e50647726b35f6f341ee3efd9')
 _CHECKSUM_RE = re.compile(
     r'\n\n==== Log checksum [A-F0-9]{64} ====\s*\n?\Z',
     re.IGNORECASE,

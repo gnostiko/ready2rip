@@ -179,9 +179,7 @@ def format_overread_settings_status(
         f'For offset {int(sample_offset):+d}: {usage}.',
     ]
     if int(sample_offset) != 0 and not overread.any:
-        tip_bits.append(
-            'This drive cannot overread; missing edge samples are silence-filled.'
-        )
+        tip_bits.append('This drive cannot overread; missing edge samples are silence-filled.')
     elif int(sample_offset) == 0:
         tip_bits.append('Offset 0 needs no lead-in/out samples.')
     return subtitle, ' '.join(tip_bits)
