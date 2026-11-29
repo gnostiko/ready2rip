@@ -3,7 +3,9 @@
 ready2rip is a secure CD ripper for Linux. It extracts with full cdparanoia, checks the result against AccurateRip, and tags the files from MusicBrainz, along with any CD-TEXT, MCN, and ISRC the drive can read.
 
 
-<img width="1050" height="750" alt="Screenshot From 2026-11-25 16-17-42" src="https://github.com/user-attachments/assets/a321d149-9de2-4559-afa9-9a9ac880f980" />
+
+<img width="1050" height="750" alt="Screenshot From 2026-11-29 13-13-09" src="https://github.com/user-attachments/assets/19fc9fdd-dd59-4f75-bfbd-1280d0e2e42a" />
+
 
 
 ## Usage
