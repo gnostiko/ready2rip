@@ -45,7 +45,7 @@ def test_desktop_and_metainfo_icon_match_application_id() -> None:
     metainfo = (ROOT / 'data' / f'{APP_ID}.metainfo.xml.in').read_text(
         encoding='utf-8'
     )
-    assert f'<icon type="stock">@APPLICATION_ID@</icon>' in metainfo
+    assert '<icon type="stock">@APPLICATION_ID@</icon>' in metainfo
 
 
 def test_meson_installs_all_icon_sizes() -> None:
