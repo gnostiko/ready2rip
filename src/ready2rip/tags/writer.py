@@ -150,17 +150,13 @@ class TagWriter:
         When *image* is True, write album-level identity only (no track/ISRC).
         *encoder* is the codec/tool string (ENCODER / TSSE / ©too).
         *encoded_by* is optional ``Ready2Rip <version>`` (ENCODED-BY / TENC / ©enc).
-        When *m4a_feat_artists* is True, M4A/MP4/AAC get a single
-        ``Primary feat. Guests`` artist string.
         When *rich_credits* is False, Work/movement/production/performer/
         ensemble/Style tags are cleared rather than written.
+        *m4a_feat_artists* is ignored (Multiple artists applies to all formats).
         """
+        del m4a_feat_artists
         suffix = path.suffix.lower()
-        style = artist_style_for_container(
-            artist_style,
-            suffix=suffix,
-            m4a_feat_artists=m4a_feat_artists,
-        )
+        style = artist_style_for_container(artist_style, suffix=suffix)
         album_title = album.title or 'Unknown Album'
         raw_album_artist = normalize_artists(album.artist or 'Unknown Artist')
         album_artists = _people_tag_values(_artist_names_for_tags(raw_album_artist, style=style))
@@ -177,7 +173,7 @@ class TagWriter:
             track = track_meta_for(album, track_number)
             title = track.title if track and track.title else f'Track {track_number:02d}'
             # UI / paths keep "A; B; C"; tags use native multi-value, or a single
-            # "A feat. B & C" artist string when style is feat. (or M4A override).
+            # "A feat. B & C" artist string when style is feat.
             raw_artist = normalize_artists(
                 (track.artist if track and track.artist else None)
                 or album.artist

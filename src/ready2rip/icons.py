@@ -143,6 +143,16 @@ def _pkg_icon_root() -> Path | None:
     return None
 
 
+def _flatpak_icon_root() -> Path | None:
+    """Flatpak export tree (``/app/share/icons``), independent of PKGDATADIR."""
+    if not _running_as_flatpak():
+        return None
+    share = Path('/app/share/icons')
+    if (share / 'hicolor').is_dir():
+        return share
+    return None
+
+
 def _icon_search_roots() -> list[Path]:
     roots: list[Path] = []
     seen: set[Path] = set()
@@ -160,6 +170,7 @@ def _icon_search_roots() -> list[Path]:
     if env:
         add(Path(env))
     add(_appdir_icon_root())
+    add(_flatpak_icon_root())
     add(_project_icon_root())
     add(_pkg_icon_root())
     return roots

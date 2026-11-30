@@ -308,13 +308,13 @@ class RipLog:
             read_mode = 'Burst (-Z)'
             read_cmd = 'cdparanoia -w -Z -e (-O when calibrated)'
         elif any_burst:
-            read_mode = 'Archival + burst fallback'
+            read_mode = 'Secure + burst fallback'
             read_cmd = 'cdparanoia -w --never-skip=500 -X -o 8 (burst: -Z)'
         elif rip_mode == 'normal':
             read_mode = 'Normal'
             read_cmd = 'cdparanoia -w --never-skip=500 -o 8 (-O when calibrated; repair OK)'
         else:
-            read_mode = 'Archival'
+            read_mode = 'Secure'
             read_cmd = 'cdparanoia -w --never-skip=500 -X -o 8 (-O when calibrated)'
         read_bits = [read_mode]
         if self.burst_mode or rip_mode == 'burst':
@@ -447,7 +447,7 @@ class RipLog:
         if self.require_db_match:
             db_bits.append('require AR match (≥1 MATCH)')
         if self.archival_strict:
-            db_bits.append('archival strict')
+            db_bits.append('strict Secure')
         if self.ar_status:
             db_bits.append(f'AR DB: {self.ar_status}')
         lines.append(' · '.join(db_bits))
@@ -595,7 +595,7 @@ class RipLog:
             else:
                 lines.append(
                     f'WARNING: Burst (-Z) recovery on track(s) '
-                    f'{", ".join(str(n) for n in burst)} — not archival-grade secure'
+                    f'{", ".join(str(n) for n in burst)} — not Secure-grade'
                 )
             lines.append('')
 
@@ -633,8 +633,8 @@ class RipLog:
                 lines.append(f'  {n}')
             lines.append('')
 
-        # Archival verdict first, then extraction status — avoids “No errors”
-        # sitting above an Archival FAIL (or the reverse skim confusion).
+        # Overall Pass first, then extract/DB tiers — avoids “No errors”
+        # sitting above a Pass FAIL (or the reverse skim confusion).
         if self.outcome_archival_ok is not None:
             arch = 'OK' if self.outcome_archival_ok else 'FAIL'
             rip_mode = (self.rip_mode or '').strip().lower()
@@ -652,7 +652,7 @@ class RipLog:
                 db = 'not DB-verified'
             else:
                 db = 'DB checks off'
-            outcome = f'Outcome: Archival {arch} · {secure} · {db}'
+            outcome = f'Outcome: Pass {arch} · {secure} · {db}'
             if self.outcome_summary:
                 outcome = f'{outcome} ({self.outcome_summary})'
             lines.append(outcome)
@@ -673,7 +673,7 @@ class RipLog:
         elif intentional_burst and burst:
             lines.append('Burst mode extract completed (paranoia disabled)')
         elif self.outcome_archival_ok is False:
-            lines.append('Archival checks failed (see Outcome and notes above)')
+            lines.append('Secure checks failed (see Outcome and notes above)')
         else:
             lines.append('No errors occurred')
 

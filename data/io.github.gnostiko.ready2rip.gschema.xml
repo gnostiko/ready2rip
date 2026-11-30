@@ -247,11 +247,15 @@
     </key>
 
     <key name="progress-fill" type="s">
+      <choices>
+        <choice value='theme'/>
+        <choice value='album-art'/>
+      </choices>
       <default>'theme'</default>
-      <summary>Rip progress bar fill style</summary>
+      <summary>Progress bar color</summary>
       <description>
-        theme — theme green wash (default).
-        album-art — accent from the current cover (falls back to theme green).
+        theme — green (default).
+        album-art — accent from the current cover (falls back to green).
       </description>
     </key>
 
@@ -300,12 +304,11 @@
     </key>
 
     <key name="m4a-feat-artists" type="b">
-      <default>true</default>
-      <summary>Use feat. artists for M4A / AAC</summary>
+      <default>false</default>
+      <summary>Deprecated: M4A feat. override (unused)</summary>
       <description>
-        When enabled, M4A/AAC/ALAC files get a single artist string
-        "Primary feat. Guests", even if Multiple artists is set to
-        semicolon or slash. Other formats keep the Multiple artists style.
+        Legacy key. Multiple artists now applies to every format, including
+        M4A/AAC/ALAC. Kept so older configs still load; the value is ignored.
       </description>
     </key>
 
@@ -319,22 +322,22 @@
       <default>false</default>
       <summary>Require AccurateRip match (≥1)</summary>
       <description>
-        When AccurateRip verification is enabled, fail the archival check
+        When AccurateRip verification is enabled, fail the Secure check
         unless at least one track MATCHES the database. Off by default —
         Secure OK rips of uncatalogued discs still succeed. Network/lookup
-        errors always fail archival separately.
+        errors always fail Secure separately.
       </description>
     </key>
 
     <key name="archival-strict" type="b">
       <default>false</default>
-      <summary>Strict archival (fail on DB mismatch)</summary>
+      <summary>Strict Secure (fail on DB mismatch)</summary>
       <description>
         Off by default. When enabled, AccurateRip CRC mismatches fail
-        archival for the whole rip (classic fail-closed). When off, Secure OK
-        rips with partial DB mismatches still get Archival OK; mismatches are
+        Secure for the whole rip (classic fail-closed). When off, Secure OK
+        rips with partial DB mismatches still Pass; mismatches are
         noted in the log and summary (e.g. AR 13/15). Insecure burst fallback,
-        skipped unverified files, and verify/lookup errors still fail archival.
+        skipped unverified files, and verify/lookup errors still fail Secure.
       </description>
     </key>
 
@@ -400,10 +403,10 @@
       <summary>Extraction mode</summary>
       <description>
         Extract profile (not a verification outcome). Secure OK only applies
-        to a clean Archival dual-pass; Normal/Burst never report Secure OK.
-        archival — secure paranoia (-X), abort-on-skip, test &amp; copy (default).
+        to a clean Secure dual-pass; Normal/Burst never report Secure OK.
+        archival (Secure) — secure paranoia (-X), abort-on-skip, test &amp; copy (default).
         normal — single-pass paranoia with repair/interpolation; no test &amp; copy.
-        burst — single-pass -Z (paranoia off); not archival-grade.
+        burst — single-pass -Z (paranoia off); not Secure-grade.
         AccurateRip “DB verified” is separate from Secure OK.
         Legacy burst-mode / test-and-copy keys migrate into this setting.
       </description>

@@ -86,7 +86,8 @@ def job_from_settings(
         filename_template=settings.filename_template,
         album_folder_template=settings.album_folder_template,
         artist_style=settings.artist_style,
-        m4a_feat_artists=settings.m4a_feat_artists,
+        # Multiple artists style applies to all formats (no M4A feat. override).
+        m4a_feat_artists=False,
         save_cover_file=folder_art is not None,
         verify_accuraterip=settings.verify_accuraterip,
         require_db_match=settings.require_db_match,

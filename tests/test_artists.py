@@ -52,28 +52,11 @@ def test_primary_artist() -> None:
     assert primary_artist('') == ''
 
 
-def test_artist_style_for_container_m4a_override() -> None:
+def test_artist_style_for_container_no_m4a_override() -> None:
     assert (
         artist_style_for_container(
             ARTIST_STYLE_SEMICOLON,
             suffix='.m4a',
-            m4a_feat_artists=True,
-        )
-        == ARTIST_STYLE_FEAT
-    )
-    assert (
-        artist_style_for_container(
-            ARTIST_STYLE_SLASH,
-            encode_format='aac',
-            m4a_feat_artists=True,
-        )
-        == ARTIST_STYLE_FEAT
-    )
-    assert (
-        artist_style_for_container(
-            ARTIST_STYLE_SEMICOLON,
-            suffix='.flac',
-            encode_format='flac',
             m4a_feat_artists=True,
         )
         == ARTIST_STYLE_SEMICOLON
@@ -81,8 +64,15 @@ def test_artist_style_for_container_m4a_override() -> None:
     assert (
         artist_style_for_container(
             ARTIST_STYLE_SLASH,
-            suffix='.m4a',
-            m4a_feat_artists=False,
+            encode_format='aac',
+            m4a_feat_artists=True,
         )
         == ARTIST_STYLE_SLASH
+    )
+    assert (
+        artist_style_for_container(
+            ARTIST_STYLE_FEAT,
+            suffix='.m4a',
+        )
+        == ARTIST_STYLE_FEAT
     )

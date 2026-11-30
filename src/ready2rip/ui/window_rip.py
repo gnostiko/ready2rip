@@ -601,7 +601,12 @@ class RipActionsMixin:
             err = result.error or 'Rip failed'
             if n:
                 status = f'{err} · {n} file(s) kept'
-                toast = f'Archival checks failed · {n} file(s) kept'
+                # Pass/Secure-check failure only when evaluate_archival finished
+                # with a summary; encode/extract/cancel-with-files keep *err*.
+                if not result.archival_ok and (result.outcome_summary or '').strip():
+                    toast = f'Pass failed · {n} file(s) kept'
+                else:
+                    toast = status
             else:
                 status = err
                 toast = err

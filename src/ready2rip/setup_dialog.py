@@ -19,23 +19,20 @@ from ready2rip.drive_setup import (
 )
 from ready2rip.settings import SettingsStore
 
-_EASE = 'cubic-bezier(0.33, 1, 0.68, 1)'
-
-_SETUP_CSS = f"""
-.ready2rip-setup-flash {{
+_SETUP_CSS = """
+.ready2rip-setup-flash {
     background-color: @success_bg_color;
     opacity: 0;
-    transition: opacity 200ms {_EASE};
-}}
-.ready2rip-setup-flash.error {{
+}
+.ready2rip-setup-flash.error {
     background-color: @error_bg_color;
-}}
-.ready2rip-setup-flash.visible {{
+}
+.ready2rip-setup-flash.visible {
     opacity: 0.34;
-}}
-.ready2rip-setup-page {{
+}
+.ready2rip-setup-page {
     padding: 8px 20px 16px 20px;
-}}
+}
 """
 
 _setup_css_provider: Gtk.CssProvider | None = None
@@ -69,7 +66,6 @@ class DriveSetupDialog(Adw.Dialog):
         toolbar = Adw.ToolbarView()
 
         self._stack = Gtk.Stack(vexpand=True, hexpand=True)
-        # Gtk.Stack default duration (200 ms); GNOME-style crossfade only.
         self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
 
         intro = self._page()

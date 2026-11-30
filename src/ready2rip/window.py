@@ -194,8 +194,6 @@ class Ready2RipWindow(
         self._custom_filename_template = ''
         # Last lossy-encode custom root (cleared from the entry when leaving Custom).
         self._custom_also_directory = ''
-        # Lead (#), Verify, Time, and Extras chevron stay locked;
-        # Title|Artist|Composer use a homogeneous 3-col grid so headers do not drift.
         self._track_lead_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._track_extras_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._track_status_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
@@ -282,7 +280,7 @@ class Ready2RipWindow(
         self.encoding_group = self.primary_format_group
         self.companion_encode_group = Adw.PreferencesGroup(title='Companion encode')
         self.naming_group = Adw.PreferencesGroup(title='Naming')
-        self.maintenance_group = Adw.PreferencesGroup(title='Maintenance')
+        self.maintenance_group = Adw.PreferencesGroup(title='Progress bar')
         self.device_group = Adw.PreferencesGroup(title='Device')
         self.lookup_group = Adw.PreferencesGroup(title='Lookup')
         self.artwork_group = Adw.PreferencesGroup(title='Artwork')
@@ -394,7 +392,12 @@ class Ready2RipWindow(
             (
                 'Ripping',
                 'media-optical-symbolic',
-                (self.verify_group, self.extras_group, self.automation_group),
+                (
+                    self.verify_group,
+                    self.extras_group,
+                    self.automation_group,
+                    self.maintenance_group,
+                ),
             ),
             (
                 'Output',
@@ -404,7 +407,6 @@ class Ready2RipWindow(
                     self.primary_format_group,
                     self.companion_encode_group,
                     self.naming_group,
-                    self.maintenance_group,
                 ),
             ),
             (
@@ -437,8 +439,6 @@ class Ready2RipWindow(
         stack = Adw.ViewStack()
         stack.set_vexpand(True)
         stack.set_hexpand(True)
-        # GNOME/Adwaita default: crossfade at the ViewStack default duration (200 ms).
-        # AppImage GNOME prefix may be older; skip when unavailable.
         if hasattr(stack, 'set_enable_transitions'):
             stack.set_enable_transitions(True)
 
@@ -1540,9 +1540,6 @@ class Ready2RipWindow(
         if 0 <= idx < len(ARTIST_STYLES):
             self.store.update(artist_style=ARTIST_STYLES[idx][0])
 
-    def _on_m4a_feat_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(m4a_feat_artists=row.get_active())
-
     def _on_existing_files_changed(self, row: Adw.ComboRow, *_args) -> None:
         idx = row.get_selected()
         if 0 <= idx < len(self._existing_files):
@@ -1742,7 +1739,7 @@ class Ready2RipWindow(
         self._require_db_match_row.set_sensitive(bool(verify_ar))
 
     def _sync_rip_mode_sensitivity(self, rip_mode: str) -> None:
-        # Burst fallback only applies to Archival secure retries.
+        # Burst fallback only applies to Secure dual-pass retries.
         self._burst_row.set_sensitive(rip_mode == 'archival')
 
     def _on_burst_toggled(self, row: Adw.SwitchRow, *_args) -> None:
@@ -2071,30 +2068,6 @@ class Ready2RipWindow(
             self._banner_css_frac = -1.0
             self._apply_banner_fill()
 
-    def _on_clear_cache_clicked(self, *_args) -> None:
-        dialog = Adw.AlertDialog(
-            heading='Clear cache?',
-            body=(
-                'This removes cached album metadata and covers from '
-                '~/.cache/ready2rip/metadata. Your settings are not changed. '
-                'The disc currently loaded stays in memory until you eject.'
-            ),
-        )
-        dialog.add_response('cancel', 'Cancel')
-        dialog.add_response('clear', 'Clear')
-        dialog.set_response_appearance('clear', Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response('cancel')
-        dialog.set_close_response('cancel')
-
-        def on_response(_dlg: Adw.AlertDialog, response: str) -> None:
-            if response != 'clear':
-                return
-            removed = self._meta_cache.clear_all()
-            self._toast(f'Cache cleared · {removed} file{"s" if removed != 1 else ""} removed')
-
-        dialog.connect('response', on_response)
-        dialog.present(self)
-
     def _style_is_dark(self) -> bool:
         try:
             return bool(Adw.StyleManager.get_default().get_dark())
@@ -2160,13 +2133,9 @@ class Ready2RipWindow(
         editing = self._tracks_editing
         if self._track_edit_button is not None:
             self._track_edit_button.set_label('Done' if editing else 'Edit')
-            if editing:
-                tip = 'Finish editing'
-            elif self._show_track_credits:
-                tip = 'Edit titles, artists, composers, and credits'
-            else:
-                tip = 'Edit titles, artists, and composers'
-            self._track_edit_button.set_tooltip_text(tip)
+            self._track_edit_button.set_tooltip_text(
+                'Finish editing' if editing else 'Edit track fields'
+            )
         if self._track_artist_button is not None:
             self._track_artist_button.set_visible(editing)
 

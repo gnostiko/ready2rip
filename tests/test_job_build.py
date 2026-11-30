@@ -35,7 +35,7 @@ def _settings(**overrides: object) -> SimpleNamespace:
         'filename_template': '{track:02d} - {title}',
         'album_folder_template': '{album_artist} - {album}',
         'artist_style': 'semicolon',
-        'm4a_feat_artists': True,
+        'm4a_feat_artists': False,
         'verify_accuraterip': True,
         'require_db_match': False,
         'archival_strict': False,

@@ -42,7 +42,6 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
         (window._filename_scheme_row, window._on_filename_scheme_changed),
         (window._filename_row, window._on_filename_changed),
         (window._artist_style_row, window._on_artist_style_changed),
-        (window._m4a_feat_row, window._on_m4a_feat_toggled),
         (window._encoder_row, window._on_encoder_changed),
         (window._quality_row, window._on_quality_changed),
         (window._also_encode_row, window._on_also_encode_toggled),
@@ -110,7 +109,6 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
             [sid for sid, _label in ARTIST_STYLES],
             normalize_artist_style(settings.artist_style),
         )
-        window._m4a_feat_row.set_active(settings.m4a_feat_artists)
         window._sync_naming_scheme_ui()
         window._select_combo(window._encoder_row, ids, settings.encode_format)
         # Force quality combo to reload from store values.

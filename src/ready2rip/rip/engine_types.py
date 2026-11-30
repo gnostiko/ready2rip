@@ -120,8 +120,8 @@ class RipJob:
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
     album_folder_template: str = DEFAULT_ALBUM_FOLDER_TEMPLATE
     artist_style: str = DEFAULT_ARTIST_STYLE
-    # Force "Primary feat. Guests" on M4A/AAC/ALAC.
-    m4a_feat_artists: bool = True
+    # Retained for older call sites; Multiple artists applies to all formats.
+    m4a_feat_artists: bool = False
     save_cover_file: bool = True
     verify_accuraterip: bool = True
     # When AccurateRip is on, fail archival if zero tracks MATCH (strict).

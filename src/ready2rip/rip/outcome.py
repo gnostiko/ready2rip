@@ -183,12 +183,13 @@ def _tier_summary(
     ar_results: list[AccurateRipResult],
     burst_tracks: list[int],
 ) -> str:
-    if not archival_ok:
-        return 'Archival fail'
-    parts: list[str] = []
     from ready2rip.settings_defs import normalize_rip_mode
 
     rip_mode = normalize_rip_mode(job.rip_mode)
+    if not archival_ok:
+        # Mode-neutral Pass fail (Outcome uses Pass OK/FAIL for every rip mode).
+        return 'Pass fail'
+    parts: list[str] = []
     if secure_ok:
         parts.append('Secure OK')
     elif job.burst_mode or rip_mode == 'burst':
@@ -230,11 +231,11 @@ def format_done_message(
         if tiers.archival_ok:
             done_msg = f'Copy Image complete → {label}'
         else:
-            done_msg = f'Copy Image failed archival checks → {label}'
+            done_msg = f'Copy Image failed Secure checks → {label}'
     elif tiers.archival_ok:
         done_msg = f'Done — {len(outputs)} file(s)'
     else:
-        done_msg = f'Rip failed archival checks — {len(outputs)} file(s) kept'
+        done_msg = f'Rip failed Secure checks — {len(outputs)} file(s) kept'
     if htoa_ripped:
         done_msg = f'{done_msg} (incl. HTOA)'
     if data_count:
@@ -348,9 +349,9 @@ def apply_burst_notes(
     else:
         subject = f'track(s) {_tracks_csv(burst_tracks)}'
     if job.burst_mode:
-        msg = f'Burst mode (-Z) on {subject} (paranoia disabled; not archival-grade)'
+        msg = f'Burst mode (-Z) on {subject} (paranoia disabled; not Secure-grade)'
     else:
-        msg = f'Insecure burst extraction on {subject} (not archival-grade; rip marked failed)'
+        msg = f'Insecure burst extraction on {subject} (not Secure-grade; rip marked failed)'
     if msg not in notes:
         notes.append(msg)
 
@@ -369,7 +370,7 @@ def append_archival_notes(
     for warn in soft_warnings:
         if warn in hard:
             continue
-        note = f'{warn} (archival still OK)'
+        note = f'{warn} (Secure still OK)'
         if note not in notes and warn not in notes:
             notes.append(note)
 

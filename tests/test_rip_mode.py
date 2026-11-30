@@ -39,7 +39,7 @@ def test_rip_mode_tooltip_distinguishes_secure_ok() -> None:
     assert 'secure ok' in tip
     assert 'never secure ok' in tip
     assert 'db verified' in tip
-    assert 'archival' in tip and 'normal' in tip and 'burst' in tip
+    assert 'secure' in tip and 'normal' in tip and 'burst' in tip
 
 
 def test_migrate_from_legacy_bools() -> None:

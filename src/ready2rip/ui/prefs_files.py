@@ -101,22 +101,3 @@ def build_files_naming_settings(window: Ready2RipWindow, settings: Any, default_
     )
     window._artist_style_row.connect('notify::selected', window._on_artist_style_changed)
     window._add_pref(window.naming_group, window._artist_style_row)
-
-    window._m4a_feat_row = window._make_switch_row(
-        title='feat. artists for M4A',
-        tooltip='Use “Primary feat. Guests” on M4A/AAC/ALAC',
-        active=settings.m4a_feat_artists,
-        handler=window._on_m4a_feat_toggled,
-    )
-    window._add_pref(window.naming_group, window._m4a_feat_row)
-
-    clear_row = Adw.ActionRow(title='Clear cache')
-    clear_row.set_subtitle('Remove cached metadata and covers')
-    clear_btn = Gtk.Button(label='Clear…')
-    clear_btn.add_css_class('destructive-action')
-    clear_btn.set_valign(Gtk.Align.CENTER)
-    clear_btn.connect('clicked', window._on_clear_cache_clicked)
-    clear_row.add_suffix(clear_btn)
-    clear_row.set_activatable_widget(clear_btn)
-    window._clear_cache_row = clear_row
-    window._add_pref(window.maintenance_group, clear_row)

@@ -100,15 +100,13 @@ def artist_style_for_container(
     encode_format: str | None = None,
     m4a_feat_artists: bool = False,
 ) -> str:
-    """Resolve artist style for a file, optionally forcing feat. for Apple M4A."""
-    kind = normalize_artist_style(style)
-    if not m4a_feat_artists:
-        return kind
-    ext = (suffix or '').casefold()
-    fmt = (encode_format or '').casefold()
-    if ext in {'.m4a', '.mp4', '.aac'} or fmt in {'aac', 'alac'}:
-        return ARTIST_STYLE_FEAT
-    return kind
+    """Resolve artist style for a file.
+
+    *suffix*, *encode_format*, and *m4a_feat_artists* are kept for call-site
+    compatibility; Multiple artists applies to every container.
+    """
+    del suffix, encode_format, m4a_feat_artists
+    return normalize_artist_style(style)
 
 
 def format_title_with_artists(

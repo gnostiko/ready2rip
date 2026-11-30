@@ -17,10 +17,6 @@ from ready2rip.settings import (
     LYRICS_SAVE_MODES,
     normalize_lyrics_save_mode,
 )
-from ready2rip.settings_defs import (
-    PROGRESS_FILL_MODES,
-    normalize_progress_fill,
-)
 
 if TYPE_CHECKING:
     from ready2rip.window import Ready2RipWindow
@@ -130,21 +126,6 @@ def build_metadata_rows(window: Ready2RipWindow, settings: Any) -> None:
     )
     window._add_pref(window.artwork_group, window._embed_lossy_row)
     window._add_pref(window.artwork_group, window._embed_lossless_row)
-
-    window._progress_fill_ids = [mid for mid, _label in PROGRESS_FILL_MODES]
-    window._progress_fill_row = Adw.ComboRow(title='Progress fill')
-    window._progress_fill_row.set_subtitle('Rip progress bar color')
-    window._progress_fill_row.set_model(
-        Gtk.StringList.new([label for _mid, label in PROGRESS_FILL_MODES])
-    )
-    window._progress_fill_row.set_tooltip_text('Theme green or album-art accent')
-    window._select_combo(
-        window._progress_fill_row,
-        window._progress_fill_ids,
-        normalize_progress_fill(settings.progress_fill),
-    )
-    window._progress_fill_row.connect('notify::selected', window._on_progress_fill_changed)
-    window._add_pref(window.artwork_group, window._progress_fill_row)
 
     window._rg_row = window._make_switch_row(
         title='ReplayGain',

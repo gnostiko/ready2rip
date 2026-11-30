@@ -349,7 +349,7 @@ class AppSettings:
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
     album_folder_template: str = DEFAULT_ALBUM_FOLDER_TEMPLATE
     artist_style: str = DEFAULT_ARTIST_STYLE
-    m4a_feat_artists: bool = True
+    m4a_feat_artists: bool = False
     verify_accuraterip: bool = True
     # Fail archival when AccurateRip is enabled but zero tracks MATCH.
     require_db_match: bool = False
@@ -598,7 +598,7 @@ class SettingsStore:
                 artist_style=normalize_artist_style(
                     _get_string(s, 'artist-style', DEFAULT_ARTIST_STYLE)
                 ),
-                m4a_feat_artists=_get_bool(s, 'm4a-feat-artists', True),
+                m4a_feat_artists=_get_bool(s, 'm4a-feat-artists', False),
                 verify_accuraterip=s.get_boolean('verify-accuraterip'),
                 require_db_match=_get_bool(s, 'require-db-match', False),
                 archival_strict=_get_bool(s, 'archival-strict', False),

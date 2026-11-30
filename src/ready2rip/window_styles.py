@@ -149,9 +149,22 @@ button.ready2rip-cover-trash:active {{
 .ready2rip-track-extras-slot {{
     min-width: 1.5em;
 }}
-/* Reserve room for the Verify caption and a 16px check/X icon. */
+button.ready2rip-track-extras-toggle {{
+    padding: 0;
+    min-height: 24px;
+    min-width: 24px;
+}}
+button.ready2rip-track-extras-toggle:checked,
+button.ready2rip-track-extras-toggle:checked:hover {{
+    background: alpha(currentColor, 0.08);
+    box-shadow: none;
+}}
+button.ready2rip-track-extras-toggle image.ready2rip-track-extras-arrow {{
+    opacity: 0.55;
+}}
+/* Trailing column after Time: center caption/icon toward the row edge. */
 .ready2rip-track-status {{
-    min-width: 3.2em;
+    min-width: 4.5em;
     min-height: 24px;
 }}
 .ready2rip-track-status-icon {{
@@ -164,11 +177,6 @@ button.ready2rip-cover-trash:active {{
 .ready2rip-track-status-error {{
     color: @error_color;
 }}
-button.ready2rip-track-extras-toggle {{
-    padding: 0;
-    min-height: 24px;
-    min-width: 24px;
-}}
 .ready2rip-track-credits-panel {{
     padding: 6px 12px 12px 12px;
 }}
@@ -177,7 +185,6 @@ button.ready2rip-track-extras-toggle {{
     font-feature-settings: "tnum";
     opacity: 0.65;
 }}
-/* Match stock Adwaita entry height used inside EntryRows. */
 entry.ready2rip-track-entry {{
     min-height: 34px;
 }}
@@ -189,27 +196,22 @@ def banner_fill_css(
     *,
     rgb: tuple[int, int, int] | None = None,
 ) -> str:
-    """Left-to-right rip banner fill (theme success green or album-art RGB)."""
+    """Left-to-right solid rip banner fill (theme success green or album-art RGB)."""
     selector = '.ready2rip-rip-bar'
     percent = max(0.0, min(100.0, fraction * 100.0))
     if percent <= 0.001:
         return f'{selector} {{ background-image: none; }}'
-    soft = min(2.5, max(0.15, percent * 0.35))
-    edge = max(0.0, percent - soft)
     if rgb is None:
         solid = 'alpha(@success_bg_color, 0.72)'
-        soft_stop = 'alpha(@success_bg_color, 0.28)'
     else:
         r, g, b = (max(0, min(255, int(c))) for c in rgb)
         solid = f'rgba({r}, {g}, {b}, 0.72)'
-        soft_stop = f'rgba({r}, {g}, {b}, 0.28)'
     return f"""
 {selector} {{
     background-image: linear-gradient(
         to right,
         {solid} 0%,
-        {solid} {edge:.2f}%,
-        {soft_stop} {percent:.2f}%,
+        {solid} {percent:.2f}%,
         transparent {percent:.2f}%
     );
 }}

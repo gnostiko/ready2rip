@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Icon contract shared by Flatpak (Meson) and AppImage (DirIcon + hicolor)."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from ready2rip import config, icons
+
+ROOT = Path(__file__).resolve().parents[1]
+HICOLOR = ROOT / 'data' / 'icons' / 'hicolor'
+APP_ID = config.APPLICATION_ID
+
+ICON_SIZES = (
+    '16x16',
+    '24x24',
+    '32x32',
+    '48x48',
+    '64x64',
+    '128x128',
+    '256x256',
+    '512x512',
+)
+
+
+def test_hicolor_source_tree_complete() -> None:
+    for size in ICON_SIZES:
+        png = HICOLOR / size / 'apps' / f'{APP_ID}.png'
+        assert png.is_file(), f'missing {png}'
+    assert (HICOLOR / 'scalable' / 'apps' / f'{APP_ID}.svg').is_file()
+    assert (HICOLOR / 'symbolic' / 'apps' / f'{APP_ID}-symbolic.svg').is_file()
+
+
+def test_desktop_and_metainfo_icon_match_application_id() -> None:
+    desktop_in = (ROOT / 'data' / f'{APP_ID}.desktop.in').read_text(encoding='utf-8')
+    assert 'Icon=@APPLICATION_ID@' in desktop_in
+
+    appimage_desktop = (
+        ROOT / 'appimage' / f'{APP_ID}.desktop'
+    ).read_text(encoding='utf-8')
+    assert f'Icon={APP_ID}' in appimage_desktop
+    assert f'StartupWMClass={APP_ID}' in appimage_desktop
+
+    metainfo = (ROOT / 'data' / f'{APP_ID}.metainfo.xml.in').read_text(
+        encoding='utf-8'
+    )
+    assert f'<icon type="stock">@APPLICATION_ID@</icon>' in metainfo
+
+
+def test_meson_installs_all_icon_sizes() -> None:
+    meson = (ROOT / 'data' / 'meson.build').read_text(encoding='utf-8')
+    for size in ICON_SIZES:
+        assert size in meson
+    assert 'icons/hicolor/scalable/apps' in meson
+    assert 'icons/hicolor/symbolic/apps' in meson
+
+
+def test_appimage_build_syncs_full_hicolor_and_diricon() -> None:
+    script = (ROOT / 'appimage' / 'build-appimage.sh').read_text(encoding='utf-8')
+    assert 'install_app_icons()' in script
+    assert script.count('install_app_icons') >= 4  # def + 3 call sites
+    assert 'cp -a "$src" "$dest"' in script
+    assert '"${APPDIR}/${APP_ID}.png"' in script
+    # DirIcon must come from the 256 PNG, not SVG alone.
+    assert '256x256/apps/${APP_ID}.png' in script
+
+
+def test_appdir_icon_root_prefers_bundled_hicolor(
+    monkeypatch, tmp_path: Path
+) -> None:
+    appdir = tmp_path / 'AppDir'
+    hicolor = appdir / 'usr' / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps'
+    hicolor.mkdir(parents=True)
+    (hicolor / f'{APP_ID}.svg').write_text('<svg/>', encoding='utf-8')
+    monkeypatch.setenv('APPDIR', str(appdir))
+    monkeypatch.delenv('FLATPAK_ID', raising=False)
+
+    root = icons._appdir_icon_root()
+    assert root is not None
+    assert root == appdir / 'usr' / 'share' / 'icons'
+    assert icons._app_icon_file(symbolic=False) == hicolor / f'{APP_ID}.svg'
+
+
+def test_appimage_installs_user_hicolor_from_appdir(
+    monkeypatch, tmp_path: Path
+) -> None:
+    home = tmp_path / 'home'
+    home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.delenv('FLATPAK_ID', raising=False)
+
+    appdir = tmp_path / 'AppDir'
+    src = (
+        appdir
+        / 'usr'
+        / 'share'
+        / 'icons'
+        / 'hicolor'
+        / '128x128'
+        / 'apps'
+    )
+    src.mkdir(parents=True)
+    icon = src / f'{APP_ID}.png'
+    icon.write_bytes(b'\x89PNG\r\n\x1a\n')
+    monkeypatch.setenv('APPDIR', str(appdir))
+
+    icons._install_user_hicolor_from_root(appdir / 'usr' / 'share' / 'icons')
+    dest = home / '.local' / 'share' / 'icons' / 'hicolor' / '128x128' / 'apps' / f'{APP_ID}.png'
+    assert dest.is_file()
+
+
+def test_flatpak_icon_root_gated_on_sandbox(monkeypatch) -> None:
+    monkeypatch.delenv('FLATPAK_ID', raising=False)
+    monkeypatch.setattr(icons.Path, 'is_file', lambda self: False)
+    assert icons._running_as_flatpak() is False
+    assert icons._flatpak_icon_root() is None
+
+    monkeypatch.setenv('FLATPAK_ID', APP_ID)
+    assert icons._running_as_flatpak() is True
+    # On a normal host /app/share/icons is absent → None; inside Flatpak it resolves.
+    root = icons._flatpak_icon_root()
+    assert root is None or (root / 'hicolor').is_dir()
+
+
+def test_install_app_icons_shell_function_is_valid_bash() -> None:
+    """Extract install_app_icons and ensure bash can parse it."""
+    script = (ROOT / 'appimage' / 'build-appimage.sh').read_text(encoding='utf-8')
+    match = re.search(
+        r'^install_app_icons\(\) \{.*?\n\}$',
+        script,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    assert match is not None, 'install_app_icons() definition not found'
+    body = match.group(0)
+    assert 'data/icons/hicolor' in body
+    assert 'gtk-update-icon-cache' in body

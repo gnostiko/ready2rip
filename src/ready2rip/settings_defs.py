@@ -50,7 +50,7 @@ def normalize_lyrics_save_mode(value: str | None) -> str:
 
 
 PROGRESS_FILL_MODES: tuple[tuple[str, str], ...] = (
-    ('theme', 'Theme green'),
+    ('theme', 'Green'),
     ('album-art', 'Album art'),
 )
 PROGRESS_FILL_MODE_IDS = frozenset(m[0] for m in PROGRESS_FILL_MODES)
@@ -258,17 +258,17 @@ def normalize_existing_files_policy(value: str | None) -> str:
 
 
 RIP_MODES = (
-    ('archival', 'Archival'),
+    ('archival', 'Secure'),
     ('normal', 'Normal'),
     ('burst', 'Burst'),
 )
 RIP_MODE_SUBTITLES = {
-    'archival': 'Secure dual-pass → Secure OK',
+    'archival': 'Dual-pass → Secure OK',
     'normal': 'Single-pass with repair (not Secure OK)',
     'burst': 'Fast -Z (not Secure OK)',
 }
 RIP_MODE_TOOLTIP = (
-    'Archival: secure dual-pass; can be Secure OK.\n'
+    'Secure: dual-pass; can be Secure OK.\n'
     'Normal: single-pass with repair; never Secure OK.\n'
     'Burst: fast -Z; never Secure OK.\n'
     'AccurateRip DB verified is separate.'

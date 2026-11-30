@@ -72,6 +72,41 @@ need() {
     exit 1
   fi
 }
+
+# Same hicolor tree Flatpak gets via Meson, plus AppDir-root PNG for .DirIcon.
+# Call after meson install, after linuxdeploy, and before appimagetool so nothing
+# can leave the AppImage with a partial icon set.
+install_app_icons() {
+  local src="${ROOT}/data/icons/hicolor"
+  local dest="${APPDIR}/usr/share/icons/hicolor"
+  local icon_png="${src}/256x256/apps/${APP_ID}.png"
+  local icon_svg="${src}/scalable/apps/${APP_ID}.svg"
+  local icon_sym="${src}/symbolic/apps/${APP_ID}-symbolic.svg"
+
+  if [ ! -d "$src" ]; then
+    echo "error: missing icon source tree: ${src}" >&2
+    exit 1
+  fi
+  for required in "$icon_png" "$icon_svg" "$icon_sym"; do
+    if [ ! -f "$required" ]; then
+      echo "error: missing required icon: ${required}" >&2
+      exit 1
+    fi
+  done
+
+  mkdir -p "${APPDIR}/usr/share/icons"
+  rm -rf "$dest"
+  cp -a "$src" "$dest"
+
+  # Raster at AppDir root (Icon= name) — appimagetool embeds .DirIcon from PNG only.
+  cp -f "$icon_png" "${APPDIR}/${APP_ID}.png"
+  cp -f "$icon_svg" "${APPDIR}/${APP_ID}.svg"
+
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f "$dest" >/dev/null 2>&1 || true
+  fi
+}
+
 if ! command -v "$PYTHON" >/dev/null 2>&1; then
   echo "error: missing Python interpreter: ${PYTHON}" >&2
   exit 1
@@ -836,21 +871,7 @@ install -D -m644 "${ROOT}/appimage/io.github.gnostiko.ready2rip.desktop" \
 sed -i 's/^Exec=.*/Exec=ready2rip/' \
   "${APPDIR}/usr/share/applications/${APP_ID}.desktop"
 
-install -D -m644 \
-  "${ROOT}/data/icons/hicolor/scalable/apps/${APP_ID}.svg" \
-  "${APPDIR}/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
-# Raster PNG at AppDir root (Icon= name) so appimagetool can embed .DirIcon.
-# SVG alone is ignored for DirIcon — file managers need the PNG.
-ICON_PNG="${ROOT}/data/icons/hicolor/256x256/apps/${APP_ID}.png"
-if [ ! -f "$ICON_PNG" ]; then
-  echo "error: missing AppImage root icon PNG: ${ICON_PNG}" >&2
-  exit 1
-fi
-install -D -m644 "$ICON_PNG" \
-  "${APPDIR}/usr/share/icons/hicolor/256x256/apps/${APP_ID}.png"
-cp -f "$ICON_PNG" "${APPDIR}/${APP_ID}.png"
-cp -f "${ROOT}/data/icons/hicolor/scalable/apps/${APP_ID}.svg" \
-  "${APPDIR}/${APP_ID}.svg"
+install_app_icons
 
 if command -v glib-compile-schemas >/dev/null 2>&1; then
   echo "==> glib-compile-schemas"
@@ -965,8 +986,7 @@ fi
 install -D -m755 "${ROOT}/appimage/AppRun.in" "${APPDIR}/AppRun"
 cp -f "${ROOT}/appimage/io.github.gnostiko.ready2rip.desktop" "${APPDIR}/${APP_ID}.desktop"
 sed -i 's/^Exec=.*/Exec=ready2rip/' "${APPDIR}/${APP_ID}.desktop"
-cp -f "${ROOT}/data/icons/hicolor/256x256/apps/${APP_ID}.png" "${APPDIR}/${APP_ID}.png"
-cp -f "${ROOT}/data/icons/hicolor/scalable/apps/${APP_ID}.svg" "${APPDIR}/${APP_ID}.svg"
+install_app_icons
 # Re-assert Gio typelib after linuxdeploy (must not regress to host jammy typelib).
 GIO_TL="${APPDIR}/usr/lib/girepository-1.0/Gio-2.0.typelib"
 if [ -n "${GNOME_PREFIX:-}" ]; then
@@ -1094,8 +1114,8 @@ fi
 echo "==> appimagetool (update info for Gear Lever)"
 rm -f "${DIST}/${OUT_NAME}" "${DIST}/${OUT_NAME}.zsync"
 install -D -m755 "${ROOT}/appimage/AppRun.in" "${APPDIR}/AppRun"
-# appimagetool embeds .DirIcon from <Icon=>.png at AppDir root (SVG is not used).
-cp -f "${ROOT}/data/icons/hicolor/256x256/apps/${APP_ID}.png" "${APPDIR}/${APP_ID}.png"
+# Full hicolor + root PNG again so appimagetool embeds .DirIcon correctly.
+install_app_icons
 # Avoid shipping extract leftovers
 rm -rf "${ROOT}/squashfs-root" 2>/dev/null || true
 

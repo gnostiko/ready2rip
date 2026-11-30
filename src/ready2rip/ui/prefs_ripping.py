@@ -12,7 +12,9 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gtk
 
 from ready2rip.settings_defs import (
+    PROGRESS_FILL_MODES,
     RIP_MODES,
+    normalize_progress_fill,
     normalize_rip_mode,
     rip_mode_subtitle,
     rip_mode_tooltip,
@@ -47,15 +49,15 @@ def build_ripping_settings(window: Ready2RipWindow, settings: Any) -> None:
             '_require_db_match_row',
             window.verify_group,
             'Require AccurateRip match',
-            'Fail archival unless at least one track matches',
+            'Fail Secure unless at least one track matches',
             settings.require_db_match,
             window._on_require_db_match_toggled,
         ),
         (
             '_archival_strict_row',
             window.verify_group,
-            'Strict archival',
-            'Fail archival on AccurateRip mismatches',
+            'Strict Secure',
+            'Fail Secure on AccurateRip mismatches',
             settings.archival_strict,
             window._on_archival_strict_toggled,
         ),
@@ -63,7 +65,7 @@ def build_ripping_settings(window: Ready2RipWindow, settings: Any) -> None:
             '_burst_row',
             window.verify_group,
             'Burst fallback',
-            'Allow one -Z recovery after Archival retries fail',
+            'Allow one -Z recovery after Secure retries fail',
             settings.burst_fallback,
             window._on_burst_toggled,
         ),
@@ -130,3 +132,17 @@ def build_ripping_settings(window: Ready2RipWindow, settings: Any) -> None:
         window._add_pref(group, row)
     window._sync_rip_mode_sensitivity(mode)
     window._sync_require_db_match_sensitivity(bool(settings.verify_accuraterip))
+
+    window._progress_fill_ids = [mid for mid, _label in PROGRESS_FILL_MODES]
+    window._progress_fill_row = Adw.ComboRow(title='Progress bar color')
+    window._progress_fill_row.set_model(
+        Gtk.StringList.new([label for _mid, label in PROGRESS_FILL_MODES])
+    )
+    window._progress_fill_row.set_tooltip_text('Green or album-art accent')
+    window._select_combo(
+        window._progress_fill_row,
+        window._progress_fill_ids,
+        normalize_progress_fill(settings.progress_fill),
+    )
+    window._progress_fill_row.connect('notify::selected', window._on_progress_fill_changed)
+    window._add_pref(window.maintenance_group, window._progress_fill_row)
