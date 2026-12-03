@@ -70,18 +70,24 @@ def extract_data_tracks(
         for track in tracks:
             if cancelled is not None and cancelled():
                 raise RuntimeError('Cancelled')
-            results.append(
-                _extract_one(
-                    mmc,
-                    track,
-                    dest_dir,
-                    on_progress=on_progress,
-                    cancelled=cancelled,
-                    test_and_copy=test_and_copy,
-                    max_retries=max_retries,
-                    flush=flush,
+            try:
+                results.append(
+                    _extract_one(
+                        mmc,
+                        track,
+                        dest_dir,
+                        on_progress=on_progress,
+                        cancelled=cancelled,
+                        test_and_copy=test_and_copy,
+                        max_retries=max_retries,
+                        flush=flush,
+                    )
                 )
-            )
+            except RuntimeError:
+                if cancelled is not None and cancelled():
+                    # Never leave our hidden scratch pass behind after a cancel.
+                    data_test_path(dest_dir, track.number).unlink(missing_ok=True)
+                raise
     finally:
         mmc.close()
     return results
@@ -89,6 +95,11 @@ def extract_data_tracks(
 
 def data_bin_name(number: int) -> str:
     return f'track{int(number):02d}.bin'
+
+
+def data_test_path(dest_dir: Path, number: int) -> Path:
+    """Hidden scratch file for the test pass of a data track."""
+    return dest_dir / f'.{data_bin_name(number)}.test'
 
 
 def _extract_one(
@@ -103,7 +114,7 @@ def _extract_one(
     flush: Callable[[], None] | None,
 ) -> DataExtractResult:
     path = dest_dir / data_bin_name(track.number)
-    test_path = dest_dir / f'.{data_bin_name(track.number)}.test'
+    test_path = data_test_path(dest_dir, track.number)
     length = int(track.length_sectors)
     if length <= 0:
         raise RuntimeError(f'Data track {track.number} has no sectors')
@@ -217,11 +228,13 @@ def _read_to_file(
     if on_progress is not None:
         on_progress(track.number, 0, length, f'{phase}…')
 
+    was_cancelled = False
     with path.open('wb') as fh:
         offset = 0
         while offset < length:
             if cancelled is not None and cancelled():
-                raise RuntimeError('Cancelled')
+                was_cancelled = True
+                break
             n = min(_BATCH, length - offset)
             lba = start + offset
             chunk = mmc.read_raw_sectors(lba, n)
@@ -240,6 +253,11 @@ def _read_to_file(
                     length,
                     f'{phase}: {offset}/{length} sectors',
                 )
+
+    if was_cancelled:
+        # The file was truncated by open('wb') and only partly written.
+        path.unlink(missing_ok=True)
+        raise RuntimeError('Cancelled')
 
     size = path.stat().st_size
     expected = length * _SECTOR

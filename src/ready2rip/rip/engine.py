@@ -547,10 +547,17 @@ class RipEngine(
                             rip_log.notes.append(skip_note)
 
         except Exception as exc:
-            log.exception('Rip failed')
+            # Cancel kills cd-paranoia / aborts reads mid-flight, so whatever
+            # raised is the cancel itself — report it as one, not as a failure.
+            was_cancelled = self._cancelled
+            if was_cancelled:
+                log.info('Rip cancelled (%s)', exc)
+            else:
+                log.exception('Rip failed')
             return finish_result(
                 success=False,
-                error=str(exc),
+                cancelled=was_cancelled,
+                error='Cancelled' if was_cancelled else str(exc),
                 outputs=outputs,
                 album_dir=album_dir,
                 ar_results=ar_results,

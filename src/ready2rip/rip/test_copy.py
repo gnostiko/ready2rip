@@ -189,11 +189,16 @@ def run_secure_test_and_copy(
                 on_mismatch(result.test_crc, result.copy_crc, attempt)
             _unlink(test_wav, copy_wav)
         except Exception as exc:
+            _unlink(test_wav, copy_wav)
+            if cancelled():
+                # Cancel kills the extractor mid-pass; that is not a failed attempt.
+                result.error = 'Cancelled'
+                result.matched = False
+                break
             result.error = str(exc)
             result.matched = False
             result.attempt_log.append(f'pass {attempt + 1}: FAILED — {exc}')
             log.warning('%s attempt %s failed: %s', label, attempt, exc)
-            _unlink(test_wav, copy_wav)
             if attempt + 1 >= attempts:
                 break
 

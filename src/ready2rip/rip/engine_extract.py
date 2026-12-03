@@ -410,6 +410,9 @@ class ExtractMixin:
                 flush=data_flush if job.test_and_copy else None,
             )
         except Exception as exc:
+            if self._cancelled:
+                # Not a failure: the user stopped the rip (partials already removed).
+                return [], []
             raise RuntimeError(f'Data track extract failed: {exc}') from exc
 
         pairs: list[tuple[int, Path]] = []
