@@ -1,6 +1,6 @@
 # Ready2Rip
 
-ready2rip is a secure CD ripper for Linux. It extracts with libcdio-paranoia (`cd-paranoia`), checks the result against AccurateRip, and tags the files from MusicBrainz, along with any CD-TEXT, MCN, and ISRC the drive can read.
+Ready2Rip is a secure CD ripper for Linux. It offers three modes of extraction (Secure, Normal and Burst) to fit your ripping needs.
 
 
 
@@ -75,7 +75,7 @@ sudo dnf install ./ready2rip-….x86_64.rpm   # or .aarch64.rpm
 
 ## From source
 
-You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, and Pillow. For the disc, ready2rip requires libcdio-paranoia (`cd-paranoia`); classic Xiph `cdparanoia` is not used. Encoding uses `flac`, `lame`, `ffmpeg`, and `opusenc`. ffmpeg can also handle Opus, WavPack, ALAC, and AIFF if the dedicated tools are missing. WAV is written directly and does not need an encoder. Meson, Ninja, and a C compiler are only required if you want to install or package it.
+You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, and Pillow. For the disc, ready2rip requires libcdio-paranoia (`cd-paranoia`); Encoding uses `flac`, `lame`, `ffmpeg`, and `opusenc`. ffmpeg can also handle Opus, WavPack, ALAC, and AIFF if the dedicated tools are missing. WAV is written directly and does not need an encoder. Meson, Ninja, and a C compiler are only required if you want to install or package it.
 
 ```bash
 # Fedora
