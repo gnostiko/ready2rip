@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,98 @@ def embed_lyrics_text(track: TrackMetadata | None) -> str:
     if synced:
         return plain_from_lrc(synced)
     return ''
+
+
+LYRICS_SYNCED = 'synced'
+LYRICS_PLAIN = 'plain'
+
+# Tooltip / accessible label of the row button, and the popover's dim caption.
+LYRICS_KIND_LABELS = {
+    LYRICS_SYNCED: 'Show synced lyrics',
+    LYRICS_PLAIN: 'Show plain lyrics',
+}
+LYRICS_KIND_CAPTIONS = {
+    LYRICS_SYNCED: 'Synced',
+    LYRICS_PLAIN: 'Plain',
+}
+
+
+def lyrics_kind(track: TrackMetadata | None) -> str | None:
+    """``'synced'`` (LRC), ``'plain'`` (text only) or ``None`` (no lyrics).
+
+    Instrumental tracks carry neither text, so they report ``None``.
+    """
+    if track is None:
+        return None
+    if (track.lyrics_synced or '').strip():
+        return LYRICS_SYNCED
+    if (track.lyrics or '').strip():
+        return LYRICS_PLAIN
+    return None
+
+
+# [mm:ss], [mm:ss.xx], [mm:ss:xx] line stamps and <mm:ss.xx> word stamps.
+_LRC_STAMP = re.compile(r'\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>')
+# Whole-line LRC metadata such as [ar:Artist] or [offset:+200].
+_LRC_TAG_LINE = re.compile(
+    r'^\[(?:ar|ti|al|au|lr|length|by|offset|re|tool|ve):[^\]]*\]$', re.IGNORECASE
+)
+
+
+def strip_lrc_timestamps(synced: str) -> str:
+    """Readable text of an LRC file: no stamps, no metadata tags.
+
+    Handles several stamps on one line (``[00:12.00][00:45.00]text``) and
+    word-level ``<00:12.00>`` stamps. Lines that were only a stamp become
+    stanza breaks; runs of breaks collapse to one and the ends are trimmed.
+    """
+    lines: list[str] = []
+    for raw in (synced or '').replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        text = raw.strip()
+        if _LRC_TAG_LINE.match(text):
+            continue
+        text = _LRC_STAMP.sub('', text).strip()
+        if not text and lines and not lines[-1]:
+            continue
+        lines.append(text)
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return '\n'.join(lines)
+
+
+@dataclass(frozen=True)
+class LyricsView:
+    """What the lyrics popover shows for one track."""
+
+    kind: str  # 'synced' or 'plain'
+    title: str
+    text: str
+
+    @property
+    def caption(self) -> str:
+        return LYRICS_KIND_CAPTIONS[self.kind]
+
+
+def lyrics_view(track: TrackMetadata | None, *, fallback_title: str = '') -> LyricsView | None:
+    """Popover content for *track*, or ``None`` when it has no lyrics.
+
+    Synced lyrics are shown without their timestamps.
+    """
+    kind = lyrics_kind(track)
+    if track is None or kind is None:
+        return None
+    if kind == LYRICS_SYNCED:
+        text = strip_lrc_timestamps(track.lyrics_synced)
+        if not text:  # stamps only: fall back to the plain text, if any
+            text = (track.lyrics or '').strip()
+    else:
+        text = (track.lyrics or '').strip()
+    if not text:
+        return None
+    title = (track.title or '').strip() or fallback_title
+    return LyricsView(kind=kind, title=title, text=text)
 
 
 def write_lyrics_sidecar(out_path: Path, track: TrackMetadata | None) -> Path | None:
@@ -161,51 +254,82 @@ class LrclibClient:
         disc: DiscInfo | None = None,
         *,
         only_missing: bool = True,
+        on_track: Callable[[TrackMetadata, bool], None] | None = None,
     ) -> int:
-        """Fill lyrics on *album.tracks* in place. Returns tracks updated."""
+        """Fill lyrics on *album.tracks* in place. Returns tracks updated.
+
+        *on_track* is called, on the calling thread, after each track has
+        been looked at (with whether its lyrics changed), so a UI can show
+        results as they arrive.
+        """
         updated = 0
         album_title = (album.title or '').strip()
         album_artist = (album.artist or '').strip()
         for track in album.tracks:
-            if only_missing and (
-                (track.lyrics or '').strip() or (track.lyrics_synced or '').strip()
-            ):
-                continue
-            artist = (track.artist or album_artist or '').strip()
-            title = (track.title or '').strip()
-            if not artist or not title:
-                continue
-            duration = duration_for_track(disc, track.number)
             try:
-                result = self.fetch_for_track(
-                    artist=artist,
-                    title=title,
-                    album=album_title,
-                    duration=duration,
+                changed = self._fetch_track_into(
+                    track,
+                    album_title=album_title,
+                    album_artist=album_artist,
+                    disc=disc,
+                    only_missing=only_missing,
                 )
             except _RateLimitFatal as exc:
                 log.warning('LRCLIB rate limited; stopping album fetch: %s', exc)
                 break
-            except Exception:
-                log.debug('LRCLIB fetch failed for track %s', track.number, exc_info=True)
-                continue
-            if result is None:
-                continue
-            if result.instrumental and not result.plain and not result.synced:
-                track.lyrics = ''
-                track.lyrics_synced = ''
-                track.lyrics_source = 'lrclib-instrumental'
+            if changed:
                 updated += 1
-                continue
-            if result.plain:
-                track.lyrics = result.plain
-            elif result.synced:
-                track.lyrics = plain_from_lrc(result.synced)
-            if result.synced:
-                track.lyrics_synced = result.synced
-            track.lyrics_source = result.source
-            updated += 1
+            if on_track is not None:
+                try:
+                    on_track(track, changed)
+                except Exception:
+                    log.debug('Lyrics progress callback failed', exc_info=True)
         return updated
+
+    def _fetch_track_into(
+        self,
+        track: TrackMetadata,
+        *,
+        album_title: str,
+        album_artist: str,
+        disc: DiscInfo | None,
+        only_missing: bool,
+    ) -> bool:
+        """Look up one track and store the result; True when it changed."""
+        if only_missing and ((track.lyrics or '').strip() or (track.lyrics_synced or '').strip()):
+            return False
+        artist = (track.artist or album_artist or '').strip()
+        title = (track.title or '').strip()
+        if not artist or not title:
+            return False
+        duration = duration_for_track(disc, track.number)
+        try:
+            result = self.fetch_for_track(
+                artist=artist,
+                title=title,
+                album=album_title,
+                duration=duration,
+            )
+        except _RateLimitFatal:
+            raise
+        except Exception:
+            log.debug('LRCLIB fetch failed for track %s', track.number, exc_info=True)
+            return False
+        if result is None:
+            return False
+        if result.instrumental and not result.plain and not result.synced:
+            track.lyrics = ''
+            track.lyrics_synced = ''
+            track.lyrics_source = 'lrclib-instrumental'
+            return True
+        if result.plain:
+            track.lyrics = result.plain
+        elif result.synced:
+            track.lyrics = plain_from_lrc(result.synced)
+        if result.synced:
+            track.lyrics_synced = result.synced
+        track.lyrics_source = result.source
+        return True
 
     def _get(
         self,

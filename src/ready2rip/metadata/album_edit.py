@@ -43,8 +43,13 @@ def gap_fill_album(target: AlbumMetadata, donor: AlbumMetadata) -> AlbumMetadata
     mixer = target.mixer or donor.mixer
     ensemble = target.ensemble or donor.ensemble
     orchestra = target.orchestra or donor.orchestra
-    # Prefer an explicit MB compilation flag from either side.
-    compilation = bool(target.compilation or donor.compilation)
+    # The user's own Compilation choice wins; otherwise prefer an explicit MB flag.
+    compilation = (
+        target.compilation
+        if target.compilation_manual
+        else bool(target.compilation or donor.compilation)
+    )
+    album_artist_id = target.musicbrainz_album_artist_id or donor.musicbrainz_album_artist_id
     if (
         title != target.title
         or artist != target.artist
@@ -66,6 +71,7 @@ def gap_fill_album(target: AlbumMetadata, donor: AlbumMetadata) -> AlbumMetadata
         or ensemble != target.ensemble
         or orchestra != target.orchestra
         or compilation != target.compilation
+        or album_artist_id != target.musicbrainz_album_artist_id
     ):
         changed = True
 
@@ -129,6 +135,7 @@ def gap_fill_album(target: AlbumMetadata, donor: AlbumMetadata) -> AlbumMetadata
         musicbrainz_release_group_id=musicbrainz_release_group_id,
         release_group_primary_type=release_group_primary_type,
         compilation=compilation,
+        musicbrainz_album_artist_id=album_artist_id,
         producer=producer,
         engineer=engineer,
         mixer=mixer,

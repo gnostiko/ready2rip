@@ -14,6 +14,11 @@ log = logging.getLogger(__name__)
 
 # Preferred → fallback names for themes that rename Adwaita symbols.
 ICON_FALLBACKS: dict[str, tuple[str, ...]] = {
+    'info-outline-symbolic': (
+        'info-outline-symbolic',
+        'dialog-information-symbolic',
+        'help-about-symbolic',
+    ),
     'help-about-symbolic': (
         'help-about-symbolic',
         'dialog-information-symbolic',
@@ -84,6 +89,11 @@ ICON_FALLBACKS: dict[str, tuple[str, ...]] = {
         'dialog-question-symbolic',
         'dialog-question',
         'dialog-information-symbolic',
+    ),
+    'media-view-subtitles-symbolic': (
+        'media-view-subtitles-symbolic',
+        'text-x-generic-symbolic',
+        'audio-x-generic-symbolic',
     ),
     'window-close-symbolic': (
         'window-close-symbolic',

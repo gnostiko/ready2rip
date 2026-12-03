@@ -1,13 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Application CSS for the main window (cover, tracks, progress).
 
-``banner_fill_css`` / ``window_css`` stay gi-free so unit CI can import them.
+``progress_fill_css`` / ``progress_fill_rgb`` / ``window_css`` stay gi-free so unit CI can import them.
 ``install_window_styles`` loads Gtk only when applying CSS to a display.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+
+from ready2rip.artwork.color import (  # noqa: F401  (re-exported for callers and tests)
+    MIN_PROGRESS_CONTRAST,
+    PROGRESS_TROUGH_RGB,
+    contrast_ratio,
+    fit_progress_color,
+)
 
 if TYPE_CHECKING:
     from gi.repository import Gtk
@@ -47,14 +54,15 @@ def window_css() -> str:
 }}
 
 .ready2rip-cover-frame {{
-    /* Square art preview (overrides Adwaita .card radius). */
-    border-radius: 0;
+    /* Keep Adwaita's .card radius (12px, same as the boxed list beside it);
+       the frame clips the picture with overflow: hidden (set in code). */
+    border-radius: 12px;
 }}
 .ready2rip-cover-frame.ready2rip-cover-empty {{
     background-color: alpha(@window_fg_color, 0.06);
 }}
 .ready2rip-cover-picture {{
-    border-radius: 0;
+    border-radius: 12px;
 }}
 image.ready2rip-cover-placeholder {{
     color: alpha(@window_fg_color, 0.35);
@@ -97,18 +105,19 @@ button.ready2rip-setup-icon:hover {{
     opacity: 1;
 }}
 
-button.ready2rip-cover-button {{
-    min-width: 32px;
-    min-height: 32px;
-    padding: 0;
+/* Find Release: cover thumbnails (Adwaita 6px radius for small images). */
+.ready2rip-release-thumb {{
+    border-radius: 6px;
+    background-color: alpha(currentColor, 0.08);
 }}
-button.ready2rip-cover-trash,
-button.ready2rip-cover-trash:hover,
-button.ready2rip-cover-trash:active {{
-    background-color: @destructive_bg_color;
-    color: @destructive_fg_color;
-    border: none;
-    box-shadow: none;
+
+/* Keyboard Shortcuts fallback: same metrics as Adwaita's shortcut > .keycap. */
+label.ready2rip-keycap {{
+    min-width: 20px;
+    min-height: 25px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: smaller;
 }}
 
 /* Match AdwActionRow / AdwEntryRow: 12px side inset, 50px header band. */
@@ -141,10 +150,19 @@ button.ready2rip-cover-trash:active {{
     font-feature-settings: "tnum";
     opacity: 0.7;
 }}
+/* Title and Artist are the flexible columns: they ellipsize and give way
+   first, so Time and Verify never clip. */
 .ready2rip-track-title,
-.ready2rip-track-artist,
+.ready2rip-track-artist {{
+    min-width: 40px;
+}}
 .ready2rip-track-composer {{
     min-width: 72px;
+}}
+/* Compact width: artist sits under the title as secondary text (HIG: vary
+   colour / size between text elements in one row). */
+.ready2rip-track-artist-below > label {{
+    opacity: 0.55;
 }}
 .ready2rip-track-extras-slot {{
     min-width: 1.5em;
@@ -162,9 +180,28 @@ button.ready2rip-track-extras-toggle:checked:hover {{
 button.ready2rip-track-extras-toggle image.ready2rip-track-extras-arrow {{
     opacity: 0.55;
 }}
+/* Lyrics indicator: a small dim glyph before Time; empty when a track has none. */
+.ready2rip-track-lyrics {{
+    min-width: 24px;
+    min-height: 24px;
+}}
+.ready2rip-track-lyrics-button,
+.ready2rip-track-lyrics-button > button {{
+    padding: 0;
+    min-height: 24px;
+    min-width: 24px;
+}}
+.ready2rip-track-lyrics-button image.ready2rip-track-lyrics-icon {{
+    opacity: 0.55;
+}}
+.ready2rip-track-lyrics-button:hover image.ready2rip-track-lyrics-icon,
+.ready2rip-track-lyrics-button:checked image.ready2rip-track-lyrics-icon,
+.ready2rip-track-lyrics-button > button:checked image.ready2rip-track-lyrics-icon {{
+    opacity: 1;
+}}
 /* Trailing column after Time: center caption/icon toward the row edge. */
 .ready2rip-track-status {{
-    min-width: 4.5em;
+    min-width: 4em;
     min-height: 24px;
 }}
 .ready2rip-track-status-icon {{
@@ -191,31 +228,49 @@ entry.ready2rip-track-entry {{
 """
 
 
-def banner_fill_css(
-    fraction: float,
-    *,
-    rgb: tuple[int, int, int] | None = None,
-) -> str:
-    """Left-to-right solid rip banner fill (theme success green or album-art RGB)."""
-    selector = '.ready2rip-rip-bar'
-    percent = max(0.0, min(100.0, fraction * 100.0))
-    if percent <= 0.001:
-        return f'{selector} {{ background-image: none; }}'
+PROGRESS_ART_CLASS = 'ready2rip-progress-art'
+
+
+def progress_fill_css(rgb: tuple[int, int, int] | None) -> str:
+    """CSS for the rip Gtk.ProgressBar fill taken from the album art.
+
+    ``None`` returns '' so the bar keeps libadwaita's own accent fill
+    (``@accent_bg_color``): the user's system accent, dark style and high
+    contrast all follow automatically.
+    """
     if rgb is None:
-        solid = 'alpha(@success_bg_color, 0.72)'
-    else:
-        r, g, b = (max(0, min(255, int(c))) for c in rgb)
-        solid = f'rgba({r}, {g}, {b}, 0.72)'
-    return f"""
-{selector} {{
-    background-image: linear-gradient(
-        to right,
-        {solid} 0%,
-        {solid} {percent:.2f}%,
-        transparent {percent:.2f}%
-    );
-}}
-"""
+        return ''
+    r, g, b = (max(0, min(255, int(c))) for c in rgb)
+    return (
+        f'progressbar.{PROGRESS_ART_CLASS} > trough > progress '
+        f'{{ background-color: rgb({r}, {g}, {b}); }}\n'
+    )
+
+
+def progress_fill_rgb(
+    seed: tuple[float, float, float] | None,
+    *,
+    dark: bool,
+    high_contrast: bool = False,
+) -> tuple[int, int, int] | None:
+    """Fill colour for the rip progress bar, or None for the system accent.
+
+    *seed* is the cover's characteristic colour as OKLCH
+    (``ready2rip.artwork.color.cover_color``). Its hue and chroma are kept and
+    only lightness is fitted so the fill reaches 3:1 on the trough in the
+    current light or dark style. No art, a greyscale cover, or high-contrast
+    mode all return None so libadwaita's own accent fill is used unchanged.
+    """
+    if high_contrast or seed is None:
+        return None
+    return fit_progress_color(seed, dark=dark)
+
+
+def progress_value_text(fraction: float, status: str = '') -> str:
+    """Screen-reader text for the rip progress bar (VALUE_TEXT)."""
+    percent = round(max(0.0, min(1.0, fraction)) * 100)
+    status = (status or '').strip()
+    return f'{percent}% · {status}' if status else f'{percent}%'
 
 
 _window_provider: Any | None = None

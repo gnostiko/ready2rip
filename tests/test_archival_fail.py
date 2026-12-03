@@ -64,25 +64,26 @@ def test_archival_lenient_ok_on_ar_mismatch() -> None:
     assert any('AccurateRip mismatch' in w for w in warn)
 
 
-def test_archival_strict_fail_on_ar_mismatch() -> None:
+def test_archival_ar_mismatch_is_soft() -> None:
+    """A DB mismatch never fails the rip; it is only noted."""
     reasons = archival_fail_reasons(
-        _job(archival_strict=True),
+        _job(),
         ar_results=[
             AccurateRipResult(1, AccurateRipConfidence.MATCH),
             AccurateRipResult(2, AccurateRipConfidence.MISMATCH),
         ],
         burst_tracks=[],
     )
-    assert any('AccurateRip mismatch' in r for r in reasons)
+    assert reasons == []
 
 
-def test_archival_strict_fail_ar_mismatch_even_in_burst_mode() -> None:
+def test_archival_ar_mismatch_soft_even_in_burst_mode() -> None:
     reasons = archival_fail_reasons(
-        _job(archival_strict=True, burst_mode=True),
+        _job(burst_mode=True),
         ar_results=[AccurateRipResult(1, AccurateRipConfidence.MISMATCH)],
         burst_tracks=[1],
     )
-    assert any('AccurateRip mismatch' in r for r in reasons)
+    assert not any('AccurateRip mismatch' in r for r in reasons)
 
 
 def test_archival_ok_when_not_in_db() -> None:
@@ -103,31 +104,14 @@ def test_archival_fail_on_ar_error() -> None:
     assert any('AccurateRip error' in r for r in reasons)
 
 
-def test_archival_fail_require_db_match_when_zero_matches() -> None:
+def test_archival_ok_when_zero_matches() -> None:
+    """No pressing match is not a failure (uncatalogued discs still pass)."""
     reasons = archival_fail_reasons(
-        _job(require_db_match=True),
+        _job(),
         ar_results=[
             AccurateRipResult(1, AccurateRipConfidence.NOT_IN_DB),
             AccurateRipResult(2, AccurateRipConfidence.NOT_IN_DB),
         ],
-        burst_tracks=[],
-    )
-    assert any('require ≥1 MATCH' in r for r in reasons)
-
-
-def test_archival_fail_require_db_match_when_no_results() -> None:
-    reasons = archival_fail_reasons(
-        _job(require_db_match=True),
-        ar_results=[],
-        burst_tracks=[],
-    )
-    assert any('require ≥1 MATCH' in r for r in reasons)
-
-
-def test_archival_ok_require_db_match_when_matched() -> None:
-    reasons = archival_fail_reasons(
-        _job(require_db_match=True),
-        ar_results=[AccurateRipResult(1, AccurateRipConfidence.MATCH)],
         burst_tracks=[],
     )
     assert reasons == []

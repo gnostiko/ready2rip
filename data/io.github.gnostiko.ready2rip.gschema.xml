@@ -11,6 +11,30 @@
       </description>
     </key>
 
+    <!-- Main window geometry (saved on close, restored on launch). -->
+    <key name="window-width" type="i">
+      <default>1000</default>
+      <summary>Main window width</summary>
+    </key>
+
+    <key name="window-height" type="i">
+      <default>700</default>
+      <summary>Main window height</summary>
+    </key>
+
+    <key name="window-maximized" type="b">
+      <default>false</default>
+      <summary>Main window maximized</summary>
+    </key>
+
+    <key name="release-details-expanded" type="b">
+      <default>false</default>
+      <summary>Additional Release Tags expanded</summary>
+      <description>
+        Whether the Additional Release Tags row below the track list is open.
+      </description>
+    </key>
+
     <key name="device" type="s">
       <default>'/dev/sr0'</default>
       <summary>Optical drive device path</summary>
@@ -25,10 +49,10 @@
         <choice value="alac"/>
       </choices>
       <default>'flac'</default>
-      <summary>Primary encoder / output format (lossless only)</summary>
+      <summary>Encoder / output format (lossless only)</summary>
       <description>
         The first rip is always lossless (FLAC, WAV, AIFF, WavPack, or ALAC).
-        Use Also encode lossy for MP3 / AAC / Opus companions.
+        Use Additional Format for MP3, AAC, or Opus companions.
       </description>
     </key>
 
@@ -109,7 +133,7 @@
 
     <key name="also-encode" type="b">
       <default>false</default>
-      <summary>Also encode lossy: second format from the same rip</summary>
+      <summary>Additional Format: also save a smaller copy from the same rip</summary>
     </key>
 
     <key name="also-encode-format" type="s">
@@ -119,7 +143,7 @@
         <choice value="opus"/>
       </choices>
       <default>'mp3'</default>
-      <summary>Lossy format when Also encode lossy is on</summary>
+      <summary>Format when Additional Format is on</summary>
     </key>
 
     <key name="also-encode-folder" type="s">
@@ -129,12 +153,12 @@
         <choice value="custom_folder"/>
       </choices>
       <default>'format_subdir'</default>
-      <summary>Where lossy encodes are written</summary>
+      <summary>Where additional encodes are written</summary>
     </key>
 
     <key name="also-encode-directory" type="s">
       <default>''</default>
-      <summary>Output root for lossy encode when Custom folder is selected</summary>
+      <summary>Output root for additional encodes when a custom folder is selected</summary>
     </key>
 
     <key name="embed-artwork" type="b">
@@ -187,15 +211,6 @@
       <summary>Compute and write ReplayGain tags</summary>
     </key>
 
-    <key name="write-sound-check" type="b">
-      <default>true</default>
-      <summary>Write Sound Check on MP3, M4A, AIFF, and WAV</summary>
-      <description>
-        Converts ReplayGain loudness to Sound Check for MP3, M4A, AIFF, and WAV.
-        FLAC, WavPack, and Opus are skipped.
-      </description>
-    </key>
-
     <key name="add-ripper-tag" type="b">
       <default>true</default>
       <summary>Write Ready2Rip and version into Encoded by (Ripper tag)</summary>
@@ -220,7 +235,7 @@
       <summary>Save lyrics with lossless rips when available</summary>
       <description>
         When enabled, writes lyrics for lossless tracks according to
-        lyrics-save-mode. Lossy Also encode companions are skipped.
+        lyrics-save-mode. Lossy companion encodes are skipped.
       </description>
     </key>
 
@@ -240,22 +255,10 @@
 
     <key name="rich-credits" type="b">
       <default>true</default>
-      <summary>Show Style and track credit extras</summary>
+      <summary>Import and write credit extras</summary>
       <description>
-        Import work, movement, producers, performers, and style on lookup.
-      </description>
-    </key>
-
-    <key name="progress-fill" type="s">
-      <choices>
-        <choice value='theme'/>
-        <choice value='album-art'/>
-      </choices>
-      <default>'theme'</default>
-      <summary>Progress bar color</summary>
-      <description>
-        theme — green (default).
-        album-art — accent from the current cover (falls back to green).
+        Import work, movement, producers, performers, and style on lookup, and
+        write the credit tags. Style is written whenever it is set.
       </description>
     </key>
 
@@ -316,29 +319,6 @@
       <default>true</default>
       <summary>Verify rips with AccurateRip</summary>
       <description>After extraction, compare track CRCs to the AccurateRip database.</description>
-    </key>
-
-    <key name="require-db-match" type="b">
-      <default>false</default>
-      <summary>Require AccurateRip match (≥1)</summary>
-      <description>
-        When AccurateRip verification is enabled, fail the Secure check
-        unless at least one track MATCHES the database. Off by default —
-        Secure OK rips of uncatalogued discs still succeed. Network/lookup
-        errors always fail Secure separately.
-      </description>
-    </key>
-
-    <key name="archival-strict" type="b">
-      <default>false</default>
-      <summary>Strict Secure (fail on DB mismatch)</summary>
-      <description>
-        Off by default. When enabled, AccurateRip CRC mismatches fail
-        Secure for the whole rip (classic fail-closed). When off, Secure OK
-        rips with partial DB mismatches still Pass; mismatches are
-        noted in the log and summary (e.g. AR 13/15). Insecure burst fallback,
-        skipped unverified files, and verify/lookup errors still fail Secure.
-      </description>
     </key>
 
     <key name="drive-sample-offset" type="i">

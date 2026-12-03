@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, fields, replace
@@ -32,7 +34,6 @@ from ready2rip.settings_defs import (
     DEFAULT_ARTWORK_MAX_SIZE,
     DEFAULT_EXISTING_FILES_POLICY,
     DEFAULT_LYRICS_SAVE_MODE,
-    DEFAULT_PROGRESS_FILL,
     DEFAULT_RIP_MODE,
     ENCODER_IDS,
     ENCODERS,
@@ -44,8 +45,6 @@ from ready2rip.settings_defs import (
     MP3_QUALITIES,
     MP3_QUALITY_IDS,
     OPUS_BITRATES,
-    PROGRESS_FILL_MODE_IDS,
-    PROGRESS_FILL_MODES,
     RIP_MODE_IDS,
     RIP_MODES,
     WAVPACK_LEVEL_IDS,
@@ -65,15 +64,13 @@ from ready2rip.settings_defs import (
     normalize_existing_files_policy,
     normalize_lyrics_save_mode,
     normalize_mp3_quality,
-    normalize_progress_fill,
     normalize_rip_mode,
     normalize_wavpack_level,
     opus_bitrate_label,
+    quality_row_title,
     rip_log_aac_quality,
     rip_log_mp3_quality,
     rip_log_wavpack_level,
-    rip_mode_subtitle,
-    rip_mode_tooltip,
 )
 from ready2rip.tags.artists import (
     DEFAULT_ARTIST_STYLE,
@@ -96,7 +93,6 @@ __all__ = [
     'DEFAULT_ARTWORK_MAX_SIZE',
     'DEFAULT_EXISTING_FILES_POLICY',
     'DEFAULT_LYRICS_SAVE_MODE',
-    'DEFAULT_PROGRESS_FILL',
     'DEFAULT_RIP_MODE',
     'ENCODERS',
     'ENCODER_IDS',
@@ -108,8 +104,6 @@ __all__ = [
     'MP3_QUALITIES',
     'MP3_QUALITY_IDS',
     'OPUS_BITRATES',
-    'PROGRESS_FILL_MODES',
-    'PROGRESS_FILL_MODE_IDS',
     'RIP_MODES',
     'RIP_MODE_IDS',
     'SCHEMA_ID',
@@ -118,9 +112,11 @@ __all__ = [
     'AppSettings',
     'SettingsStore',
     'aac_quality_from_bitrate',
+    'also_encode_directory_subtitle',
     'default_music_directory',
     'default_output_directory',
     'derive_extract_flags',
+    'display_output_directory',
     'lame_args_for_mp3_quality',
     'lyrics_mode_writes_sidecar',
     'lyrics_mode_writes_tags',
@@ -135,15 +131,14 @@ __all__ = [
     'normalize_existing_files_policy',
     'normalize_lyrics_save_mode',
     'normalize_mp3_quality',
-    'normalize_progress_fill',
     'normalize_rip_mode',
     'normalize_wavpack_level',
     'opus_bitrate_label',
+    'quality_row_title',
+    'repair_doubled_output_directory',
     'rip_log_aac_quality',
     'rip_log_mp3_quality',
     'rip_log_wavpack_level',
-    'rip_mode_subtitle',
-    'rip_mode_tooltip',
 ]
 
 log = logging.getLogger(__name__)
@@ -167,7 +162,6 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'also_encode_folder': ('also-encode-folder', 'string'),
     'also_encode_directory': ('also-encode-directory', 'string'),
     'apply_replaygain': ('apply-replaygain', 'bool'),
-    'write_sound_check': ('write-sound-check', 'bool'),
     'add_ripper_tag': ('add-ripper-tag', 'bool'),
     'fetch_lyrics': ('fetch-lyrics', 'bool'),
     'embed_lyrics': ('embed-lyrics', 'bool'),
@@ -181,15 +175,12 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'artwork_max_size_lossless': ('artwork-max-size-lossless', 'int'),
     'use_musicbrainz': ('use-musicbrainz', 'bool'),
     'rich_credits': ('rich-credits', 'bool'),
-    'progress_fill': ('progress-fill', 'string'),
     'auto_lookup_metadata': ('auto-lookup-metadata', 'bool'),
     'filename_template': ('filename-template', 'string'),
     'album_folder_template': ('album-folder-template', 'string'),
     'artist_style': ('artist-style', 'string'),
     'm4a_feat_artists': ('m4a-feat-artists', 'bool'),
     'verify_accuraterip': ('verify-accuraterip', 'bool'),
-    'require_db_match': ('require-db-match', 'bool'),
-    'archival_strict': ('archival-strict', 'bool'),
     'drive_sample_offset': ('drive-sample-offset', 'int'),
     'drive_offset_configured': ('drive-offset-configured', 'bool'),
     'drive_offset_device': ('drive-offset-device', 'string'),
@@ -311,6 +302,82 @@ def default_output_directory() -> str:
     return str(default_music_directory())
 
 
+# Flatpak document-portal mounts (FileChooser grants outside static permissions).
+_DOC_PORTAL_RE = re.compile(r'^/run/(?:user/\d+|flatpak)/doc/[^/]+/')
+
+
+def repair_doubled_output_directory(raw: str, *, home: str | None = None, exists=None) -> str:
+    """Undo the 0.5.7 "path + default path" corruption of ``output-directory``.
+
+    Older builds re-inserted the Music folder into the entry whenever it went
+    momentarily empty (including inside ``set_text``), so a chosen folder was
+    saved as e.g. ``/home/u/Music/Rips/home/u/Music``. When the stored path does
+    not exist and the home directory appears a second time, keep the part before
+    the repeat. Real paths that exist on disk are never touched.
+    """
+    value = (raw or '').strip()
+    if not value:
+        return value
+    home = (home if home is not None else str(Path.home())).rstrip('/')
+    exists = exists if exists is not None else os.path.exists
+    if not home or exists(value):
+        return value
+    idx = value.find(home, 1)
+    if idx <= 0:
+        return value
+    head = value[:idx].rstrip('/')
+    if not head.startswith('/'):
+        return value
+    return head
+
+
+def _document_portal_host_path(path: str) -> str | None:
+    """Host path for a ``/run/user/<uid>/doc/…`` file, if the portal exposes it."""
+    try:
+        info = Gio.File.new_for_path(path).query_info(
+            'xattr::document-portal.host-path', Gio.FileQueryInfoFlags.NONE, None
+        )
+    except GLib.Error:
+        return None
+    value = info.get_attribute_string('xattr::document-portal.host-path')
+    return value or None
+
+
+def display_output_directory(path: str, *, home: str | None = None, host_path=None) -> str:
+    """Human-readable folder for UI subtitles (``~`` for home, portal paths resolved).
+
+    *host_path* is a callable used for document-portal paths (injectable for tests).
+    """
+    value = (path or '').strip()
+    if not value:
+        return value
+    if _DOC_PORTAL_RE.match(value):
+        resolver = host_path if host_path is not None else _document_portal_host_path
+        resolved = resolver(value)
+        value = resolved if resolved else Path(value).name or value
+    home = (home if home is not None else str(Path.home())).rstrip('/')
+    if home and (value == home or value.startswith(home + '/')):
+        value = '~' + value[len(home) :]
+    return value
+
+
+def also_encode_directory_subtitle(
+    raw: str, output_path: str, *, home: str | None = None, host_path=None
+) -> tuple[str, bool]:
+    """Subtitle for the Additional Format folder row and whether a folder is pinned.
+
+    Empty *raw* follows the primary output folder (``resolved_also_encode_directory``).
+    The subtitle names that role and the path, with no parentheses.
+    """
+    value = (raw or '').strip()
+    if value:
+        return display_output_directory(value, home=home, host_path=host_path), True
+    shown = display_output_directory(output_path, home=home, host_path=host_path)
+    if shown:
+        return f'Same as the output folder · {shown}', False
+    return 'Same as the output folder', False
+
+
 @dataclass
 class AppSettings:
     """Snapshot of user preferences used by the UI and rip pipeline."""
@@ -330,7 +397,6 @@ class AppSettings:
     also_encode_folder: str = 'format_subdir'
     also_encode_directory: str = ''
     apply_replaygain: bool = True
-    write_sound_check: bool = True
     add_ripper_tag: bool = True
     fetch_lyrics: bool = False
     embed_lyrics: bool = True
@@ -344,17 +410,12 @@ class AppSettings:
     artwork_max_size_lossless: int = DEFAULT_ARTWORK_MAX_SIZE
     use_musicbrainz: bool = True
     rich_credits: bool = True
-    progress_fill: str = DEFAULT_PROGRESS_FILL
     auto_lookup_metadata: bool = True
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
     album_folder_template: str = DEFAULT_ALBUM_FOLDER_TEMPLATE
     artist_style: str = DEFAULT_ARTIST_STYLE
     m4a_feat_artists: bool = False
     verify_accuraterip: bool = True
-    # Fail archival when AccurateRip is enabled but zero tracks MATCH.
-    require_db_match: bool = False
-    # Fail archival on AccurateRip mismatches (default: soft / notes only).
-    archival_strict: bool = False
     drive_sample_offset: int = 0
     drive_offset_configured: bool = False
     drive_offset_device: str = ''
@@ -500,9 +561,6 @@ def _normalize_string_setting(
     elif attr == 'lyrics_save_mode':
         value = normalize_lyrics_save_mode(value)
         current = replace(current, lyrics_save_mode=value)
-    elif attr == 'progress_fill':
-        value = normalize_progress_fill(value)
-        current = replace(current, progress_fill=value)
     elif attr == 'existing_files':
         value = normalize_existing_files_policy(value)
         current = replace(current, existing_files=value)
@@ -518,6 +576,8 @@ class SettingsStore:
     def __init__(self) -> None:
         self._settings = self._open_settings()
         self._memory = AppSettings()
+        self._window_state: tuple[int, int, bool] = (1000, 700, False)
+        self._release_details_expanded = False
         # Cached snapshot; invalidated by update() (and rebuilt after migrations).
         self._snapshot: AppSettings | None = None
 
@@ -569,7 +629,6 @@ class SettingsStore:
                 ),
                 also_encode_directory=_get_string(s, 'also-encode-directory', ''),
                 apply_replaygain=s.get_boolean('apply-replaygain'),
-                write_sound_check=_get_bool(s, 'write-sound-check', True),
                 add_ripper_tag=_get_bool(s, 'add-ripper-tag', True),
                 fetch_lyrics=_get_bool(s, 'fetch-lyrics', False),
                 embed_lyrics=_get_bool(s, 'embed-lyrics', True),
@@ -587,9 +646,6 @@ class SettingsStore:
                 artwork_max_size_lossless=_load_artwork_max_size_lossless(s),
                 use_musicbrainz=s.get_boolean('use-musicbrainz'),
                 rich_credits=_get_bool(s, 'rich-credits', True),
-                progress_fill=normalize_progress_fill(
-                    _get_string(s, 'progress-fill', DEFAULT_PROGRESS_FILL)
-                ),
                 auto_lookup_metadata=s.get_boolean('auto-lookup-metadata'),
                 filename_template=migrate_filename_template(s.get_string('filename-template')),
                 album_folder_template=migrate_album_folder_template(
@@ -600,8 +656,6 @@ class SettingsStore:
                 ),
                 m4a_feat_artists=_get_bool(s, 'm4a-feat-artists', False),
                 verify_accuraterip=s.get_boolean('verify-accuraterip'),
-                require_db_match=_get_bool(s, 'require-db-match', False),
-                archival_strict=_get_bool(s, 'archival-strict', False),
                 drive_sample_offset=s.get_int('drive-sample-offset'),
                 drive_offset_configured=s.get_boolean('drive-offset-configured'),
                 drive_offset_device=s.get_string('drive-offset-device'),
@@ -629,8 +683,30 @@ class SettingsStore:
                 auto_eject=_get_bool(s, 'auto-eject', False),
             )
 
-        if not snap.output_directory.strip():
-            snap.output_directory = default_output_directory()
+        if s is not None:
+            raw_out = snap.output_directory
+            fixed_out = repair_doubled_output_directory(raw_out)
+            if fixed_out != raw_out.strip():
+                if fixed_out == default_output_directory():
+                    fixed_out = ''  # empty → follow the Music folder
+                log.warning('Repaired doubled output-directory %r → %r', raw_out, fixed_out)
+                try:
+                    s.set_string('output-directory', fixed_out)
+                except Exception:
+                    pass
+                snap.output_directory = fixed_out
+            # Same corruption hit the Additional Format custom folder entry.
+            raw_also = snap.also_encode_directory
+            fixed_also = repair_doubled_output_directory(raw_also)
+            if fixed_also != raw_also.strip():
+                log.warning('Repaired doubled also-encode-directory %r → %r', raw_also, fixed_also)
+                try:
+                    s.set_string('also-encode-directory', fixed_also)
+                except Exception:
+                    pass
+                snap.also_encode_directory = fixed_also
+
+        # Empty output_directory means Music via resolved_output_directory().
 
         # Keep derived extract flags aligned with rip_mode.
         snap.rip_mode, snap.burst_mode, snap.test_and_copy = derive_extract_flags(snap.rip_mode)
@@ -700,6 +776,69 @@ class SettingsStore:
             except Exception:
                 pass
         return self._cache_snapshot(snap)
+
+    def output_directory_is_default(self) -> bool:
+        """True when no custom folder is stored (rips go to the Music folder)."""
+        stored = self.get().output_directory.strip()
+        if self._settings is not None:
+            try:
+                stored = (self._settings.get_string('output-directory') or '').strip()
+            except Exception:
+                pass
+        return not stored or stored == default_output_directory()
+
+    def _has_key(self, key: str) -> bool:
+        s = self._settings
+        if s is None:
+            return False
+        try:
+            return bool(s.props.settings_schema.has_key(key))
+        except Exception:
+            return False
+
+    def load_window_state(self) -> tuple[int, int, bool]:
+        """``(width, height, maximized)`` from GSettings (memory fallback)."""
+        if not all(self._has_key(k) for k in ('window-width', 'window-height', 'window-maximized')):
+            return self._window_state
+        s = self._settings
+        assert s is not None
+        return (
+            int(s.get_int('window-width')),
+            int(s.get_int('window-height')),
+            bool(s.get_boolean('window-maximized')),
+        )
+
+    def load_release_details_expanded(self) -> bool:
+        """Whether Release Details was left open (UI state, not a preference)."""
+        if not self._has_key('release-details-expanded'):
+            return self._release_details_expanded
+        s = self._settings
+        assert s is not None
+        return bool(s.get_boolean('release-details-expanded'))
+
+    def save_release_details_expanded(self, expanded: bool) -> None:
+        if not self._has_key('release-details-expanded'):
+            self._release_details_expanded = bool(expanded)
+            return
+        s = self._settings
+        assert s is not None
+        s.set_boolean('release-details-expanded', bool(expanded))
+
+    def save_window_state(self, width: int, height: int, maximized: bool) -> None:
+        """Persist window geometry (GNOME pattern: save on close, restore on open)."""
+        if not all(self._has_key(k) for k in ('window-width', 'window-height', 'window-maximized')):
+            self._window_state = (int(width), int(height), bool(maximized))
+            return
+        s = self._settings
+        assert s is not None
+        s.delay()
+        try:
+            if width > 0 and height > 0:
+                s.set_int('window-width', int(width))
+                s.set_int('window-height', int(height))
+            s.set_boolean('window-maximized', bool(maximized))
+        finally:
+            s.apply()
 
     def invalidate(self) -> None:
         """Drop the cached snapshot so the next ``get()`` re-reads GSettings."""

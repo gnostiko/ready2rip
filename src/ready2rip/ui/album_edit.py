@@ -9,18 +9,27 @@ import gi
 
 gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
-from gi.repository import Adw, Gtk, Pango
+from gi.repository import Adw, Gdk, Gtk, Pango
 
 from ready2rip.disc.probe import DiscInfo
+from ready2rip.icons import apply_icon
 from ready2rip.paths import track_meta_for
 from ready2rip.tags.artists import normalize_artists
+from ready2rip.ui.adaptive import (
+    ARTIST_SPAN,
+    TITLE_SPAN,
+    TRACK_COLUMN_SPACING,
+)
 
 if TYPE_CHECKING:
     from ready2rip.window import Ready2RipWindow
 
 
 def build_album_edit_rows(window: Ready2RipWindow) -> None:
-    """Build Album EntryRows beside the cover."""
+    """Build Album EntryRows beside the cover.
+
+    Style moved to Release Details (below the Tracks list).
+    """
     for row in window._album_field_rows:
         window.album_edit_group.remove(row)
     window._album_field_rows.clear()
@@ -31,15 +40,13 @@ def build_album_edit_rows(window: Ready2RipWindow) -> None:
     window._album_field_rows.append(title_row)
     window._album_title_row = title_row
 
-    artist_row = Adw.EntryRow(title='Album artist')
-    artist_row.set_tooltip_text('Separate multiple artists with a semicolon')
+    artist_row = Adw.EntryRow(title='Album Artist')
     artist_row.connect('changed', window._on_album_field_changed)
     window.album_edit_group.add(artist_row)
     window._album_field_rows.append(artist_row)
     window._album_artist_row = artist_row
 
     date_row = Adw.EntryRow(title='Date')
-    date_row.set_tooltip_text('YYYY, YYYY-MM, or YYYY-MM-DD')
     date_row.connect('changed', window._on_album_field_changed)
     window.album_edit_group.add(date_row)
     window._album_field_rows.append(date_row)
@@ -51,28 +58,36 @@ def build_album_edit_rows(window: Ready2RipWindow) -> None:
     window._album_field_rows.append(genre_row)
     window._album_genre_row = genre_row
 
-    style_row = Adw.EntryRow(title='Style')
-    style_row.set_tooltip_text(
-        'Finer genres for the STYLE tag (semicolon-separated). '
-        'Filled from MusicBrainz when Detailed credits is on'
-    )
-    style_row.connect('changed', window._on_album_field_changed)
-    window.album_edit_group.add(style_row)
-    window._album_field_rows.append(style_row)
-    window._album_style_row = style_row
-
     disc_row = Adw.EntryRow(title='Disc')
     disc_row.set_text('1/1')
-    disc_row.set_tooltip_text('N/M')
     disc_row.connect('changed', window._on_album_field_changed)
     window.album_edit_group.add(disc_row)
     window._album_field_rows.append(disc_row)
     window._album_disc_row = disc_row
     window._set_album_fields_editable(not window._ripping)
-    window._sync_album_style_visibility()
     window._defer_clear_window_focus()
     window._cover_display_size = None
     window._on_art_album_geometry(force=True)
+
+
+def _attach_edit_escape(window: Ready2RipWindow, group: Adw.PreferencesGroup) -> None:
+    """Esc inside the track list leaves edit mode (once per group)."""
+    if getattr(window, '_track_escape_attached', False):
+        return
+    window._track_escape_attached = True
+    controller = Gtk.EventControllerKey()
+    controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+    def on_key(_ctl, keyval, _keycode, state) -> bool:
+        if keyval != Gdk.KEY_Escape or not window._tracks_editing:
+            return False
+        if state & Gtk.accelerator_get_default_mod_mask():
+            return False
+        window._on_tracks_edit_toggled()
+        return True
+
+    controller.connect('key-pressed', on_key)
+    group.add_controller(controller)
 
 
 def rebuild_track_list(window: Ready2RipWindow, info: DiscInfo | None) -> None:
@@ -88,6 +103,10 @@ def rebuild_track_list(window: Ready2RipWindow, info: DiscInfo | None) -> None:
     window._track_artist_labels.clear()
     window._track_composer_labels.clear()
     window._track_status_labels.clear()
+    window._track_lyrics_buttons = {}
+    window._track_lyrics_extras_buttons = {}
+    window._track_data_rows = {}
+    window._track_extras_header = None
     window._track_title_fields = {}
     window._track_artist_fields = {}
     window._track_composer_fields = {}
@@ -96,7 +115,6 @@ def rebuild_track_list(window: Ready2RipWindow, info: DiscInfo | None) -> None:
     window._track_credit_expanders = {}
     window._track_credit_revealers = {}
     window._track_edit_button = None
-    window._track_artist_button = None
     window._track_select_all = None
     if window._track_header_suffix is not None:
         group.set_header_suffix(None)
@@ -106,33 +124,29 @@ def rebuild_track_list(window: Ready2RipWindow, info: DiscInfo | None) -> None:
     window._track_extras_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
     window._track_status_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
     window._track_dur_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+    window._track_lyrics_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+    window._track_lyrics_header = None
+    window._track_field_grids = []
+    window._track_header_fields = None
+    window._track_status_header = None
 
     if info is None:
         window._show_track_credits = False
         group.set_title('Tracks')
         return
 
-    header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     btn_edit = Gtk.Button(label='Edit')
     btn_edit.add_css_class('flat')
     btn_edit.connect('clicked', window._on_tracks_edit_toggled)
-    btn_artist = Gtk.Button(label='Album artist')
-    btn_artist.add_css_class('flat')
-    btn_artist.set_tooltip_text('Fill empty track artists from the album artist')
-    btn_artist.set_visible(False)
-    btn_artist.connect('clicked', lambda *_: window._fill_empty_track_artists())
-    header_box.append(btn_artist)
-    header_box.append(btn_edit)
-    group.set_header_suffix(header_box)
-    window._track_header_suffix = header_box
+    group.set_header_suffix(btn_edit)
+    window._track_header_suffix = btn_edit
     window._track_edit_button = btn_edit
-    window._track_artist_button = btn_artist
+    _attach_edit_escape(window, group)
 
     album = window._ensure_album_tracks()
     album_artist = normalize_artists(album.artist or '')
     show_credits = bool(window.store.get().rich_credits)
     window._show_track_credits = show_credits
-    btn_edit.set_tooltip_text('Edit track fields')
 
     col_header = make_track_column_header(window, show_extras=True)
     group.add(col_header)
@@ -177,10 +191,19 @@ def align_track_row_baseline(*widgets: Gtk.Widget) -> None:
 def make_title_artist_grid(
     title: Gtk.Widget,
     artist: Gtk.Widget,
+    window: Ready2RipWindow | None = None,
 ) -> Gtk.Grid:
+    """Title + Artist cells sharing the row's flexible width 3 : 2.
+
+    A homogeneous grid of TITLE_SPAN + ARTIST_SPAN unit columns gives every
+    row (and the header) the same split, so the columns stay aligned and
+    evenly balanced at any width; long text ellipsizes inside its cell.
+    """
+    del window  # kept for call-site compatibility
     grid = Gtk.Grid()
     grid.set_column_homogeneous(True)
-    grid.set_column_spacing(12)
+    grid.set_column_spacing(TRACK_COLUMN_SPACING)
+    grid.set_row_spacing(0)
     grid.set_hexpand(True)
     grid.set_halign(Gtk.Align.FILL)
     grid.set_baseline_row(0)
@@ -188,9 +211,73 @@ def make_title_artist_grid(
         child.set_hexpand(True)
         child.set_halign(Gtk.Align.FILL)
         child.set_valign(Gtk.Align.BASELINE)
-    grid.attach(title, 0, 0, 1, 1)
-    grid.attach(artist, 1, 0, 1, 1)
+    grid.attach(title, 0, 0, TITLE_SPAN, 1)
+    grid.attach(artist, TITLE_SPAN, 0, ARTIST_SPAN, 1)
     return grid
+
+
+def _place_artist(grid: Gtk.Grid, title: Gtk.Widget, artist: Gtk.Widget, *, below: bool) -> None:
+    """Artist beside Title (3 : 2) or full width under it (compact width)."""
+    if getattr(artist, '_r2r_below', False) == below:
+        return
+    grid.remove(title)
+    grid.remove(artist)
+    span = TITLE_SPAN + ARTIST_SPAN
+    if below:
+        grid.attach(title, 0, 0, span, 1)
+        grid.attach(artist, 0, 1, span, 1)
+        artist.add_css_class('ready2rip-track-artist-below')
+    else:
+        grid.attach(title, 0, 0, TITLE_SPAN, 1)
+        grid.attach(artist, TITLE_SPAN, 0, ARTIST_SPAN, 1)
+        artist.remove_css_class('ready2rip-track-artist-below')
+    grid.set_row_spacing(6 if below else 0)
+    artist._r2r_below = below
+
+
+def apply_track_column_layout(window: Ready2RipWindow) -> None:
+    """Adapt track columns to the window width.
+
+    The Artist column is always shown. At compact width it moves under the
+    Title as secondary text (so nothing is truncated to a sliver) and its
+    header caption hides; Verify collapses unless a result icon is showing.
+    At the minimum width (tight) the extras chevron and the lyrics button
+    leave the rows too: a tap on a row opens its extras, which then hold the
+    Lyrics button. Title and Artist are the flexible columns throughout; Time
+    and Verify never shrink or clip.
+    """
+    grids = getattr(window, '_track_field_grids', None) or []
+    if not grids:
+        return
+    compact = bool(getattr(window, '_track_compact', False))
+    tight = bool(getattr(window, '_track_tight', False))
+    for grid, title, artist in grids:
+        artist.set_visible(True)
+        _place_artist(grid, title, artist, below=compact)
+    header = getattr(window, '_track_header_fields', None)
+    if header is not None:
+        _grid, _title_h, artist_h = header
+        artist_h.set_visible(not compact)
+    any_status = any(img.get_visible() for img in window._track_status_labels.values())
+    show_status = not compact or any_status
+    for img in window._track_status_labels.values():
+        slot = img.get_parent()
+        if slot is not None:
+            slot.set_visible(show_status)
+    status_h = getattr(window, '_track_status_header', None)
+    if status_h is not None:
+        status_h.set_visible(show_status)
+    for toggle in window._track_credit_expanders.values():
+        slot = toggle.get_parent()
+        if slot is not None:
+            slot.set_visible(not tight)
+    extras_h = getattr(window, '_track_extras_header', None)
+    if extras_h is not None:
+        extras_h.set_visible(not tight)
+    for row in window._track_data_rows.values():
+        row.set_activatable(tight)
+    # Lyrics slots and the extras Lyrics buttons follow the same flag.
+    window._refresh_lyrics_indicators()
 
 
 def track_caption(
@@ -215,7 +302,6 @@ def make_track_field(
     value: str,
     empty_display: str,
     placeholder: str,
-    tooltip: str = '',
     css_class: str | None = None,
 ) -> tuple[Gtk.Box, Gtk.Label, Gtk.Entry]:
     field = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
@@ -243,13 +329,14 @@ def make_track_field(
     entry.set_hexpand(True)
     entry.set_valign(Gtk.Align.BASELINE)
     entry.add_css_class('ready2rip-track-entry')
-    if tooltip:
-        entry.set_tooltip_text(tooltip)
+    entry.set_width_chars(0)
     entry.set_visible(False)
     entry.connect(
         'changed',
         lambda *_a, n=number: window._on_track_field_changed(n),
     )
+    # Enter moves to the same field on the next track (the last one finishes).
+    entry.connect('activate', lambda e, n=number: window._on_track_entry_enter(n, e))
 
     field.append(label)
     field.append(entry)
@@ -266,7 +353,7 @@ def make_track_column_header(
     row.set_selectable(False)
     row.add_css_class('ready2rip-track-header')
 
-    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=TRACK_COLUMN_SPACING)
     box.add_css_class('ready2rip-track-row')
     box.set_hexpand(True)
     box.set_baseline_position(Gtk.BaselinePosition.CENTER)
@@ -291,12 +378,15 @@ def make_track_column_header(
     artist_h = track_caption('Artist', 'heading')
     artist_h.set_halign(Gtk.Align.START)
     artist_h.set_xalign(0.0)
-    fields = make_title_artist_grid(title_h, artist_h)
+    for caption in (title_h, artist_h):
+        caption.set_ellipsize(Pango.EllipsizeMode.END)
+    fields = make_title_artist_grid(title_h, artist_h, window)
+    window._track_header_fields = (fields, title_h, artist_h)
     align_track_row_baseline(title_h, artist_h, fields)
     box.append(fields)
 
-    # Trailing: ▸ · Time · Verify
-    meta = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    # Trailing: ▸ · Lyrics · Time · Verify
+    meta = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=TRACK_COLUMN_SPACING)
     meta.add_css_class('ready2rip-track-meta')
     meta.set_hexpand(False)
     meta.set_halign(Gtk.Align.END)
@@ -309,7 +399,13 @@ def make_track_column_header(
         extras_slot.set_halign(Gtk.Align.CENTER)
         extras_slot.set_valign(Gtk.Align.BASELINE)
         window._track_extras_size.add_widget(extras_slot)
+        window._track_extras_header = extras_slot
         meta.append(extras_slot)
+
+    # Lyrics has no caption: the icon is self-explanatory and carries a tooltip.
+    lyrics_h = make_lyrics_slot(window)
+    window._track_lyrics_header = lyrics_h
+    meta.append(lyrics_h)
 
     dur_h = track_caption('Time', 'ready2rip-track-dur', xalign=1.0)
     window._track_dur_size.add_widget(dur_h)
@@ -319,12 +415,47 @@ def make_track_column_header(
     status_h.set_tooltip_text('AccurateRip result after a rip')
     status_h.set_halign(Gtk.Align.CENTER)
     window._track_status_size.add_widget(status_h)
+    window._track_status_header = status_h
     meta.append(status_h)
 
     align_track_row_baseline(dur_h, status_h, meta)
     box.append(meta)
     row.set_child(box)
     return row
+
+
+LYRICS_ICON = 'media-view-subtitles-symbolic'
+
+
+def make_lyrics_slot(window: Ready2RipWindow, *, with_button: bool = False):
+    """Fixed-width slot for the per-track lyrics button (empty in the header).
+
+    The slot joins one size group so the icon column lines up with its header.
+    The button is a flat, circular menu button that opens the lyrics popover.
+    """
+    slot = Gtk.CenterBox()
+    slot.add_css_class('ready2rip-track-lyrics')
+    slot.set_halign(Gtk.Align.CENTER)
+    slot.set_valign(Gtk.Align.BASELINE)
+    slot.set_hexpand(False)
+    window._track_lyrics_size.add_widget(slot)
+    if not with_button:
+        return slot
+    icon = Gtk.Image()
+    icon.add_css_class('ready2rip-track-lyrics-icon')
+    icon.set_pixel_size(16)
+    apply_icon(icon, LYRICS_ICON, display=window.get_display())
+    button = Gtk.MenuButton()
+    button.set_has_frame(False)
+    button.add_css_class('flat')
+    button.add_css_class('circular')
+    button.add_css_class('ready2rip-track-lyrics-button')
+    button.set_child(icon)
+    button.set_halign(Gtk.Align.CENTER)
+    button.set_valign(Gtk.Align.CENTER)
+    button.set_visible(False)
+    slot.set_center_widget(button)
+    return slot, button
 
 
 def make_track_edit_row(
@@ -342,12 +473,11 @@ def make_track_edit_row(
     row = Gtk.ListBoxRow()
     row.set_activatable(False)
     row.set_selectable(False)
-    row.set_tooltip_text(f'Track {number:02d} · {duration_label}')
 
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
     outer.set_hexpand(True)
 
-    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=TRACK_COLUMN_SPACING)
     box.add_css_class('ready2rip-track-row')
     box.set_hexpand(True)
     box.set_baseline_position(Gtk.BaselinePosition.CENTER)
@@ -383,14 +513,14 @@ def make_track_edit_row(
         value=artist,
         empty_display='—',
         placeholder='Artist One; Artist Two',
-        tooltip='Separate multiple artists with a semicolon',
         css_class='ready2rip-track-artist',
     )
-    fields = make_title_artist_grid(title_field, artist_field)
+    fields = make_title_artist_grid(title_field, artist_field, window)
+    window._track_field_grids.append((fields, title_field, artist_field))
     align_track_row_baseline(title_field, artist_field, fields)
     box.append(fields)
 
-    trailing = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    trailing = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=TRACK_COLUMN_SPACING)
     trailing.add_css_class('ready2rip-track-meta')
     trailing.set_hexpand(False)
     trailing.set_halign(Gtk.Align.END)
@@ -398,6 +528,11 @@ def make_track_edit_row(
     trailing.set_baseline_position(Gtk.BaselinePosition.CENTER)
 
     trailing.append(make_extras_toggle(window, number))
+
+    lyrics_slot, lyrics_button = make_lyrics_slot(window, with_button=True)
+    lyrics_button.set_create_popup_func(lambda btn, n=number: window._make_lyrics_popover(btn, n))
+    trailing.append(lyrics_slot)
+    window._track_lyrics_buttons[number] = lyrics_button
 
     dur = Gtk.Label(label=duration_label)
     dur.add_css_class('ready2rip-track-text')
@@ -437,6 +572,9 @@ def make_track_edit_row(
     )
 
     row.set_child(outer)
+    # At the minimum width the chevron is hidden; the row itself toggles extras.
+    row.connect('activate', lambda _row, n=number: _toggle_extras(window, n))
+    window._track_data_rows[number] = row
 
     window._track_checks[number] = check
     window._track_title_entries[number] = title_entry
@@ -447,6 +585,13 @@ def make_track_edit_row(
     window._track_title_fields[number] = title_field
     window._track_artist_fields[number] = artist_field
     return row
+
+
+def _toggle_extras(window: Ready2RipWindow, number: int) -> None:
+    """Row activation (only live at the minimum width): open or close extras."""
+    toggle = window._track_credit_expanders.get(number)
+    if toggle is not None and getattr(window, '_track_tight', False):
+        toggle.set_active(not toggle.get_active())
 
 
 def _credit_field_specs(meta, album) -> list[tuple[str, str, str]]:
@@ -503,7 +648,8 @@ def make_extras_toggle(
     toggle.add_css_class('ready2rip-track-extras-toggle')
     toggle.set_halign(Gtk.Align.CENTER)
     toggle.set_valign(Gtk.Align.CENTER)
-    toggle.set_tooltip_text(f'Show extras for track {number:02d}')
+    toggle.set_tooltip_text('Show extras')
+    toggle.update_property([Gtk.AccessibleProperty.LABEL], [f'Show extras for track {number:02d}'])
     icon = Gtk.Image.new_from_icon_name('pan-down-symbolic')
     icon.add_css_class('ready2rip-track-extras-arrow')
     icon.set_pixel_size(16)
@@ -562,15 +708,12 @@ def attach_track_extras_panel(
         caption.set_xalign(0.0)
         if key == 'composer':
             placeholder = 'Composer One; Composer Two'
-            tooltip = 'Separate multiple composers with a semicolon'
             css_class = 'ready2rip-track-composer'
         elif key == 'performer':
             placeholder = 'Name (instrument); Name (instrument)'
-            tooltip = ''
             css_class = None
         else:
             placeholder = title
-            tooltip = ''
             css_class = None
         field, label, entry = make_track_field(
             window,
@@ -578,14 +721,13 @@ def attach_track_extras_panel(
             value=value,
             empty_display='—',
             placeholder=placeholder,
-            tooltip=tooltip,
             css_class=css_class,
         )
         cell.append(caption)
         cell.append(field)
         col = index % 2
         row_i = index // 2
-        grid.attach(cell, col, row_i, 1, 1)
+        grid.attach(cell, col, row_i + 1, 1, 1)
         if key == 'composer':
             window._track_composer_entries[number] = entry
             window._track_composer_labels[number] = label
@@ -593,6 +735,18 @@ def attach_track_extras_panel(
         else:
             entries[key] = entry
             labels[key] = label
+
+    # Lyrics comes first: reachable from here while the row's own button is
+    # hidden (tight), and not buried below the credit fields.
+    lyrics_button = Gtk.MenuButton()
+    content = Adw.ButtonContent(label='Lyrics')
+    apply_icon(content, LYRICS_ICON, display=window.get_display())
+    lyrics_button.set_child(content)
+    lyrics_button.set_halign(Gtk.Align.START)
+    lyrics_button.set_visible(False)
+    lyrics_button.set_create_popup_func(lambda btn, n=number: window._make_lyrics_popover(btn, n))
+    grid.attach(lyrics_button, 0, 0, 2, 1)
+    window._track_lyrics_extras_buttons[number] = lyrics_button
 
     panel.append(grid)
     revealer.set_child(panel)
@@ -605,13 +759,11 @@ def attach_track_extras_panel(
         revealer.set_reveal_child(expanded)
         child = btn.get_child()
         if isinstance(child, Gtk.Image):
-            child.set_from_icon_name(
-                'pan-up-symbolic' if expanded else 'pan-down-symbolic'
-            )
-        btn.set_tooltip_text(
-            f'Hide extras for track {number:02d}'
-            if expanded
-            else f'Show extras for track {number:02d}'
+            child.set_from_icon_name('pan-up-symbolic' if expanded else 'pan-down-symbolic')
+        btn.set_tooltip_text('Hide extras' if expanded else 'Show extras')
+        btn.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            [f'{"Hide" if expanded else "Show"} extras for track {number:02d}'],
         )
 
     if toggle is not None:

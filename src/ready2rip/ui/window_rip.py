@@ -50,7 +50,7 @@ class RipActionsMixin:
                 'Stopping now may leave incomplete files.'
             ),
         )
-        dialog.add_response('keep', 'Keep ripping')
+        dialog.add_response('keep', 'Keep Ripping')
         dialog.add_response('stop', 'Stop')
         dialog.set_response_appearance('stop', Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_default_response('keep')
@@ -69,7 +69,7 @@ class RipActionsMixin:
         """Request cancellation of the active rip (no confirm)."""
         if self._rip_engine is not None:
             self._rip_engine.cancel()
-        self.rip_title_label.set_label('Ripping disc')
+        self.rip_title_label.set_label('Ripping Disc')
         self.rip_status_label.set_label('Stopping extraction…')
 
     def _selected_track_numbers(self) -> list[int]:
@@ -110,11 +110,11 @@ class RipActionsMixin:
             targets.append('AccurateRip')
         which = ' and '.join(targets) if targets else 'verification'
         dialog = Adw.AlertDialog(
-            heading='Sample offset required',
+            heading='Sample Offset Required',
             body=(
                 f'{which} is on, so this drive needs a measured sample '
                 f'offset before ripping. Detect the offset now, or turn off '
-                f'{which} in Settings.'
+                f'{which} in Preferences.'
             ),
         )
         dialog.add_response('cancel', 'Cancel')
@@ -148,7 +148,7 @@ class RipActionsMixin:
         folder_art = self._artwork
         need_art = settings.wants_embed_artwork() or settings.fetch_artwork
         if need_art and folder_art is None and self._album is not None:
-            self._show_progress_panel(title='Ripping disc')
+            self._show_progress_panel(title='Ripping Disc')
             self.rip_status_label.set_label('Fetching artwork…')
             self._set_progress_fraction(0.0)
             try:
@@ -184,8 +184,8 @@ class RipActionsMixin:
             )
         except ValueError as exc:
             self._toast(str(exc))
-            self._set_ripping_ui(False)
             self._ripping = False
+            self._set_ripping_ui(False)
             return
 
         policy = normalize_existing_files_policy(job.existing_files)
@@ -199,7 +199,7 @@ class RipActionsMixin:
         self._begin_rip_job(job)
 
     def _confirm_overwrite_then_rip(self, job: RipJob, conflicts: list[Path]) -> None:
-        """Ask before replacing existing outputs (Existing files → Ask)."""
+        """Ask before replacing existing outputs (Existing Files → Ask)."""
         n = len(conflicts)
         sample = ', '.join(p.name for p in conflicts[:3])
         extra = f' and {n - 3} more' if n > 3 else ''
@@ -208,7 +208,7 @@ class RipActionsMixin:
             body=(
                 f'{n} output file{"s" if n != 1 else ""} already exist'
                 f'{f" ({sample}{extra})" if sample else ""}. '
-                f'Overwrite them, or cancel and change Existing files in Settings.'
+                f'Overwrite them, or cancel and change Existing Files in Preferences.'
             ),
         )
         dialog.add_response('cancel', 'Cancel')
@@ -240,7 +240,7 @@ class RipActionsMixin:
         self._set_ripping_ui(True)
         fmt = (job.encode_format or 'flac').upper()
         n = len(job.track_numbers)
-        self.rip_title_label.set_label('Ripping disc')
+        self.rip_title_label.set_label('Ripping Disc')
         if job.copy_image:
             self.rip_status_label.set_label(f'Starting disc image ({fmt})…')
         else:
@@ -275,7 +275,7 @@ class RipActionsMixin:
     def _show_progress_panel(self, *, title: str | None = None) -> None:
         self._cancel_progress_hide()
         self._banner_hold = False
-        self.rip_title_label.set_label(title or 'Ripping disc')
+        self.rip_title_label.set_label(title or 'Ripping Disc')
         # Reveal the ToolbarView bottom bar first so content slides up cleanly
         # without a pre-existing separator line sitting at the window edge.
         self.toolbar_view.set_reveal_bottom_bars(True)
@@ -313,10 +313,26 @@ class RipActionsMixin:
         self._ensure_banner_tick()
 
     def _ensure_banner_tick(self) -> None:
+        if not self._animations_enabled():
+            # Reduced motion: jump straight to the new value.
+            self._banner_shown = self._banner_target
+            self._apply_banner_fill()
+            return
         if self._banner_tick_id is not None:
             return
         self._banner_last_us = 0
         self._banner_tick_id = self.add_tick_callback(self._on_banner_tick)
+
+    @staticmethod
+    def _animations_enabled() -> bool:
+        """False when the user turned animations off (reduced motion)."""
+        settings = Gtk.Settings.get_default()
+        if settings is None:
+            return True
+        try:
+            return bool(settings.get_property('gtk-enable-animations'))
+        except TypeError:
+            return True
 
     def _on_banner_tick(self, _widget, clock) -> bool:
         frame = clock.get_frame_time()
@@ -337,18 +353,31 @@ class RipActionsMixin:
         return GLib.SOURCE_CONTINUE
 
     def _apply_banner_fill(self) -> None:
-        # 0.1% steps — each finished track is a clear jump on the fill.
+        """Push the shown fraction to the Gtk.ProgressBar (and its colour)."""
+        # 0.1% steps — each finished track is a clear jump on the bar.
         q = round(self._banner_shown * 1000.0) / 1000.0
         rgb = None
         if hasattr(self, '_banner_fill_rgb'):
             rgb = self._banner_fill_rgb()
-        # Include color in the cache key so theme↔art toggles refresh CSS.
-        key = (q, rgb)
-        if key == getattr(self, '_banner_css_key', None):
+        stale = getattr(self, '_banner_css_frac', -1.0) == -1.0  # callers' reset
+        if stale or rgb != getattr(self, '_banner_rgb_applied', None):
+            # Colour changes are rare (art / scheme / setting), not per frame.
+            self._banner_rgb_applied = rgb
+            self._banner_provider.load_from_string(progress_fill_css(rgb))
+            if rgb is None:
+                self.rip_progress_bar.remove_css_class(PROGRESS_ART_CLASS)
+            else:
+                self.rip_progress_bar.add_css_class(PROGRESS_ART_CLASS)
+        if q == getattr(self, '_banner_css_frac', None):
             return
-        self._banner_css_key = key
         self._banner_css_frac = q
-        self._banner_provider.load_from_string(banner_fill_css(q, rgb=rgb))
+        # GtkProgressBar exposes role=progressbar and VALUE_NOW itself; add a
+        # readable VALUE_TEXT with the current step for screen readers.
+        self.rip_progress_bar.set_fraction(q)
+        self.rip_progress_bar.update_property(
+            [Gtk.AccessibleProperty.VALUE_TEXT],
+            [progress_value_text(q, self.rip_status_label.get_label())],
+        )
 
     def _reset_banner_fill(self) -> bool:
         if self._ripping or self._banner_hold:
@@ -356,7 +385,6 @@ class RipActionsMixin:
         self._banner_shown = 0.0
         self._banner_target = 0.0
         self._banner_css_frac = -1.0
-        self._banner_css_key = None
         if self._banner_tick_id is not None:
             self.remove_tick_callback(self._banner_tick_id)
             self._banner_tick_id = None
@@ -364,6 +392,10 @@ class RipActionsMixin:
         return GLib.SOURCE_REMOVE
 
     def _flash(self, kind: str) -> None:
+        # Reduced motion / no flashing (HIG Accessibility): skip the veil; the
+        # toast, Verify icons and progress panel still report the result.
+        if not self._animations_enabled():
+            return
         if self._flash_id is not None:
             GLib.source_remove(self._flash_id)
             self._flash_id = None
@@ -402,17 +434,40 @@ class RipActionsMixin:
         return GLib.SOURCE_REMOVE
 
     def _set_lookup_controls_sensitive(self, sensitive: bool) -> None:
-        """Enable/disable the Lookup menu (disc ID / MusicBrainz link)."""
-        self.lookup_button.set_sensitive(sensitive)
+        """Enable/disable Find Release… (header icon, menu, Ctrl+F)."""
+        self._set_action_enabled('find-release', bool(sensitive))
 
     def _set_action_enabled(self, name: str, enabled: bool) -> None:
         action = self.lookup_action(name)
         if action is not None:
             action.set_enabled(enabled)
 
-    def _set_rip_sensitive(self, sensitive: bool) -> None:
-        self.rip_button.set_sensitive(sensitive)
-        self._set_action_enabled('rip', sensitive)
+    def _set_rip_sensitive(self, _sensitive: bool = True) -> None:
+        """Kept for callers; the Rip button derives its state in one place."""
+        self._sync_rip_button()
+
+    def _sync_rip_button(self) -> None:
+        """Rip / Cancel in place, with a tooltip saying why it is unavailable."""
+        disc = getattr(self, '_disc', None)
+        state = rip_button_state(
+            ripping=bool(getattr(self, '_ripping', False)),
+            has_disc=disc is not None and bool(disc.tracks),
+            selected_tracks=sum(1 for c in self._track_checks.values() if c.get_active()),
+            copy_image=bool(self.store.get().copy_image),
+        )
+        self.rip_button_stack.set_visible_child_name(state.page)
+        label = 'Cancel' if state.page == 'cancel' else 'Rip'
+        self.rip_button.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        if state.destructive:
+            self.rip_button.remove_css_class('suggested-action')
+            self.rip_button.add_css_class('destructive-action')
+        else:
+            self.rip_button.remove_css_class('destructive-action')
+            self.rip_button.add_css_class('suggested-action')
+        self.rip_button.set_tooltip_text(state.tooltip)
+        # win.rip drives the button (action-name), so its enabled state is the
+        # button's sensitivity; Ctrl+R follows the same rule.
+        self._set_action_enabled('rip', state.sensitive)
 
     def _set_track_select_sensitive(self, sensitive: bool) -> None:
         """Enable/disable left-side track select checkboxes (select-all + per track).
@@ -421,74 +476,58 @@ class RipActionsMixin:
         """
         enabled = bool(sensitive) and not bool(self.store.get().copy_image)
         tip = (
-            'Copy Image rips the whole disc — track selection is unused'
+            'Not used while Copy Image is on'
             if not enabled and self.store.get().copy_image
             else None
         )
         if self._track_select_all is not None:
             self._track_select_all.set_sensitive(enabled)
-            if tip:
-                self._track_select_all.set_tooltip_text(tip)
-            else:
-                self._track_select_all.set_tooltip_text('Select or deselect all tracks for ripping')
+            self._track_select_all.set_tooltip_text(tip or 'Select all tracks')
         for number, check in self._track_checks.items():
             check.set_sensitive(enabled)
-            check.set_tooltip_text(tip or f'Include track {number:02d} in the rip')
+            check.set_tooltip_text(tip or f'Include track {number:02d}')
 
     def _sync_copy_image_ui(self) -> None:
-        """Dim track selection and Also encode when Copy Image is on."""
+        """Dim track selection and Additional Format when Copy Image is on."""
         copy_on = bool(self.store.get().copy_image)
         self._set_track_select_sensitive(not self._ripping)
+        self._sync_rip_button()
         also = getattr(self, '_also_encode_row', None)
         if also is not None:
+            from ready2rip.ui.prefs_encoding import (
+                ADDITIONAL_FORMAT_SUBTITLE,
+                ADDITIONAL_FORMAT_TOOLTIP,
+            )
+
             also.set_sensitive(not copy_on)
             if copy_on:
-                also.set_subtitle('Unavailable while Copy image is on')
-                also.set_tooltip_text('Skipped when Copy image is on')
+                also.set_subtitle('Unavailable while Copy Image is on')
+                also.set_tooltip_text('Skipped when Copy Image is on')
             else:
-                also.set_subtitle('')
-                also.set_tooltip_text('Second lossy copy from the same rip')
+                also.set_subtitle(ADDITIONAL_FORMAT_SUBTITLE)
+                also.set_tooltip_text(ADDITIONAL_FORMAT_TOOLTIP)
 
     def _set_ripping_ui(self, active: bool) -> None:
         idle = not active
         if active:
-            self._show_progress_panel(title='Ripping disc')
+            self._show_progress_panel(title='Ripping Disc')
             if self._tracks_editing:
                 # Flush while still editing — same path as Done.
-                self._flush_track_edits_from_entries()
-                self._tracks_editing = False
-                self._sync_track_labels_from_entries()
-                self._apply_tracks_edit_mode()
+                self._leave_tracks_edit_mode()
 
         self.eject_button.set_sensitive(idle)
         self._set_action_enabled('eject', idle)
         self._set_lookup_controls_sensitive(idle and self._disc is not None)
-        self.settings_button.set_sensitive(idle)
+        # Preferences lives in the primary menu; disable it while ripping.
         self._set_action_enabled('preferences', idle)
         if self._track_edit_button is not None:
             self._track_edit_button.set_sensitive(idle)
-        if self._track_artist_button is not None:
-            self._track_artist_button.set_sensitive(idle)
         self._set_track_select_sensitive(idle)
 
-        self.search_art_button.set_sensitive(idle)
-        self.choose_art_button.set_sensitive(idle)
-        if idle:
-            self._sync_cover_action_sensitivity()
-        else:
-            self.clear_art_button.set_sensitive(False)
+        self._set_cover_actions_enabled(idle)
         self._set_album_fields_editable(idle)
 
-        if active:
-            self.rip_button.set_label('Cancel')
-            self._set_rip_sensitive(True)
-            self.rip_button.remove_css_class('suggested-action')
-            self.rip_button.add_css_class('destructive-action')
-        else:
-            self.rip_button.set_label('Rip')
-            self.rip_button.remove_css_class('destructive-action')
-            self.rip_button.add_css_class('suggested-action')
-            self._set_rip_sensitive(self._disc is not None and bool(self._disc.tracks))
+        self._sync_rip_button()
 
     def _queue_rip_progress(self, progress: RipProgress) -> None:
         """Coalesce banner progress; queue every verify_result (never drop)."""
@@ -531,14 +570,12 @@ class RipActionsMixin:
                 by_tn[int(vr.track_number)] = vr
                 self._accuraterip_results = [by_tn[k] for k in sorted(by_tn)]
                 self._accuraterip_offset = int(self.store.get().drive_sample_offset)
-        self._apply_verify_results_to_rows(
-            ar_results=list(self._verify_display.values())
-        )
+        self._apply_verify_results_to_rows(ar_results=list(self._verify_display.values()))
 
     def _on_rip_progress(self, progress: RipProgress) -> None:
         if not self._ripping:
             return
-        self.rip_title_label.set_label('Ripping disc')
+        self.rip_title_label.set_label('Ripping Disc')
         self._set_progress_fraction(progress.fraction)
         if progress.message:
             self.rip_status_label.set_label(progress.message)
@@ -562,9 +599,7 @@ class RipActionsMixin:
             # Keep mid-rip icons (local or partial AR); never persist local marks.
             self._accuraterip_results = []
             self._accuraterip_offset = None
-        self._apply_verify_results_to_rows(
-            ar_results=list(self._verify_display.values())
-        )
+        self._apply_verify_results_to_rows(ar_results=list(self._verify_display.values()))
         self._schedule_cache_save()
 
     def _on_rip_finished(self, result: RipResult) -> None:
@@ -585,7 +620,7 @@ class RipActionsMixin:
 
         if result.cancelled:
             self._sync_verify_after_rip(result)
-            self.rip_title_label.set_label('Ripping disc')
+            self.rip_title_label.set_label('Ripping Disc')
             self.rip_status_label.set_label('Rip cancelled')
             self._set_progress_fraction(0.0)
             self._flash_error()
@@ -610,10 +645,10 @@ class RipActionsMixin:
             else:
                 status = err
                 toast = err
-            self.rip_title_label.set_label('Ripping disc')
+            self.rip_title_label.set_label('Ripping Disc')
             self.rip_status_label.set_label(status)
             self._set_progress_fraction(1.0 if n else 0.0)
-            self._show_progress_panel(title='Ripping disc')
+            self._show_progress_panel(title='Ripping Disc')
             self._flash_error()
             self._hide_progress_panel(delay_ms=8000)
             self._toast(toast, timeout=6)
@@ -656,7 +691,7 @@ class RipActionsMixin:
         detail = f'{n} file{"s" if n != 1 else ""} saved to {dest}'
         if ar_bits:
             detail = f'{detail} · {", ".join(ar_bits)}'
-        self.rip_title_label.set_label('Ripping disc')
+        self.rip_title_label.set_label('Ripping Disc')
         self.rip_status_label.set_label(detail)
         self._set_progress_fraction(1.0)
         self._flash_success()
@@ -715,7 +750,7 @@ class RipActionsMixin:
                     self._toast('Disc ejected')
                     self._last_tray_state = DriveTrayState.TRAY_OPEN
                     self._clear_disc_ui_for_empty(
-                        title='Tray open',
+                        title='Tray Open',
                         description=('Disc ejected. Close the tray or insert another CD.'),
                     )
                 else:

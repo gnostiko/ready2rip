@@ -755,9 +755,7 @@ class ExtractMixin:
                 # cannot drop the VERIFYING verify_result mid-rip.
                 done_verify = None
                 if ar_verifier is None:
-                    done_verify = local_verify_ok(
-                        track_no, message=f'Track {track_no} ripped OK'
-                    )
+                    done_verify = local_verify_ok(track_no, message=f'Track {track_no} ripped OK')
                 else:
                     for r in reversed(ar_results):
                         if int(r.track_number) == int(track_no):

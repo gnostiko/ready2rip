@@ -13,7 +13,7 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 
-from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ready2rip import config
 from ready2rip.accuraterip import AccurateRipConfidence
@@ -21,6 +21,7 @@ from ready2rip.artwork.fetch import (
     ArtworkImage,
     apply_artwork_to_picture,
     blank_cover_texture,
+    rescale_cover_paintable,
 )
 from ready2rip.disc.discid_util import DiscIdentifiers
 from ready2rip.disc.drive_info import DriveInfo
@@ -34,15 +35,6 @@ from ready2rip.metadata.album_edit import mark_album_edited
 from ready2rip.metadata.cache import MetadataCache
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.paths import (
-    DEFAULT_ALBUM_FOLDER_TEMPLATE,
-    DEFAULT_FILENAME_TEMPLATE,
-    FILENAME_SCHEMES,
-    FILENAME_TEMPLATE_HELP,
-    FOLDER_SCHEMES,
-    FOLDER_TEMPLATE_HELP,
-    NamingScheme,
-    scheme_index,
-    scheme_tooltip,
     track_meta_for,
 )
 from ready2rip.rip.engine import RipEngine, RipProgress
@@ -58,27 +50,42 @@ from ready2rip.settings import (
     OPUS_BITRATES,
     WAVPACK_LEVELS,
     SettingsStore,
+    also_encode_directory_subtitle,
     default_output_directory,
+    display_output_directory,
     normalize_aac_quality,
-    normalize_also_encode_folder,
     normalize_also_encode_format,
     normalize_mp3_quality,
     normalize_wavpack_level,
     opus_bitrate_label,
+    quality_row_title,
 )
 from ready2rip.tags.artists import ARTIST_STYLES, normalize_artists
+from ready2rip.ui.adaptive import (
+    COMPACT_CONDITION,
+    LAYOUT_NARROW,
+    LAYOUT_WIDE,
+    NARROW_CONDITION,
+    TIGHT_CONDITION,
+)
+from ready2rip.ui.cover_layout import (
+    cover_edge,
+    distribute_extra_height,
+    matched_cover_edge,
+)
+from ready2rip.ui.cover_menu import cover_menu_model
+from ready2rip.ui.toasts import make_toast
 from ready2rip.ui.window_drive import DriveMonitorMixin
 from ready2rip.ui.window_metadata import MetadataActionsMixin
 from ready2rip.ui.window_rip import RipActionsMixin
 from ready2rip.util import normalize_release_date, parse_disc_field, validate_device_path
-from ready2rip.window_styles import install_window_styles
+from ready2rip.window_styles import install_window_styles, progress_fill_rgb
 
 log = logging.getLogger(__name__)
 
 _WINDOW_UI = str(Path(__file__).with_name('window.ui'))
 
 # Settings header switcher → bottom bar below this dialog width.
-_SETTINGS_NARROW_BREAKPOINT = 'max-width: 550sp'
 
 _ADW_TEMPLATE_TYPES = (
     'ApplicationWindow',
@@ -130,14 +137,17 @@ class Ready2RipWindow(
     toolbar_view = Gtk.Template.Child()
     window_title = Gtk.Template.Child()
     menu_button = Gtk.Template.Child()
-    settings_button = Gtk.Template.Child()
     status_page = Gtk.Template.Child()
     stack = Gtk.Template.Child()
     track_edit_group = Gtk.Template.Child()
     album_edit_group = Gtk.Template.Child()
+    release_details_group = Gtk.Template.Child()
     rip_button = Gtk.Template.Child()
-    lookup_button = Gtk.Template.Child()
+    rip_button_stack = Gtk.Template.Child()
     eject_button = Gtk.Template.Child()
+    find_release_button = Gtk.Template.Child()
+    header_bar = Gtk.Template.Child()
+    content_box = Gtk.Template.Child()
     art_album_row = Gtk.Template.Child()
     art_group = Gtk.Template.Child()
     art_cover_row = Gtk.Template.Child()
@@ -146,21 +156,20 @@ class Ready2RipWindow(
     cover_picture = Gtk.Template.Child()
     cover_placeholder = Gtk.Template.Child()
     cover_hover = Gtk.Template.Child()
-    cover_actions = Gtk.Template.Child()
+    cover_menu_button = Gtk.Template.Child()
     cover_size_label = Gtk.Template.Child()
     cover_embed_lossy_label = Gtk.Template.Child()
     cover_embed_lossless_label = Gtk.Template.Child()
-    search_art_button = Gtk.Template.Child()
-    choose_art_button = Gtk.Template.Child()
-    clear_art_button = Gtk.Template.Child()
     rip_revealer = Gtk.Template.Child()
-    rip_banner = Gtk.Template.Child()
     rip_title_label = Gtk.Template.Child()
     rip_status_label = Gtk.Template.Child()
+    rip_progress_bar = Gtk.Template.Child()
 
-    _COVER_SIZE = 280
-    _COVER_SIZE_MIN = 200
-    _COVER_SIZE_MAX = 560
+    _COVER_SIZE = 280  # first paint only; real size from cover_edge()
+    _COVER_SETTLE_MS = 160  # quiet time after a resize before the sharp cover render
+    # HIG minimum window size (also required for Adw.Breakpoint).
+    _MIN_WIDTH = 360
+    _MIN_HEIGHT = 294
     _COVER_PLACEHOLDER_ICON_SIZE = 48
 
     def __init__(self, store: SettingsStore | None = None, **kwargs) -> None:
@@ -177,6 +186,9 @@ class Ready2RipWindow(
         self._track_artist_labels: dict[int, Gtk.Label] = {}
         self._track_composer_labels: dict[int, Gtk.Label] = {}
         self._track_status_labels: dict[int, Gtk.Image] = {}
+        self._track_lyrics_buttons: dict[int, Gtk.MenuButton] = {}
+        self._track_lyrics_extras_buttons: dict[int, Gtk.MenuButton] = {}
+        self._track_data_rows: dict[int, Gtk.ListBoxRow] = {}
         self._track_title_fields: dict[int, Gtk.Widget] = {}
         self._track_artist_fields: dict[int, Gtk.Widget] = {}
         self._track_composer_fields: dict[int, Gtk.Widget] = {}
@@ -185,25 +197,29 @@ class Ready2RipWindow(
         self._show_track_credits = False
         self._tracks_editing = False
         self._track_edit_button: Gtk.Button | None = None
-        self._track_artist_button: Gtk.Button | None = None
         self._track_select_all: Gtk.CheckButton | None = None
         self._syncing_select_all = False
-        self._naming_scheme_factories: list[Gtk.SignalListItemFactory] = []
-        # Last Custom templates (kept when switching to presets; restored on Custom).
-        self._custom_album_folder_template = ''
-        self._custom_filename_template = ''
         # Last lossy-encode custom root (cleared from the entry when leaving Custom).
         self._custom_also_directory = ''
         self._track_lead_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._track_extras_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._track_status_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._track_dur_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        self._track_lyrics_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        self._track_lyrics_header: Gtk.Widget | None = None
+        self._track_field_grids: list = []
+        self._track_header_fields = None
+        self._track_status_header: Gtk.Widget | None = None
+        self._track_compact = False
+        self._track_tight = False
+        self._active_size_classes: set[str] = set()
+        self._art_layout_view = None
         self._album_field_rows: list[Gtk.Widget] = []
         self._album_title_row: Adw.EntryRow | None = None
         self._album_artist_row: Adw.EntryRow | None = None
         self._album_date_row: Adw.EntryRow | None = None
         self._album_genre_row: Adw.EntryRow | None = None
-        self._album_style_row: Adw.EntryRow | None = None
+        self._release_details = None  # ui.release_details.ReleaseDetails
         self._album_disc_row: Adw.EntryRow | None = None
         self._track_credit_expanders: dict[int, Gtk.ToggleButton] = {}
         self._track_credit_revealers: dict[int, Gtk.Revealer] = {}
@@ -211,6 +227,11 @@ class Ready2RipWindow(
         self._drive_rows: list[Gtk.Widget] = []
         self._lookup_generation = 0
         self._looking_up = False
+        self._lookup_client = None
+        # Disc ID / TOC matches for the loaded disc (None = not looked up yet).
+        self._disc_release_candidates = None
+        self._find_release_dialog = None
+        self._release_picker = None  # ui.choose_release.ChooseReleaseDialog
         self._lookup_toast: Adw.Toast | None = None
         self._setup_dialog_open = False
         self._pending_rip_after_setup = False
@@ -219,7 +240,8 @@ class Ready2RipWindow(
         self._artwork_embed: ArtworkImage | None = None  # lossy embed size
         self._artwork_embed_lossless: ArtworkImage | None = None
         # Adwaita-muted RGB wash from cover for album-art progress fill.
-        self._banner_art_rgb: tuple[int, int, int] | None = None
+        # Cover's characteristic colour as OKLCH (None = system accent).
+        self._banner_seed: tuple[float, float, float] | None = None
         # Last AccurateRip results for this disc (persisted in metadata cache).
         self._accuraterip_results: list = []
         self._accuraterip_offset: int | None = None
@@ -262,11 +284,13 @@ class Ready2RipWindow(
         self._banner_provider = Gtk.CssProvider()
         self._flash_id: int | None = None
         self._cover_fit_id: int | None = None
-        self._cover_fit_force = False
-        self._cover_fit_retries = 0
+        self._cover_settle_id: int | None = None
+        self._cover_crisp_size: int | None = None
+        self._art_stacked = False
         self._drive_tray_row: Adw.ActionRow | None = None
         self.store = store if store is not None else SettingsStore()
         self._device = self.store.get().device
+        self._restore_window_state()
 
         self._settings_dialog: Adw.Dialog | None = None
         # Preferences pages: Ripping / Output / Metadata / Drive
@@ -274,19 +298,14 @@ class Ready2RipWindow(
         self.extras_group = Adw.PreferencesGroup(title='Extras')
         self.automation_group = Adw.PreferencesGroup(title='Automation')
         self.destination_group = Adw.PreferencesGroup(title='Destination')
-        # Back-compat alias used by older prefs helpers.
-        self.files_group = self.destination_group
-        self.primary_format_group = Adw.PreferencesGroup(title='Primary format')
-        self.encoding_group = self.primary_format_group
-        self.companion_encode_group = Adw.PreferencesGroup(title='Companion encode')
-        self.naming_group = Adw.PreferencesGroup(title='Naming')
-        self.maintenance_group = Adw.PreferencesGroup(title='Progress bar')
+        self.format_group = Adw.PreferencesGroup(title='Format')
+        self.folder_naming_group = Adw.PreferencesGroup(title='Album Folder')
+        self.filename_naming_group = Adw.PreferencesGroup(title='Track Filename')
         self.device_group = Adw.PreferencesGroup(title='Device')
         self.lookup_group = Adw.PreferencesGroup(title='Lookup')
         self.artwork_group = Adw.PreferencesGroup(title='Artwork')
-        self.loudness_group = Adw.PreferencesGroup(title='Loudness')
         self.lyrics_group = Adw.PreferencesGroup(title='Lyrics')
-        self.encode_tags_group = Adw.PreferencesGroup(title='Tags')
+        self.tags_group = Adw.PreferencesGroup(title='Tags')
         self.drive_group = Adw.PreferencesGroup(title='Drive')
         self._flac_levels = [level for level, _label in FLAC_LEVELS]
         self._wavpack_levels = [level for level, _label in WAVPACK_LEVELS]
@@ -300,13 +319,13 @@ class Ready2RipWindow(
 
         self._setup_window_actions()
         self._setup_header_icons()
-        self._setup_lookup_menu()
         self._setup_settings_dialog()
         self._setup_cover_widget()
         self._setup_progress_styles()
         self._build_options_rows()
         self._build_metadata_rows()
         self._build_album_edit_rows()
+        self._build_release_details()
         # Title the Tracks group early so the disc page is ready before a disc loads.
         self.track_edit_group.set_title('Tracks')
         self.connect('close-request', self._on_close_request)
@@ -349,6 +368,7 @@ class Ready2RipWindow(
             ('eject', self._on_eject_clicked),
             ('close', lambda *_: self.close()),
             ('preferences', self._on_preferences),
+            ('find-release', self._on_find_release),
         ):
             action = Gio.SimpleAction.new(name, None)
             action.connect('activate', handler)
@@ -360,22 +380,23 @@ class Ready2RipWindow(
         if hasattr(self.menu_button, 'set_primary'):
             self.menu_button.set_primary(True)
         self._set_action_enabled('rip', False)
+        self._set_action_enabled('find-release', False)
 
     def _setup_header_icons(self) -> None:
         """Resolve symbolic icons against the active theme (with fallbacks)."""
         display = self.get_display()
-        apply_icon(self.menu_button, 'help-about-symbolic', display=display)
-        apply_icon(self.settings_button, 'preferences-system-symbolic', display=display)
-        apply_icon(self.lookup_button, 'system-search-symbolic', display=display)
+        apply_icon(self.menu_button, 'open-menu-symbolic', display=display)
         apply_icon(self.eject_button, 'media-eject-symbolic', display=display)
-        apply_icon(self.search_art_button, 'system-search-symbolic', display=display)
-        apply_icon(self.choose_art_button, 'folder-symbolic', display=display)
-        apply_icon(self.clear_art_button, 'user-trash-symbolic', display=display)
+        apply_icon(self.find_release_button, 'system-search-symbolic', display=display)
         # Empty-state status page is text-only (no disc icon), same as tray-open.
         self.status_page.set_icon_name(None)
         apply_icon(self.cover_placeholder, 'folder-music-symbolic', display=display)
 
     def _on_close_request(self, *_args) -> bool:
+        self._save_window_state()
+        menu = getattr(self, '_cover_context_menu', None)
+        if menu is not None and menu.get_parent() is not None:
+            menu.unparent()
         if self._ripping and self._rip_engine is not None:
             self._rip_engine.cancel()
         if self._flash_id is not None:
@@ -387,7 +408,7 @@ class Ready2RipWindow(
         return False
 
     def _setup_settings_dialog(self) -> None:
-        """Settings dialog with header switcher (wide) or bottom bar (narrow)."""
+        """Preferences dialog: Ripping, Output, Metadata and Drive pages."""
         pages: list[tuple[str, str, tuple[Adw.PreferencesGroup, ...]]] = [
             (
                 'Ripping',
@@ -396,7 +417,6 @@ class Ready2RipWindow(
                     self.verify_group,
                     self.extras_group,
                     self.automation_group,
-                    self.maintenance_group,
                 ),
             ),
             (
@@ -404,9 +424,9 @@ class Ready2RipWindow(
                 'document-properties-symbolic',
                 (
                     self.destination_group,
-                    self.primary_format_group,
-                    self.companion_encode_group,
-                    self.naming_group,
+                    self.format_group,
+                    self.folder_naming_group,
+                    self.filename_naming_group,
                 ),
             ),
             (
@@ -415,9 +435,8 @@ class Ready2RipWindow(
                 (
                     self.lookup_group,
                     self.artwork_group,
-                    self.loudness_group,
                     self.lyrics_group,
-                    self.encode_tags_group,
+                    self.tags_group,
                 ),
             ),
             (
@@ -427,69 +446,19 @@ class Ready2RipWindow(
             ),
         ]
 
-        dialog = Adw.Dialog(title='Settings')
-        dialog.set_content_width(560)
+        # Adw.PreferencesDialog (libadwaita 1.5+): one page per tab with its own
+        # scrolling, a header view switcher that becomes a bottom bar when narrow,
+        # and search across every row title and subtitle.
+        dialog = Adw.PreferencesDialog()
+        dialog.set_title('Preferences')
+        dialog.set_search_enabled(True)
         dialog.set_content_height(700)
-        # libadwaita ≥ 1.9: breakpoints need GTK size requests (content-* alone
-        # is not enough and spams “does not have a minimum size”).
-        dialog.set_size_request(360, 320)
-
-        toolbar = Adw.ToolbarView()
-        header = Adw.HeaderBar()
-        stack = Adw.ViewStack()
-        stack.set_vexpand(True)
-        stack.set_hexpand(True)
-        if hasattr(stack, 'set_enable_transitions'):
-            stack.set_enable_transitions(True)
-
-        switcher = Adw.ViewSwitcher(stack=stack)
-        switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
-
-        # Wide: page switcher in the header. Narrow: “Settings” title + bottom bar.
-        title_stack = Gtk.Stack()
-        title_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        title_stack.add_named(switcher, 'switcher')
-        title_label = Gtk.Label(label='Settings')
-        title_label.add_css_class('title')
-        title_stack.add_named(title_label, 'title')
-        title_stack.set_visible_child_name('switcher')
-        header.set_title_widget(title_stack)
-        toolbar.add_top_bar(header)
-
         for title, icon, groups in pages:
             page = Adw.PreferencesPage(title=title, icon_name=icon)
+            page.set_name(title.lower())
             for group in groups:
                 page.add(group)
-            scrolled = Gtk.ScrolledWindow(
-                hscrollbar_policy=Gtk.PolicyType.NEVER,
-                vexpand=True,
-                hexpand=True,
-            )
-            scrolled.set_child(page)
-            stack.add_titled_with_icon(scrolled, title.lower(), title, icon)
-
-        toolbar.set_content(stack)
-
-        switcher_bar = Adw.ViewSwitcherBar(stack=stack)
-        switcher_bar.set_reveal(False)
-        toolbar.add_bottom_bar(switcher_bar)
-
-        # GNOME Settings–style: bottom switcher when the dialog is narrow.
-        if (
-            hasattr(dialog, 'add_breakpoint')
-            and hasattr(Adw, 'Breakpoint')
-            and hasattr(Adw, 'BreakpointCondition')
-        ):
-            try:
-                condition = Adw.BreakpointCondition.parse(_SETTINGS_NARROW_BREAKPOINT)
-                breakpoint = Adw.Breakpoint.new(condition)
-                breakpoint.add_setter(title_stack, 'visible-child-name', 'title')
-                breakpoint.add_setter(switcher_bar, 'reveal', True)
-                dialog.add_breakpoint(breakpoint)
-            except Exception:
-                log.debug('Settings narrow breakpoint unavailable', exc_info=True)
-
-        dialog.set_child(toolbar)
+            dialog.add(page)
         self._settings_dialog = dialog
 
     def _on_preferences(self, *_args) -> None:
@@ -508,6 +477,9 @@ class Ready2RipWindow(
         self.cover_frame.set_hexpand(False)
         self.cover_frame.set_vexpand(False)
         self.cover_frame.set_halign(Gtk.Align.CENTER)
+        # Rounded .card corners must clip the artwork too (GTK clips children to
+        # the rounded border box when overflow is hidden).
+        self.cover_frame.set_overflow(Gtk.Overflow.HIDDEN)
         self._apply_cover_display_size(self._COVER_SIZE)
 
         self.cover_picture.set_content_fit(Gtk.ContentFit.FILL)
@@ -516,36 +488,117 @@ class Ready2RipWindow(
 
         self._cover_pointer_inside = False
         self._set_cover_actions_visible(False)
-        for button, label in (
-            (self.search_art_button, 'Search for artwork'),
-            (self.choose_art_button, 'Choose an image file'),
-            (self.clear_art_button, 'Remove artwork'),
-        ):
-            button.set_focusable(True)
-            button.update_property(
-                [Gtk.AccessibleProperty.LABEL],
-                [label],
-            )
-            focus = Gtk.EventControllerFocus()
-            focus.connect('enter', self._on_cover_focus_enter)
-            focus.connect('leave', self._on_cover_focus_leave)
-            button.add_controller(focus)
+        self._setup_cover_menu()
         self._show_placeholder_cover()
         self._sync_cover_action_sensitivity()
 
+        # The size/embed captions are extra information, so hovering may reveal
+        # them; every action lives in the always-visible Edit Cover menu.
         motion = Gtk.EventControllerMotion()
         motion.connect('enter', self._on_cover_pointer_enter)
         motion.connect('leave', self._on_cover_pointer_leave)
         self.cover_frame.add_controller(motion)
+        focus = Gtk.EventControllerFocus()
+        focus.connect('enter', self._on_cover_focus_enter)
+        focus.connect('leave', self._on_cover_focus_leave)
+        self.cover_frame.add_controller(focus)
 
-        self._attach_art_album_grid()
-        # GTK4 does not emit notify::width/height on allocate — rely on map,
-        # stack page changes, and retries until the Album list is measured.
+        self._setup_art_breakpoint()
+        # Re-fit when the window is resized, (un)maximized, or the disc page is
+        # shown; wide layout matches the Album list height (see _cover_edge_for_window).
+        for prop in ('default-width', 'default-height', 'maximized', 'fullscreened'):
+            self.connect(f'notify::{prop}', self._on_art_album_geometry)
         self.album_edit_group.connect('map', self._on_art_album_geometry)
+        # Text scale changes the Album row heights, so the cover re-fits too.
+        Gtk.Settings.get_default().connect('notify::gtk-xft-dpi', self._on_art_album_geometry)
         self.stack.connect('notify::visible-child', self._on_stack_visible_child)
 
-    def _attach_art_album_grid(self) -> None:
-        """Place Artwork beside Album; cover square matches Album list height."""
+    def _setup_art_breakpoint(self) -> None:
+        """Wide / narrow / compact / tight size classes via Adw.Breakpoint (libadwaita ≥ 1.4).
+
+        HIG "Scaling & Adaptiveness": support down to 360×294 and switch layouts
+        with breakpoints. Breakpoints need an explicit minimum size request.
+        """
+        self.set_size_request(self._MIN_WIDTH, self._MIN_HEIGHT)
+        self._track_compact = False
+        self._track_tight = False
+        self._active_size_classes = set()
+        self._art_layout_view = self._build_art_layout_view()
+        if not (hasattr(self, 'add_breakpoint') and hasattr(Adw, 'Breakpoint')):
+            return
+        for name, condition_text in (
+            ('narrow', NARROW_CONDITION),
+            ('compact', COMPACT_CONDITION),
+            ('tight', TIGHT_CONDITION),
+        ):
+            compact = name != 'narrow'
+            try:
+                condition = Adw.BreakpointCondition.parse(condition_text)
+            except Exception:
+                log.debug('Main window breakpoint unavailable', exc_info=True)
+                return
+            breakpoint = Adw.Breakpoint.new(condition)
+            view = self._art_layout_view
+            if view is not None:
+                # Declarative: the breakpoint setter swaps the AdwMultiLayoutView layout.
+                breakpoint.add_setter(view, 'layout-name', LAYOUT_NARROW)
+            if compact and self.header_bar.find_property('show-title') is not None:
+                # 360 px: the title would push the window controls off-screen.
+                breakpoint.add_setter(self.header_bar, 'show-title', False)
+            if compact:
+                # Eject and Find Release stay on the menu (Ctrl+E / Ctrl+F);
+                # hiding them frees room at 360 px when window controls show.
+                breakpoint.add_setter(self.eject_button, 'visible', False)
+                breakpoint.add_setter(self.find_release_button, 'visible', False)
+            breakpoint.connect('apply', self._on_size_class_changed, True, name)
+            breakpoint.connect('unapply', self._on_size_class_changed, False, name)
+            self.add_breakpoint(breakpoint)
+
+    def _build_art_layout_view(self):
+        """Artwork + Album in an AdwMultiLayoutView (libadwaita ≥ 1.6), else None.
+
+        Two layouts share the same children through slots: *wide* puts Artwork
+        beside Album, *narrow* stacks it centered above. 18 px is the Adwaita
+        spacing between adjacent groups.
+        """
+        if not hasattr(Adw, 'MultiLayoutView'):
+            self._attach_art_album_grid(stacked=False)
+            return None
+        grid = self.art_album_row
+        for child in (self.art_group, self.album_edit_group):
+            if child.get_parent() is grid:
+                grid.remove(child)
+        view = Adw.MultiLayoutView()
+        view.set_hexpand(True)
+        for name, orientation in (
+            (LAYOUT_WIDE, Gtk.Orientation.HORIZONTAL),
+            (LAYOUT_NARROW, Gtk.Orientation.VERTICAL),
+        ):
+            box = Gtk.Box(orientation=orientation, spacing=18)
+            box.set_valign(Gtk.Align.START)
+            for slot_id in ('art', 'album'):
+                slot = Adw.LayoutSlot.new(slot_id)
+                if slot_id == 'album':
+                    slot.set_hexpand(True)
+                box.append(slot)
+            layout = Adw.Layout.new(box)
+            layout.set_name(name)
+            view.add_layout(layout)
+        self.art_group.set_hexpand(False)
+        self.art_group.set_halign(Gtk.Align.START)
+        self.art_group.set_valign(Gtk.Align.START)
+        self.album_edit_group.set_hexpand(True)
+        self.album_edit_group.set_halign(Gtk.Align.FILL)
+        view.set_child('art', self.art_group)
+        view.set_child('album', self.album_edit_group)
+        view.set_layout_name(LAYOUT_WIDE)
+        view.connect('notify::layout-name', self._on_art_layout_changed)
+        grid.attach(view, 0, 0, 1, 1)
+        return view
+
+    def _attach_art_album_grid(self, *, stacked: bool = False) -> None:
+        """Artwork beside Album (wide) or centered above it (narrow)."""
+        self._art_stacked = stacked
         grid = self.art_album_row
         art = self.art_group
         album = self.album_edit_group
@@ -558,123 +611,146 @@ class Ready2RipWindow(
         grid.set_column_homogeneous(False)
         grid.set_column_spacing(18)
         art.set_hexpand(False)
-        art.set_halign(Gtk.Align.START)
+        art.set_halign(Gtk.Align.CENTER if stacked else Gtk.Align.START)
         album.set_hexpand(True)
         album.set_halign(Gtk.Align.FILL)
+        grid.set_row_spacing(18 if stacked else 0)
         grid.attach(art, 0, 0, 1, 1)
-        grid.attach(album, 1, 0, 1, 1)
+        if stacked:
+            grid.attach(album, 0, 1, 1, 1)
+        else:
+            grid.attach(album, 1, 0, 1, 1)
+        self._on_art_album_geometry(force=True)
+
+    def _on_art_layout_changed(self, view, *_args) -> None:
+        self._art_stacked = view.get_layout_name() == LAYOUT_NARROW
+        # Centered above Album when stacked; flush with Album when side by side.
+        self.art_group.set_halign(Gtk.Align.CENTER if self._art_stacked else Gtk.Align.START)
+        self._on_art_album_geometry(force=True)
+
+    def _on_size_class_changed(self, _bp, applied: bool, name: str) -> None:
+        # Keyed by breakpoint, so the result does not depend on whether the old
+        # class unapplies before the new one applies.
+        if applied:
+            self._active_size_classes.add(name)
+        else:
+            self._active_size_classes.discard(name)
+        if self._art_layout_view is None:
+            # libadwaita 1.4–1.5: no MultiLayoutView, re-attach grid cells.
+            self._attach_art_album_grid(stacked=bool(self._active_size_classes))
+        compact = bool({'compact', 'tight'} & self._active_size_classes)
+        tight = 'tight' in self._active_size_classes
+        if compact != self._track_compact or tight != self._track_tight:
+            self._track_compact = compact
+            self._track_tight = tight
+            self._apply_track_layout()
+
+    def _apply_track_layout(self) -> None:
+        """Track columns follow width and content (see ui/adaptive.py)."""
+        from ready2rip.ui.album_edit import apply_track_column_layout
+
+        apply_track_column_layout(self)
 
     def _on_stack_visible_child(self, *_args) -> None:
         if self.stack.get_visible_child_name() == 'disc':
             self._on_art_album_geometry(force=True)
 
     def _on_art_album_geometry(self, *_args, force: bool = False) -> None:
-        if force:
-            self._cover_fit_force = True
-            self._cover_fit_retries = 0
+        """Coalesce re-fits; run after GTK has allocated the new size.
+
+        While the window is being dragged this fires for every size change, so
+        it only schedules work: a quick layout fit every 32 ms, and one crisp
+        cover render once the size has been still for ``_COVER_SETTLE_MS``.
+        """
+        if self._cover_settle_id is not None:
+            GLib.source_remove(self._cover_settle_id)
+        self._cover_settle_id = GLib.timeout_add(self._COVER_SETTLE_MS, self._run_settled_cover_fit)
         if self._cover_fit_id is not None:
             return
         self._cover_fit_id = GLib.timeout_add(32, self._run_fit_cover)
 
     def _run_fit_cover(self) -> bool:
+        """Mid-resize: resize the cover slot; reuse the current texture (GPU-scaled)."""
         self._cover_fit_id = None
-        force = bool(getattr(self, '_cover_fit_force', False))
-        self._cover_fit_force = False
-        self._fit_cover_to_column(force=force)
+        self._fit_cover_to_column(crisp=False)
         return GLib.SOURCE_REMOVE
 
-    @staticmethod
-    def _preferences_listbox(group: Adw.PreferencesGroup) -> Gtk.ListBox | None:
-        """Return the boxed-list inside an AdwPreferencesGroup."""
-        outer = group.get_first_child()
-        if outer is None:
-            return None
-        header = outer.get_first_child()
-        content = header.get_next_sibling() if header is not None else None
-        if content is None:
-            return None
-        listbox = content.get_first_child()
-        return listbox if isinstance(listbox, Gtk.ListBox) else None
+    def _run_settled_cover_fit(self) -> bool:
+        """Resize finished: render the cover once, sharp, at its final size."""
+        self._cover_settle_id = None
+        self._fit_cover_to_column(crisp=True)
+        return GLib.SOURCE_REMOVE
 
-    # Adwaita EntryRow header band (~50px) + boxed-list separators (~6px).
-    _ALBUM_ROW_HEIGHT_ESTIMATE = 50
-    _ALBUM_LIST_SEPARATOR_ESTIMATE = 6
-    _COVER_FIT_MAX_RETRIES = 24
+    def _cover_edge_for_window(self) -> int:
+        """Square cover edge (public GTK API only).
 
-    def _album_fields_height(self) -> tuple[int, bool]:
-        """Return ``(height_px, measured)`` for the Album boxed list.
-
-        *measured* is True only when the listbox (or every visible row) has a
-        real allocation. Estimates are fine for a first paint but must not stop
-        retries — boxed-list separators make ``n * 50`` short of the true height,
-        and GTK4 does not notify ``height`` on allocate.
+        Wide: the cover matches the Album list, whose natural height (stock
+        Adwaita rows) is the floor; extra room grows the cover and the rows share
+        it evenly, so the card and the boxed list have the same top and bottom.
+        Stacked: from the content width and visible height as before.
         """
-        listbox = self._preferences_listbox(self.album_edit_group)
-        if listbox is not None:
-            h = listbox.get_height()
-            if h > 0:
-                return h, True
-        visible_rows = [row for row in self._album_field_rows if row.get_visible()]
-        n = len(visible_rows)
-        if n == 0:
-            return 0, False
-        total = 0
-        measured = 0
-        for row in visible_rows:
-            h = row.get_height()
-            if h > 0:
-                total += h
-                measured += 1
-        if measured == n:
-            # Row heights omit list separators; prefer listbox when possible.
-            # If the listbox is still 0, approximate separators.
-            sep = self._ALBUM_LIST_SEPARATOR_ESTIMATE * max(0, n - 1)
-            return total + sep, False
-        if measured > 0:
-            avg = total / measured
-            sep = self._ALBUM_LIST_SEPARATOR_ESTIMATE * max(0, n - 1)
-            return round(avg * n) + sep, False
-        sep = self._ALBUM_LIST_SEPARATOR_ESTIMATE * max(0, n - 1)
-        return n * self._ALBUM_ROW_HEIGHT_ESTIMATE + sep, False
+        content_w = self.content_box.get_width()
+        if content_w <= 0:
+            default_w, _h = self.get_default_size()
+            content_w = max(0, min(self.get_width() or default_w, 920) - 24)
+        win_h = self.get_height() or self.get_default_size()[1]
+        header_h = self.header_bar.get_height() or 47
+        visible_h = max(0, win_h - header_h)
+        rows = self._visible_album_rows()
+        for row in rows:
+            row.set_size_request(-1, -1)
+        if self._art_stacked or not rows:
+            return cover_edge(content_w, visible_h, stacked=self._art_stacked)
+        bases = [max(0, row.measure(Gtk.Orientation.VERTICAL, -1)[1]) for row in rows]
+        listbox = rows[0].get_parent()
+        list_h = listbox.measure(Gtk.Orientation.VERTICAL, -1)[1] if listbox else sum(bases)
+        edge = matched_cover_edge(list_h, content_w, visible_h)
+        for row, height in zip(rows, distribute_extra_height(bases, edge - list_h), strict=True):
+            if height != row.measure(Gtk.Orientation.VERTICAL, -1)[1]:
+                row.set_size_request(-1, height)
+        return edge
 
-    def _cover_size_for_row(self) -> tuple[int | None, bool]:
-        """Square edge clamped to cover limits; second value is *measured*."""
-        fields_h, measured = self._album_fields_height()
-        if fields_h <= 0:
-            return None, False
-        size = max(self._COVER_SIZE_MIN, min(self._COVER_SIZE_MAX, fields_h))
-        return size, measured
+    def _visible_album_rows(self) -> list[Gtk.Widget]:
+        return [row for row in getattr(self, '_album_field_rows', []) if row.get_visible()]
 
-    def _schedule_cover_fit_retry(self) -> None:
-        """Retry fit until Album list height is measured (map / page switch)."""
-        retries = int(getattr(self, '_cover_fit_retries', 0))
-        if retries >= self._COVER_FIT_MAX_RETRIES:
-            self._cover_fit_retries = 0
-            return
-        self._cover_fit_retries = retries + 1
-        self._cover_fit_force = True
-        if self._cover_fit_id is not None:
-            return
-        self._cover_fit_id = GLib.timeout_add(50, self._run_fit_cover)
+    def _fit_cover_to_column(self, *, force: bool = False, crisp: bool = True) -> None:
+        """Apply the cover size (wide: matched to the Album list height).
 
-    def _fit_cover_to_column(self, *, force: bool = False) -> None:
-        """Keep the cover square equal to the Album fields list height."""
-        size, measured = self._cover_size_for_row()
-        if size is None:
-            self._schedule_cover_fit_retry()
-            return
+        *crisp* False (mid-resize) keeps the current texture and lets the GPU
+        scale it; True builds (or reuses from the cache) the exact-size one.
+        """
+        size = self._cover_edge_for_window()
         prev = getattr(self, '_cover_display_size', None)
-        if size != prev or force:
-            self._apply_cover_display_size(size)
-            if self._artwork is not None:
-                apply_artwork_to_picture(self.cover_picture, self._artwork, edge=size)
-            else:
-                self._apply_blank_cover_paintable(size)
-        if not measured:
-            # Estimate (or partial row measure) — keep polling for real allocation.
-            self._schedule_cover_fit_retry()
+        if size == prev and not force and (not crisp or self._cover_crisp_size == size):
             return
-        self._cover_fit_retries = 0
+        self._apply_cover_display_size(size)
+        if not crisp and rescale_cover_paintable(self.cover_picture, size):
+            self._cover_crisp_size = None
+            return
+        if self._artwork is not None:
+            apply_artwork_to_picture(self.cover_picture, self._artwork, edge=size)
+        else:
+            self._apply_blank_cover_paintable(size)
+        self._cover_crisp_size = size
+
+    def _restore_window_state(self) -> None:
+        """GNOME pattern: restore last size / maximized state before first map."""
+        try:
+            width, height, maximized = self.store.load_window_state()
+        except Exception:
+            return
+        if width > 0 and height > 0:
+            self.set_default_size(max(width, self._MIN_WIDTH), max(height, self._MIN_HEIGHT))
+        if maximized:
+            self.maximize()
+
+    def _save_window_state(self) -> None:
+        # get_default_size() is the unmaximized size, which is what we restore.
+        width, height = self.get_default_size()
+        try:
+            self.store.save_window_state(width, height, self.is_maximized())
+        except Exception:
+            log.debug('Could not save window state', exc_info=True)
 
     def _apply_cover_display_size(self, size: int) -> None:
         self._cover_display_size = size
@@ -703,18 +779,23 @@ class Ready2RipWindow(
         self.cover_picture.set_content_fit(Gtk.ContentFit.FILL)
 
     def _setup_progress_styles(self) -> None:
-        """Install cover / track / progress CSS and wire the rip banner fill."""
+        """Install cover / track / progress CSS and wire the rip progress bar."""
         install_window_styles(self.get_display())
         self.flash_veil.set_halign(Gtk.Align.FILL)
         self.flash_veil.set_valign(Gtk.Align.FILL)
         self.flash_veil.set_hexpand(True)
         self.flash_veil.set_vexpand(True)
-        self.rip_banner.get_style_context().add_provider(
+        # Album-art progress colour: one display-level provider, reloaded only
+        # when the colour changes (GtkStyleContext is deprecated since GTK 4.10).
+        Gtk.StyleContext.add_provider_for_display(
+            self.get_display(),
             self._banner_provider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 20,
         )
         try:
-            Adw.StyleManager.get_default().connect('notify::dark', self._on_color_scheme_changed)
+            style_manager = Adw.StyleManager.get_default()
+            style_manager.connect('notify::dark', self._on_color_scheme_changed)
+            style_manager.connect('notify::high-contrast', self._on_color_scheme_changed)
         except Exception:
             pass
         self._apply_banner_fill()
@@ -725,30 +806,67 @@ class Ready2RipWindow(
         self._banner_css_frac = -1.0
         self._apply_banner_fill()
 
-    def _set_cover_actions_visible(self, visible: bool) -> None:
-        opacity = 1.0 if visible else 0.0
-        self.cover_hover.set_opacity(opacity)
-        self.cover_actions.set_opacity(opacity)
-        for button in (
-            self.search_art_button,
-            self.choose_art_button,
-            self.clear_art_button,
+    def _setup_cover_menu(self) -> None:
+        """Edit Cover menu: osd corner button plus right-click / long-press.
+
+        HIG: actions must not depend on hover (touch has none). One Gio.Menu
+        backs both the button and the context popover; the window actions keep
+        sensitivity in one place.
+        """
+        for name, handler in (
+            ('cover-search', self._on_search_art_clicked),
+            ('cover-choose', self._on_choose_art_clicked),
+            ('cover-remove', self._on_clear_art_clicked),
         ):
-            button.set_opacity(opacity)
+            action = Gio.SimpleAction.new(name, None)
+            action.connect('activate', handler)
+            self.add_action(action)
+        menu = cover_menu_model()
+        apply_icon(self.cover_menu_button, 'document-edit-symbolic', display=self.get_display())
+        self.cover_menu_button.set_menu_model(menu)
+
+        self._cover_context_menu = Gtk.PopoverMenu.new_from_model(menu)
+        self._cover_context_menu.set_has_arrow(False)
+        self._cover_context_menu.set_halign(Gtk.Align.START)
+        self._cover_context_menu.set_parent(self.cover_frame)
+        click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
+        click.connect('pressed', self._on_cover_context_pressed)
+        self.cover_frame.add_controller(click)
+        long_press = Gtk.GestureLongPress()
+        long_press.set_touch_only(True)
+        long_press.connect('pressed', self._on_cover_context_pressed)
+        self.cover_frame.add_controller(long_press)
+        # Shift+F10 / Menu key open the same menu when the button has focus.
+        self.cover_menu_button.update_property(
+            [Gtk.AccessibleProperty.DESCRIPTION],
+            ['Search online, choose a file, or remove the cover'],
+        )
+
+    def _on_cover_context_pressed(self, gesture, *args) -> None:
+        x, y = (args[-2], args[-1]) if len(args) >= 2 else (0.0, 0.0)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        self._cover_context_menu.set_pointing_to(rect)
+        self._cover_context_menu.popup()
+        if isinstance(gesture, Gtk.GestureSingle):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    def _set_cover_actions_enabled(self, enabled: bool) -> None:
+        """Search/Choose follow *enabled*; Remove also needs artwork."""
+        self._set_action_enabled('cover-search', enabled)
+        self._set_action_enabled('cover-choose', enabled)
+        self._set_action_enabled('cover-remove', enabled and self._artwork is not None)
+
+    def _set_cover_actions_visible(self, visible: bool) -> None:
+        # Only the informational captions fade in; actions are always visible.
+        self.cover_hover.set_opacity(1.0 if visible else 0.0)
         if visible:
             self._update_cover_size_label()
 
     def _cover_actions_should_show(self) -> bool:
         if getattr(self, '_cover_pointer_inside', False):
             return True
-        for button in (
-            self.search_art_button,
-            self.choose_art_button,
-            self.clear_art_button,
-        ):
-            if button.has_focus():
-                return True
-        return False
+        return bool(self.cover_menu_button.get_active() or self.cover_menu_button.has_focus())
 
     def _refresh_cover_actions_visibility(self) -> None:
         self._set_cover_actions_visible(self._cover_actions_should_show())
@@ -769,7 +887,7 @@ class Ready2RipWindow(
         GLib.idle_add(self._refresh_cover_actions_visibility)
 
     def _sync_cover_action_sensitivity(self) -> None:
-        self.clear_art_button.set_sensitive(self._artwork is not None)
+        self._set_action_enabled('cover-remove', self._artwork is not None and not self._ripping)
 
     def _set_cover_frame_empty(self, empty: bool) -> None:
         if empty:
@@ -803,7 +921,7 @@ class Ready2RipWindow(
             return
 
         self.cover_size_label.set_text(f'{art.width}×{art.height}')
-        self.cover_size_label.set_tooltip_text('Source artwork size')
+        self.cover_size_label.set_tooltip_text('Original cover size')
         self.cover_size_label.set_visible(True)
 
         settings = self.store.get()
@@ -814,9 +932,9 @@ class Ready2RipWindow(
 
         if settings.embed_artwork and self._artwork_embed is not None:
             emb = self._artwork_embed
-            self.cover_embed_lossy_label.set_text(f'Lossy {emb.width}×{emb.height}')
+            self.cover_embed_lossy_label.set_text(f'Additional Format {emb.width}×{emb.height}')
             self.cover_embed_lossy_label.set_tooltip_text(
-                f'Lossy embed size ({emb.width}×{emb.height})'
+                'Cover size embedded in the Additional Format'
             )
             self.cover_embed_lossy_label.set_visible(True)
         else:
@@ -825,9 +943,9 @@ class Ready2RipWindow(
 
         if settings.embed_artwork_lossless and self._artwork_embed_lossless is not None:
             emb_l = self._artwork_embed_lossless
-            self.cover_embed_lossless_label.set_text(f'Lossless {emb_l.width}×{emb_l.height}')
+            self.cover_embed_lossless_label.set_text(f'Main Format {emb_l.width}×{emb_l.height}')
             self.cover_embed_lossless_label.set_tooltip_text(
-                f'Lossless embed size ({emb_l.width}×{emb_l.height})'
+                'Cover size embedded in the Main Format'
             )
             self.cover_embed_lossless_label.set_visible(True)
         else:
@@ -839,8 +957,8 @@ class Ready2RipWindow(
     def _build_calibration_row(self) -> None:
         """Detect row on the Drive page; Sample offset nests inside the expander."""
         settings = self.store.get()
-        self._setup_row = Adw.ExpanderRow(title='Detect sample offset')
-        self._setup_row.set_tooltip_text("Measure this drive's AccurateRip sample offset")
+        self._setup_row = Adw.ExpanderRow(title='Detect Sample Offset')
+        self._setup_row.set_tooltip_text('Measure this drive’s AccurateRip sample offset')
 
         # Status checkmark when calibrated (GNOME: symbolic + success).
         self._setup_ok_icon = Gtk.Image()
@@ -851,7 +969,7 @@ class Ready2RipWindow(
         self._setup_row.add_suffix(self._setup_ok_icon)
 
         # Action: text button, or compact grey optical icon when complete.
-        self._setup_btn = Gtk.Button(label='Detect')
+        self._setup_btn = Gtk.Button(label='Detect…')
         self._setup_btn.set_valign(Gtk.Align.CENTER)
         self._setup_btn.connect('clicked', self.present_drive_setup)
         self._setup_row.add_suffix(self._setup_btn)
@@ -862,7 +980,7 @@ class Ready2RipWindow(
             else 'Not calibrated yet'
         )
         self._offset_row = Adw.SpinRow(
-            title='Sample offset',
+            title='Sample Offset',
             adjustment=Gtk.Adjustment(
                 value=settings.drive_sample_offset,
                 lower=-2000,
@@ -892,7 +1010,7 @@ class Ready2RipWindow(
         if done:
             device = settings.drive_offset_device or settings.device or 'this drive'
             offset = settings.drive_sample_offset
-            row.set_title('Sample offset detected')
+            row.set_title('Sample Offset Detected')
             row.set_subtitle(f'{offset:+d} samples')
             row.set_tooltip_text(f'{offset:+d} samples · {device}')
             self._setup_ok_icon.set_visible(True)
@@ -900,17 +1018,17 @@ class Ready2RipWindow(
             btn.add_css_class('flat')
             btn.add_css_class('circular')
             btn.add_css_class('ready2rip-setup-icon')
-            btn.set_tooltip_text('Detect sample offset again')
+            btn.set_tooltip_text('Detect the sample offset again')
             self._offset_row.set_tooltip_text(f'Configured for {device}')
         else:
-            row.set_title('Detect sample offset')
+            row.set_title('Detect Sample Offset')
             row.set_subtitle('')
-            row.set_tooltip_text("Measure this drive's AccurateRip sample offset")
+            row.set_tooltip_text('Measure this drive’s AccurateRip sample offset')
             self._setup_ok_icon.set_visible(False)
             btn.set_icon_name('')
-            btn.set_label('Detect')
+            btn.set_label('Detect…')
             btn.add_css_class('suggested-action')
-            btn.set_tooltip_text('Detect sample offset for this drive')
+            btn.set_tooltip_text('Detect the sample offset for this drive')
             self._offset_row.set_tooltip_text('Not calibrated yet')
 
     @staticmethod
@@ -944,12 +1062,13 @@ class Ready2RipWindow(
         self,
         *,
         title: str,
-        tooltip: str,
         active: bool,
         handler,
+        tooltip: str = '',
     ) -> Adw.SwitchRow:
         row = Adw.SwitchRow(title=title, active=active)
-        row.set_tooltip_text(tooltip)
+        if tooltip:
+            row.set_tooltip_text(tooltip)
         row.connect('notify::active', handler)
         return row
 
@@ -957,12 +1076,16 @@ class Ready2RipWindow(
         self,
         *,
         title: str,
-        tooltip: str,
         enabled: bool,
         handler,
+        tooltip: str = '',
+        subtitle: str = '',
     ) -> Adw.ExpanderRow:
         row = Adw.ExpanderRow(title=title)
-        row.set_tooltip_text(tooltip)
+        if subtitle:
+            row.set_subtitle(subtitle)
+        if tooltip:
+            row.set_tooltip_text(tooltip)
         row.set_show_enable_switch(True)
         self._set_feature_expander(row, enabled)
         row.connect('notify::enable-expansion', handler)
@@ -999,17 +1122,6 @@ class Ready2RipWindow(
         from ready2rip.ui.prefs_drive import build_drive_settings
 
         build_drive_settings(self, settings)
-
-    def _set_overread_status(self, label: str, *, detail: str = '') -> None:
-        """Update Drive → Overread row (main thread). Prefer ``_update_overread_row``."""
-        row = getattr(self, '_overread_row', None)
-        if row is None:
-            return
-        text = (label or 'Unknown').strip() or 'Unknown'
-        if detail:
-            row.set_subtitle(f'{text} · {detail}')
-        else:
-            row.set_subtitle(text)
 
     def _update_overread_row(self) -> None:
         """Refresh Drive → Overread from stored probe + current sample offset."""
@@ -1086,7 +1198,7 @@ class Ready2RipWindow(
         build_ripping_settings(self, settings)
 
     def _build_metadata_rows(self) -> None:
-        """Build Metadata page: Lookup, Artwork, Loudness, Lyrics, Encode tags."""
+        """Build Metadata page: Lookup, Artwork, Lyrics, Tags."""
         from ready2rip.ui.prefs_metadata import build_metadata_rows
 
         build_metadata_rows(self, self.store.get())
@@ -1168,6 +1280,7 @@ class Ready2RipWindow(
             return
         row.set_visible(True)
         row.set_sensitive(True)
+        row.set_title(quality_row_title(fmt))
         row.set_subtitle('')
         current_kind = getattr(self, kind_attr)
         labels, selected = self._quality_model_for(fmt)
@@ -1202,12 +1315,9 @@ class Ready2RipWindow(
             else 'format_subdir'
         )
         show_also_dir = also_on and folder_id == 'custom_folder'
-        # Keep the custom-folder row in layout; dim unless Location is Custom.
-        # EntryRow has no subtitle — use tooltip for the dimmed hint.
+        # Progressive disclosure: the folder chooser is only for Custom Folder.
+        self._also_directory_row.set_visible(show_also_dir)
         self._also_directory_row.set_sensitive(show_also_dir)
-        self._also_directory_row.set_tooltip_text(
-            'Output root for the lossy encode' if show_also_dir else ''
-        )
         if also_on:
             self._fill_quality_combo(
                 self._also_quality_row,
@@ -1219,7 +1329,7 @@ class Ready2RipWindow(
             self._also_quality_row.set_sensitive(True)
             self._also_folder_row.set_sensitive(True)
         self._also_format_row.set_subtitle('')
-        # Copy Image disables Also encode (engine skips companions).
+        # Copy Image disables Additional Format (engine skips companions).
         self._sync_copy_image_ui()
 
     def _apply_quality_selection(self, fmt: str, index: int) -> None:
@@ -1261,21 +1371,42 @@ class Ready2RipWindow(
 
         dialog.select_folder(self, None, on_done)
 
-    def _on_output_changed(self, row: Adw.EntryRow) -> None:
-        text = row.get_text().strip()
-        if not text:
-            text = default_output_directory()
-            row.set_text(text)
-        self.store.update(output_directory=text)
+    def _refresh_output_row(self) -> None:
+        """Show the effective output folder; reset only offered for a custom one."""
+        row = getattr(self, '_output_row', None)
+        if row is None:
+            return
+        settings = self.store.get()
+        path = str(settings.resolved_output_directory())
+        is_default = self.store.output_directory_is_default()
+        label = display_output_directory(path)
+        if is_default:
+            row.set_subtitle(f'Music folder · {label}' if label else 'Music folder')
+        else:
+            row.set_subtitle(label)
+        row.set_tooltip_text(path)
+        reset = getattr(self, '_output_reset_button', None)
+        if reset is not None:
+            reset.set_visible(not is_default)
+
+    def _on_reset_output_folder(self, *_args) -> None:
+        # Empty = follow the XDG Music folder (resolved at rip time).
+        self.store.update(output_directory='')
+        self._refresh_output_row()
+        self._refresh_also_directory_row()
 
     def _on_choose_output_folder(self, *_args) -> None:
-        current = self._output_row.get_text().strip() or default_output_directory()
+        current = str(self.store.get().resolved_output_directory())
 
         def on_path(path: str) -> None:
-            self._output_row.set_text(path)
-            self.store.update(output_directory=path)
+            # Picking the Music folder itself means "default", not a pinned path.
+            value = '' if path.rstrip('/') == default_output_directory().rstrip('/') else path
+            self.store.update(output_directory=value)
+            self._refresh_output_row()
+            # The lossy row shows the output folder when it follows it.
+            self._refresh_also_directory_row()
 
-        self._choose_folder('Output folder', current, on_path)
+        self._choose_folder('Output Folder', current, on_path)
 
     def _on_device_path_changed(self, row: Adw.EntryRow) -> None:
         text = row.get_text().strip() or '/dev/sr0'
@@ -1293,252 +1424,16 @@ class Ready2RipWindow(
         # Full TOC probe off the UI thread when the user changes the device path.
         self._refresh_disc(from_monitor=False)
 
-    def _bind_naming_scheme_combo(
-        self,
-        row: Adw.ComboRow,
-        schemes: tuple[NamingScheme, ...],
-        current_template: str,
-        *,
-        entry: Adw.EntryRow,
-        custom_attr: str,
-        default_template: str,
-    ) -> None:
-        """Wire the scheme dropdown (default display) and popup hover hints."""
-        row.set_model(Gtk.StringList.new([s.label for s in schemes]))
-        # Keep the default factory so the chosen preset label shows in the row.
-        # list_factory only customizes popup items (tooltips).
-        list_factory = Gtk.SignalListItemFactory()
-
-        def on_setup(_factory: Gtk.SignalListItemFactory, list_item: Gtk.ListItem) -> None:
-            label = Gtk.Label(xalign=0.0)
-            label.set_ellipsize(Pango.EllipsizeMode.END)
-            label.set_hexpand(True)
-            list_item.set_child(label)
-
-        def on_bind(_factory: Gtk.SignalListItemFactory, list_item: Gtk.ListItem) -> None:
-            label = list_item.get_child()
-            if not isinstance(label, Gtk.Label):
-                return
-            pos = int(list_item.get_position())
-            if not (0 <= pos < len(schemes)):
-                return
-            scheme = schemes[pos]
-            label.set_label(scheme.label)
-            label.set_tooltip_text(scheme_tooltip(scheme))
-
-        list_factory.connect('setup', on_setup)
-        list_factory.connect('bind', on_bind)
-        row.set_list_factory(list_factory)
-        self._naming_scheme_factories.append(list_factory)
-
-        self._load_naming_scheme_state(
-            schemes,
-            current_template,
-            combo=row,
-            entry=entry,
-            custom_attr=custom_attr,
-            default_template=default_template,
-        )
-
-    def _load_naming_scheme_state(
-        self,
-        schemes: tuple[NamingScheme, ...],
-        template: str,
-        *,
-        combo: Adw.ComboRow,
-        entry: Adw.EntryRow,
-        custom_attr: str,
-        default_template: str,
-    ) -> None:
-        """Select the matching preset (or Custom).
-
-        Preset rows leave the template entry empty (hover the scheme for the
-        path). Custom shows only what the user has typed.
-        """
-        stored = (template or '').strip()
-        text = stored or default_template
-        idx = scheme_index(schemes, text)
-        combo.set_selected(idx)
-        if schemes[idx].id == 'custom':
-            # Non-preset stored value — restore into the editable field.
-            setattr(self, custom_attr, stored)
-            entry.set_text(stored)
-        else:
-            # Show the preset pattern so the field never looks unset.
-            entry.set_text(schemes[idx].template)
-        self._sync_naming_scheme_row_tooltip(combo, schemes)
-
-    @staticmethod
-    def _sync_naming_scheme_row_tooltip(
-        row: Adw.ComboRow,
-        schemes: tuple[NamingScheme, ...],
-    ) -> None:
-        idx = row.get_selected()
-        if 0 <= idx < len(schemes):
-            row.set_tooltip_text(scheme_tooltip(schemes[idx]))
-        else:
-            row.set_tooltip_text(None)
-
-    def _sync_naming_entry(
-        self,
-        *,
-        schemes: tuple[NamingScheme, ...],
-        combo: Adw.ComboRow,
-        entry: Adw.EntryRow,
-        entry_handler,
-        help_text: str,
-    ) -> None:
-        """Dim template entry unless Custom; presets show their pattern."""
-        idx = combo.get_selected()
-        custom = 0 <= idx < len(schemes) and schemes[idx].id == 'custom'
-        entry.set_sensitive(custom)
-        entry.set_tooltip_text(help_text if custom else 'Choose Custom… to edit this template')
-        if not custom and 0 <= idx < len(schemes):
-            pattern = schemes[idx].template
-            if entry.get_text() != pattern:
-                self._with_handler_blocked(
-                    entry,
-                    entry_handler,
-                    lambda: entry.set_text(pattern),
-                )
-        self._sync_naming_scheme_row_tooltip(combo, schemes)
-
-    def _sync_naming_scheme_ui(self) -> None:
-        """Keep template rows in layout; editable only while Scheme is Custom…"""
-        if not all(
-            hasattr(self, attr)
-            for attr in (
-                '_folder_scheme_row',
-                '_folder_template_row',
-                '_filename_scheme_row',
-                '_filename_row',
-            )
-        ):
-            return
-        self._sync_naming_entry(
-            schemes=FOLDER_SCHEMES,
-            combo=self._folder_scheme_row,
-            entry=self._folder_template_row,
-            entry_handler=self._on_folder_template_changed,
-            help_text=FOLDER_TEMPLATE_HELP,
-        )
-        self._sync_naming_entry(
-            schemes=FILENAME_SCHEMES,
-            combo=self._filename_scheme_row,
-            entry=self._filename_row,
-            entry_handler=self._on_filename_changed,
-            help_text=FILENAME_TEMPLATE_HELP,
-        )
-
-    @staticmethod
-    def _with_handler_blocked(widget: Gtk.Widget, handler, fn) -> None:
-        widget.handler_block_by_func(handler)
-        try:
-            fn()
-        finally:
-            widget.handler_unblock_by_func(handler)
-
-    def _apply_naming_scheme_selection(
-        self,
-        *,
-        schemes: tuple[NamingScheme, ...],
-        combo: Adw.ComboRow,
-        combo_handler,
-        entry: Adw.EntryRow,
-        entry_handler,
-        store_key: str,
-        custom_attr: str,
-        default_template: str,
-    ) -> None:
-        idx = combo.get_selected()
-        if not (0 <= idx < len(schemes)):
-            return
-        scheme = schemes[idx]
-
-        if scheme.id == 'custom':
-            # Empty until the user types (or a prior Custom value is restored).
-            remembered = (getattr(self, custom_attr) or '').strip()
-            self._with_handler_blocked(entry, entry_handler, lambda: entry.set_text(remembered))
-            self.store.update(**{store_key: remembered or default_template})
-        else:
-            # Preset: save its template and show the pattern in the dimmed entry.
-            self._with_handler_blocked(
-                entry, entry_handler, lambda: entry.set_text(scheme.template)
-            )
-            self.store.update(**{store_key: scheme.template})
-
-        # Re-assert selection so the dropdown shows the chosen preset.
-        if combo.get_selected() != idx:
-            self._with_handler_blocked(combo, combo_handler, lambda: combo.set_selected(idx))
-        self._sync_naming_scheme_ui()
-
-    def _apply_naming_template_edit(
-        self,
-        *,
-        schemes: tuple[NamingScheme, ...],
-        combo: Adw.ComboRow,
-        text: str,
-        store_key: str,
-        custom_attr: str,
-        default_template: str,
-    ) -> None:
-        """Save Custom edits; stay on Custom even if text matches a preset."""
-        idx = combo.get_selected()
-        on_custom = 0 <= idx < len(schemes) and schemes[idx].id == 'custom'
-        if not on_custom:
-            return
-        setattr(self, custom_attr, text)
-        self.store.update(**{store_key: text or default_template})
-        self._sync_naming_scheme_ui()
-
-    def _on_folder_scheme_changed(self, row: Adw.ComboRow, *_args) -> None:
-        self._apply_naming_scheme_selection(
-            schemes=FOLDER_SCHEMES,
-            combo=row,
-            combo_handler=self._on_folder_scheme_changed,
-            entry=self._folder_template_row,
-            entry_handler=self._on_folder_template_changed,
-            store_key='album_folder_template',
-            custom_attr='_custom_album_folder_template',
-            default_template=DEFAULT_ALBUM_FOLDER_TEMPLATE,
-        )
-
-    def _on_folder_template_changed(self, row: Adw.EntryRow) -> None:
-        self._apply_naming_template_edit(
-            schemes=FOLDER_SCHEMES,
-            combo=self._folder_scheme_row,
-            text=row.get_text().strip(),
-            store_key='album_folder_template',
-            custom_attr='_custom_album_folder_template',
-            default_template=DEFAULT_ALBUM_FOLDER_TEMPLATE,
-        )
-
-    def _on_filename_scheme_changed(self, row: Adw.ComboRow, *_args) -> None:
-        self._apply_naming_scheme_selection(
-            schemes=FILENAME_SCHEMES,
-            combo=row,
-            combo_handler=self._on_filename_scheme_changed,
-            entry=self._filename_row,
-            entry_handler=self._on_filename_changed,
-            store_key='filename_template',
-            custom_attr='_custom_filename_template',
-            default_template=DEFAULT_FILENAME_TEMPLATE,
-        )
-
-    def _on_filename_changed(self, row: Adw.EntryRow) -> None:
-        self._apply_naming_template_edit(
-            schemes=FILENAME_SCHEMES,
-            combo=self._filename_scheme_row,
-            text=row.get_text().strip(),
-            store_key='filename_template',
-            custom_attr='_custom_filename_template',
-            default_template=DEFAULT_FILENAME_TEMPLATE,
-        )
+    def _refresh_naming_preview(self) -> None:
+        section = getattr(self, 'naming_section', None)
+        if section is not None:
+            section.refresh()
 
     def _on_artist_style_changed(self, row: Adw.ComboRow, *_args) -> None:
         idx = row.get_selected()
         if 0 <= idx < len(ARTIST_STYLES):
             self.store.update(artist_style=ARTIST_STYLES[idx][0])
+            self._refresh_naming_preview()
 
     def _on_existing_files_changed(self, row: Adw.ComboRow, *_args) -> None:
         idx = row.get_selected()
@@ -1551,6 +1446,7 @@ class Ready2RipWindow(
             fmt = ENCODERS[idx][0]
             self.store.update(encode_format=fmt)
             self._sync_encoding_ui()
+            self._refresh_naming_preview()
 
     def _on_quality_changed(self, row: Adw.ComboRow, *_args) -> None:
         fmt = self._quality_kind or self._primary_encode_format()
@@ -1578,54 +1474,45 @@ class Ready2RipWindow(
         self.store.update(also_encode_folder=folder_id)
         if folder_id == 'custom_folder':
             remembered = (self._custom_also_directory or '').strip()
-            self._with_handler_blocked(
-                self._also_directory_row,
-                self._on_also_directory_changed,
-                lambda: self._also_directory_row.set_text(remembered),
-            )
             if remembered:
                 self.store.update(also_encode_directory=remembered)
+            self._refresh_also_directory_row()
         # Leaving Custom: keep the remembered path so switching back restores it.
         self._sync_encoding_ui()
 
-    def _also_folder_layout_id(self) -> str:
-        idx = self._also_folder_row.get_selected()
-        if 0 <= idx < len(self._also_folders):
-            return self._also_folders[idx]
-        return normalize_also_encode_folder(self.store.get().also_encode_folder)
-
-    def _on_also_directory_changed(self, row: Adw.EntryRow) -> None:
-        # Only persist while Custom folder is selected. Blanking the entry for
-        # other layouts (or during init/sync) must not wipe the saved path.
-        if self._also_folder_layout_id() != 'custom_folder':
+    def _refresh_also_directory_row(self) -> None:
+        """Show the Additional Format custom root (or the output folder it follows)."""
+        row = getattr(self, '_also_directory_row', None)
+        if row is None:
             return
-        text = row.get_text().strip()
-        self._custom_also_directory = text
-        self.store.update(also_encode_directory=text)
+        settings = self.store.get()
+        raw = (self._custom_also_directory or settings.also_encode_directory or '').strip()
+        output = str(settings.resolved_output_directory())
+        subtitle, pinned = also_encode_directory_subtitle(raw, output)
+        row.set_subtitle(subtitle)
+        row.set_tooltip_text(str(Path(raw).expanduser()) if pinned else output)
+        reset = getattr(self, '_also_directory_reset_button', None)
+        if reset is not None:
+            reset.set_visible(pinned)
+
+    def _on_reset_also_directory(self, *_args) -> None:
+        # Empty = follow the primary output folder (resolved at rip time).
+        self._custom_also_directory = ''
+        self.store.update(also_encode_directory='')
+        self._refresh_also_directory_row()
 
     def _on_choose_also_directory(self, *_args) -> None:
-        current = (
-            self._also_directory_row.get_text().strip()
-            or self._custom_also_directory
-            or self._output_row.get_text().strip()
-            or default_output_directory()
-        )
+        current = str(self.store.get().resolved_also_encode_directory())
 
         def on_path(path: str) -> None:
-            # Replace any previous path entirely (do not append / leave stale text).
-            def apply() -> None:
-                self._also_directory_row.set_text('')
-                self._also_directory_row.set_text(path)
+            # Picking the output folder itself means "follow it", not a pinned copy.
+            output = str(self.store.get().resolved_output_directory())
+            value = '' if path.rstrip('/') == output.rstrip('/') else path
+            self._custom_also_directory = value
+            self.store.update(also_encode_directory=value)
+            self._refresh_also_directory_row()
 
-            self._with_handler_blocked(
-                self._also_directory_row,
-                self._on_also_directory_changed,
-                apply,
-            )
-            self._custom_also_directory = path
-            self.store.update(also_encode_directory=path)
-
-        self._choose_folder('Lossy output folder', current, on_path)
+        self._choose_folder('Additional Format Folder', current, on_path)
 
     def _on_offset_changed(self, row: Adw.SpinRow) -> None:
         device = self.store.get().device or self._device or '/dev/sr0'
@@ -1644,13 +1531,12 @@ class Ready2RipWindow(
         if not bool(self.store.get().drive_overread_probed):
             self._schedule_overread_probe()
 
-    def _on_mb_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(use_musicbrainz=row.get_active())
+    def _on_mb_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
+        self._apply_feature_enable(row, 'use_musicbrainz')
 
     def _on_rich_credits_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         self.store.update(rich_credits=row.get_active())
-        self._sync_album_style_visibility()
-        # Rebuild so Style height + track chevrons match the preference now.
+        # Rebuild so the track credit chevrons match the preference now.
         if self._disc is not None:
             selected = {num: check.get_active() for num, check in self._track_checks.items()}
             self._rebuild_track_list(self._disc)
@@ -1659,30 +1545,16 @@ class Ready2RipWindow(
                     self._track_checks[num].set_active(was)
         self._toast('Applies on the next MusicBrainz lookup')
 
-    def _on_auto_lookup_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
-        self._apply_feature_enable(
-            row,
-            'auto_lookup_metadata',
-            after=self._sync_lookup_source_sensitivity,
-        )
-
-    def _sync_lookup_source_sensitivity(self, lookup_enabled: bool) -> None:
-        self._mb_row.set_sensitive(lookup_enabled)
-        # Detailed credits stays available for manual Lookup / editing.
+    def _on_auto_lookup_toggled(self, row: Adw.SwitchRow, *_args) -> None:
+        self.store.update(auto_lookup_metadata=row.get_active())
 
     def _on_rip_mode_changed(self, row: Adw.ComboRow, *_args) -> None:
-        from ready2rip.settings_defs import (
-            normalize_rip_mode,
-            rip_mode_subtitle,
-            rip_mode_tooltip,
-        )
+        from ready2rip.settings_defs import normalize_rip_mode
 
         idx = int(row.get_selected())
         modes = getattr(self, '_rip_modes', ['archival', 'normal', 'burst'])
         mode = normalize_rip_mode(modes[idx] if 0 <= idx < len(modes) else 'archival')
         self.store.update(rip_mode=mode)
-        row.set_subtitle(rip_mode_subtitle(mode))
-        row.set_tooltip_text(rip_mode_tooltip(mode))
         self._sync_rip_mode_sensitivity(mode)
 
     def _on_htoa_toggled(self, row: Adw.SwitchRow, *_args) -> None:
@@ -1695,29 +1567,23 @@ class Ready2RipWindow(
         self.store.update(copy_image=row.get_active())
         self._sync_copy_image_ui()
         if row.get_active():
-            self._toast('Copy image on — rip writes one continuous disc image')
+            self._toast('Copy Image is on — the rip writes one continuous disc image')
 
     def _on_rg_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         self.store.update(apply_replaygain=row.get_active())
 
-    def _on_sound_check_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(write_sound_check=row.get_active())
-
     def _on_ripper_tag_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         self.store.update(add_ripper_tag=row.get_active())
 
-    def _on_fetch_lyrics_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        enabled = bool(row.get_active())
-        self.store.update(fetch_lyrics=enabled)
-        if (
-            enabled
-            and self._album is not None
-            and self._meta_cache.has_useful_metadata(self._album)
-        ):
+    def _on_fetch_lyrics_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
+        enabled = self._apply_feature_enable(row, 'fetch_lyrics')
+        self._refresh_lyrics_indicators()
+        if not enabled:
+            return
+        # Fetch Lyrics now also covers saving them (Save In picks where).
+        self.store.update(embed_lyrics=True)
+        if self._album is not None and self._meta_cache.has_useful_metadata(self._album):
             self._start_lyrics_fetch(self._album)
-
-    def _on_embed_lyrics_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
-        self._apply_feature_enable(row, 'embed_lyrics')
 
     def _on_lyrics_mode_changed(self, row: Adw.ComboRow, *_args) -> None:
         idx = row.get_selected()
@@ -1727,16 +1593,6 @@ class Ready2RipWindow(
     def _on_ar_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         enabled = bool(row.get_active())
         self.store.update(verify_accuraterip=enabled)
-        self._sync_require_db_match_sensitivity(enabled)
-
-    def _on_require_db_match_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(require_db_match=row.get_active())
-
-    def _on_archival_strict_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(archival_strict=row.get_active())
-
-    def _sync_require_db_match_sensitivity(self, verify_ar: bool) -> None:
-        self._require_db_match_row.set_sensitive(bool(verify_ar))
 
     def _sync_rip_mode_sensitivity(self, rip_mode: str) -> None:
         # Burst fallback only applies to Secure dual-pass retries.
@@ -1796,7 +1652,6 @@ class Ready2RipWindow(
 
     def _on_fetch_art_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
         def after(enabled: bool) -> None:
-            self._sync_artwork_source_sensitivity(enabled)
             if enabled and self._album is not None and self._artwork is None:
                 self._start_artwork_fetch(self._album)
 
@@ -1809,10 +1664,6 @@ class Ready2RipWindow(
     def _on_art_caa_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         self.store.update(artwork_source_caa=row.get_active())
         self._maybe_refetch_artwork()
-
-    def _sync_artwork_source_sensitivity(self, fetch_enabled: bool) -> None:
-        for row in (self._art_caa_row, self._art_itunes_row):
-            row.set_sensitive(fetch_enabled)
 
     def _on_art_size_lossy_changed(self, row: Adw.ComboRow, *_args) -> None:
         idx = row.get_selected()
@@ -1841,23 +1692,6 @@ class Ready2RipWindow(
             )
 
     # —— Header actions ——
-
-    def _setup_lookup_menu(self) -> None:
-        """Lookup menu: MusicBrainz disc ID or a pasted release link."""
-        disc_action = Gio.SimpleAction.new('lookup-disc', None)
-        disc_action.connect('activate', self._on_lookup_disc)
-        self.add_action(disc_action)
-
-        mb_action = Gio.SimpleAction.new('lookup-mb-url', None)
-        mb_action.connect('activate', self._on_lookup_mb_url)
-        self.add_action(mb_action)
-
-        menu = Gio.Menu()
-        section = Gio.Menu()
-        section.append('By disc ID', 'win.lookup-disc')
-        section.append('MusicBrainz link…', 'win.lookup-mb-url')
-        menu.append_section(None, section)
-        self.lookup_button.set_menu_model(menu)
 
     # —— Drive monitor / disc load ——
 
@@ -1932,6 +1766,11 @@ class Ready2RipWindow(
 
         build_album_edit_rows(self)
 
+    def _build_release_details(self) -> None:
+        from ready2rip.ui.release_details import ReleaseDetails
+
+        self._release_details = ReleaseDetails(self, self.release_details_group)
+
     def _set_album_fields_editable(self, editable: bool) -> None:
         """Lock Album EntryRows while ripping without greying their text."""
         for row in self._album_field_rows:
@@ -1940,6 +1779,8 @@ class Ready2RipWindow(
                 row.remove_css_class('ready2rip-album-locked')
             else:
                 row.add_css_class('ready2rip-album-locked')
+        if self._release_details is not None:
+            self._release_details.set_editable(editable)
 
     def _blank_album_for_disc(self, info: DiscInfo) -> AlbumMetadata:
         tracks = [TrackMetadata(number=t.number, title='', artist='') for t in info.tracks]
@@ -1975,28 +1816,14 @@ class Ready2RipWindow(
                 self._album_date_row.set_text(normalize_release_date(album.date) if album else '')
             if self._album_genre_row is not None:
                 self._album_genre_row.set_text(album.genre if album else '')
-            if self._album_style_row is not None:
-                self._album_style_row.set_text(album.style if album else '')
             disc_num = max(1, int(album.medium_position)) if album else 1
             disc_total = max(1, int(album.medium_count)) if album else 1
             if self._album_disc_row is not None:
                 self._album_disc_row.set_text(f'{disc_num}/{disc_total}')
-            self._sync_album_style_visibility()
+            if self._release_details is not None:
+                self._release_details.fill(album)
         finally:
             self._suppress_meta_write = False
-
-    def _sync_album_style_visibility(self) -> None:
-        """Show Album Style with Detailed credits; refit Artwork to the new height."""
-        row = getattr(self, '_album_style_row', None)
-        if row is None:
-            return
-        want = bool(self.store.get().rich_credits)
-        if row.get_visible() == want:
-            return
-        row.set_visible(want)
-        # Drop sticky size so retries remeasure after Style is added/removed.
-        self._cover_display_size = None
-        self._on_art_album_geometry(force=True)
 
     def _on_album_field_changed(self, *_args) -> None:
         if self._suppress_meta_write or self._disc is None:
@@ -2006,12 +1833,11 @@ class Ready2RipWindow(
             album.title = self._album_title_row.get_text().strip()
         if self._album_artist_row is not None:
             album.artist = normalize_artists(self._album_artist_row.get_text())
+            self._apply_track_layout()
         if self._album_date_row is not None:
             album.date = normalize_release_date(self._album_date_row.get_text())
         if self._album_genre_row is not None:
             album.genre = self._album_genre_row.get_text().strip()
-        if self._album_style_row is not None and self._album_style_row.get_visible():
-            album.style = self._album_style_row.get_text().strip()
         if self._album_disc_row is not None:
             disc_num, disc_total = parse_disc_field(self._album_disc_row.get_text())
             album.medium_position = disc_num
@@ -2028,6 +1854,8 @@ class Ready2RipWindow(
                         self._suppress_meta_write = False
         mark_album_edited(album)
         self._update_album_header(self._disc, album)
+        # Compilation follows a Various Artists album artist; the menu follows both.
+        self._after_track_artists_changed()
         self._schedule_cache_save()
 
     def _schedule_cache_save(self) -> None:
@@ -2059,43 +1887,48 @@ class Ready2RipWindow(
             accuraterip_offset=getattr(self, '_accuraterip_offset', None),
         )
 
-    def _on_progress_fill_changed(self, row: Adw.ComboRow, *_args) -> None:
-        ids = getattr(self, '_progress_fill_ids', None) or []
-        idx = row.get_selected()
-        if 0 <= idx < len(ids):
-            self.store.update(progress_fill=ids[idx])
-            self._refresh_banner_art_color()
-            self._banner_css_frac = -1.0
-            self._apply_banner_fill()
-
     def _style_is_dark(self) -> bool:
         try:
             return bool(Adw.StyleManager.get_default().get_dark())
         except Exception:
             return False
 
+    def _style_is_high_contrast(self) -> bool:
+        try:
+            return bool(Adw.StyleManager.get_default().get_high_contrast())
+        except Exception:
+            return False
+
     def _refresh_banner_art_color(self) -> None:
-        """Recompute album-art accent for the rip banner (or clear it)."""
+        """Extract the cover's characteristic colour (cached per cover)."""
         art = self._artwork
         if art is None or not art.data:
-            self._banner_art_rgb = None
+            self._banner_seed = None
             return
         try:
-            from ready2rip.artwork.color import adwaita_accent_rgb
+            from ready2rip.artwork.color import cover_color
 
-            self._banner_art_rgb = adwaita_accent_rgb(art, dark=self._style_is_dark())
+            self._banner_seed = cover_color(art)
         except Exception:
-            self._banner_art_rgb = None
+            self._banner_seed = None
 
     def _banner_fill_rgb(self) -> tuple[int, int, int] | None:
-        if self.store.get().progress_fill != 'album-art':
-            return None
-        return getattr(self, '_banner_art_rgb', None)
+        """Cover colour fitted to the current style, or None (system accent).
+
+        Called on every apply, so a light/dark switch (notify::dark) refits
+        the cached cover colour without touching the image again.
+        """
+        return progress_fill_rgb(
+            self._banner_seed,
+            dark=self._style_is_dark(),
+            high_contrast=self._style_is_high_contrast(),
+        )
 
     def _rebuild_track_list(self, info: DiscInfo | None) -> None:
         from ready2rip.ui.album_edit import rebuild_track_list
 
         rebuild_track_list(self, info)
+        self._refresh_lyrics_indicators()
         # Rows are new widgets — restore Verify icons from in-memory AR.
         self._reapply_verify_icons()
 
@@ -2121,24 +1954,35 @@ class Ready2RipWindow(
 
     def _on_tracks_edit_toggled(self, *_args) -> None:
         if self._tracks_editing:
-            # Leaving edit mode: flush while the editing flag is still True.
-            self._flush_track_edits_from_entries()
-            self._tracks_editing = False
-            self._sync_track_labels_from_entries()
+            self._leave_tracks_edit_mode()
         else:
             self._tracks_editing = True
+            self._apply_tracks_edit_mode()
+
+    def _leave_tracks_edit_mode(self) -> None:
+        """Leave edit mode (Done, Esc, or a rip starting): flush, then fill gaps."""
+        if not self._tracks_editing:
+            return
+        # Flush while the editing flag is still True so entry changes are saved.
+        self._flush_track_edits_from_entries()
+        self._tracks_editing = False
+        # Folded in from the old ⋯ menu: fill empty track artists from album artist.
+        self._fill_empty_track_artists()
+        self._sync_track_labels_from_entries()
         self._apply_tracks_edit_mode()
 
     def _apply_tracks_edit_mode(self) -> None:
         editing = self._tracks_editing
-        if self._track_edit_button is not None:
-            self._track_edit_button.set_label('Done' if editing else 'Edit')
-            self._track_edit_button.set_tooltip_text(
-                'Finish editing' if editing else 'Edit track fields'
-            )
-        if self._track_artist_button is not None:
-            self._track_artist_button.set_visible(editing)
-
+        button = self._track_edit_button
+        if button is not None:
+            button.set_label('Done' if editing else 'Edit')
+            # HIG: the confirming action of a mode is the suggested one.
+            if editing:
+                button.remove_css_class('flat')
+                button.add_css_class('suggested-action')
+            else:
+                button.remove_css_class('suggested-action')
+                button.add_css_class('flat')
         for num in self._track_title_entries:
             for labels, entries in (
                 (self._track_title_labels, self._track_title_entries),
@@ -2158,6 +2002,9 @@ class Ready2RipWindow(
                 if label is not None:
                     label.set_visible(not editing)
                 entry.set_visible(editing)
+
+        # Artist column may show/hide with edit mode (progressive disclosure).
+        self._apply_track_layout()
 
         if editing and self._track_title_entries:
             first = min(self._track_title_entries)
@@ -2286,6 +2133,7 @@ class Ready2RipWindow(
 
         mark_album_edited(album)
         self._schedule_cache_save()
+        self._after_track_artists_changed()
 
     def _set_all_tracks(self, active: bool) -> None:
         self._syncing_select_all = True
@@ -2297,6 +2145,7 @@ class Ready2RipWindow(
                 self._track_select_all.set_inconsistent(False)
         finally:
             self._syncing_select_all = False
+        self._sync_rip_button()
 
     def _on_select_all_toggled(self, button: Gtk.CheckButton) -> None:
         if self._syncing_select_all:
@@ -2304,6 +2153,7 @@ class Ready2RipWindow(
         self._set_all_tracks(button.get_active())
 
     def _on_track_check_toggled(self, *_args) -> None:
+        self._sync_rip_button()
         if self._syncing_select_all or self._track_select_all is None:
             return
         checks = list(self._track_checks.values())
@@ -2323,19 +2173,33 @@ class Ready2RipWindow(
         finally:
             self._syncing_select_all = False
 
+    def _on_track_entry_enter(self, number: int, entry: Gtk.Entry) -> None:
+        """Enter in a track field: same field on the next track; last one = Done."""
+        for entries in (
+            self._track_title_entries,
+            self._track_artist_entries,
+            self._track_composer_entries,
+        ):
+            if entries.get(number) is entry:
+                later = sorted(n for n in entries if n > number)
+                if later:
+                    entries[later[0]].grab_focus()
+                else:
+                    self._on_tracks_edit_toggled()
+                return
+
     def _fill_empty_track_artists(self) -> None:
-        """Copy album artist (incl. multi ``A; B``) into empty track artists."""
-        if self._disc is None:
+        """Copy the album artist (incl. multi ``A; B``) into empty track artists.
+
+        Offers Undo in a toast. Called when leaving track edit mode.
+        """
+        if self._disc is None or self._ripping:
             return
-        if not self._tracks_editing:
-            self._tracks_editing = True
-            self._apply_tracks_edit_mode()
         album = self._ensure_album_tracks()
         album_artist = normalize_artists(album.artist)
         if not album_artist:
-            self._toast('Set album artist first')
             return
-        filled = 0
+        filled: list[int] = []
         self._suppress_meta_write = True
         try:
             for t in album.tracks:
@@ -2345,16 +2209,46 @@ class Ready2RipWindow(
                 entry = self._track_artist_entries.get(t.number)
                 if entry is not None:
                     entry.set_text(album_artist)
-                filled += 1
+                filled.append(t.number)
         finally:
             self._suppress_meta_write = False
-        if filled:
-            mark_album_edited(album)
-            self._sync_track_labels_from_entries()
-            self._schedule_cache_save()
-            self._toast(f'Applied album artist to {filled} track{"s" if filled != 1 else ""}')
-        else:
-            self._toast('All tracks already have an artist')
+        if not filled:
+            return
+        mark_album_edited(album)
+        self._sync_track_labels_from_entries()
+        self._schedule_cache_save()
+        self._after_track_artists_changed()
+        n = len(filled)
+        toast = make_toast(
+            f'Applied album artist to {n} track{"s" if n != 1 else ""}',
+            timeout=5,
+            button='Undo',
+            on_button=lambda: self._undo_fill_track_artists(filled),
+            high_priority=True,
+        )
+        self.toast_overlay.add_toast(toast)
+
+    def _undo_fill_track_artists(self, numbers: list[int]) -> None:
+        """Clear the artists the bulk action filled (only those that still match)."""
+        album = self._album
+        if album is None or self._disc is None or self._ripping:
+            return
+        album_artist = normalize_artists(album.artist)
+        wanted = set(numbers)
+        for t in album.tracks:
+            if t.number in wanted and normalize_artists(t.artist) == album_artist:
+                t.artist = ''
+        mark_album_edited(album)
+        self._refresh_track_fields_from_album()
+        self._sync_track_labels_from_entries()
+        self._schedule_cache_save()
+        self._after_track_artists_changed()
+        self._toast('Track artists restored')
+
+    def _after_track_artists_changed(self) -> None:
+        """Track artists feed the detected Compilation flag."""
+        if self._release_details is not None:
+            self._release_details.sync()
 
     def _apply_verify_results_to_rows(
         self,
@@ -2435,7 +2329,6 @@ class Ready2RipWindow(
 
     # —— Artwork ——
 
-    @Gtk.Template.Callback()
     def _on_search_art_clicked(self, *_args) -> None:
         """Search online for cover art."""
         album = self._album
@@ -2449,11 +2342,9 @@ class Ready2RipWindow(
         self._start_artwork_fetch(album)
         self._toast('Searching for artwork…')
 
-    @Gtk.Template.Callback()
     def _on_choose_art_clicked(self, *_args) -> None:
         self._choose_local_artwork()
 
-    @Gtk.Template.Callback()
     def _on_clear_art_clicked(self, *_args) -> None:
         if self._artwork is None:
             self._toast('No artwork to remove')

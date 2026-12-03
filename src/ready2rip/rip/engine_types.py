@@ -104,8 +104,6 @@ class RipJob:
     # Used when also_encode_folder == 'custom_folder' (second output root).
     also_encode_directory: str = ''
     apply_replaygain: bool = True
-    # iTunNORM on MP3 / M4A / AIFF / WAV (skipped for FLAC / Opus).
-    write_sound_check: bool = True
     # Embed cover into MP3 / M4A / Opus.
     embed_artwork: bool = True
     # Embed cover into FLAC / WAV / AIFF.
@@ -124,10 +122,6 @@ class RipJob:
     m4a_feat_artists: bool = False
     save_cover_file: bool = True
     verify_accuraterip: bool = True
-    # When AccurateRip is on, fail archival if zero tracks MATCH (strict).
-    require_db_match: bool = False
-    # When True, AccurateRip mismatches fail archival (default: soft).
-    archival_strict: bool = False
     sample_offset: int = 0
     # True after Detect or manual save in drive setup (offset may still be 0).
     offset_configured: bool = False

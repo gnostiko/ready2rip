@@ -31,9 +31,7 @@ def test_flatpak_skips_user_icon_and_desktop_writes(monkeypatch, tmp_path: Path)
     assert not local.exists() or not any(local.rglob('*'))
 
 
-def test_flatpak_search_roots_skip_project_when_appimage_unset(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_flatpak_search_roots_skip_project_when_appimage_unset(monkeypatch, tmp_path: Path) -> None:
     """Under Flatpak, never seed ~/.local; still may resolve packaged icons."""
     monkeypatch.setenv('FLATPAK_ID', 'io.github.gnostiko.ready2rip')
     monkeypatch.delenv('APPDIR', raising=False)

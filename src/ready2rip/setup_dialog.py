@@ -43,7 +43,7 @@ class DriveSetupDialog(Adw.Dialog):
 
     def __init__(self, store: SettingsStore, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.set_title('Detect sample offset')
+        self.set_title('Detect Sample Offset')
         self.set_content_width(400)
         self.set_content_height(340)
         self._store = store
@@ -69,16 +69,16 @@ class DriveSetupDialog(Adw.Dialog):
         self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
 
         intro = self._page()
-        intro.append(self._heading('Detect sample offset'))
+        intro.append(self._heading('Detect Sample Offset'))
         intro.append(
             self._body(
-                'Insert a commercial audio CD. ready2rip will measure the '
+                'Insert a commercial audio CD. Ready2Rip will measure the '
                 'AccurateRip sample offset for this drive.'
             )
         )
 
         device_group = Adw.PreferencesGroup()
-        self._device_row = Adw.EntryRow(title='Optical drive')
+        self._device_row = Adw.EntryRow(title='Optical Drive')
         self._device_row.set_text(settings.device or '/dev/sr0')
         device_group.add(self._device_row)
         intro.append(device_group)
@@ -117,7 +117,7 @@ class DriveSetupDialog(Adw.Dialog):
         self._stack.add_named(progress, 'progress')
 
         result = self._page()
-        self._result_title = self._heading('Drive ready')
+        self._result_title = self._heading('Drive Ready')
         result.append(self._result_title)
         self._result_desc = self._body('')
         self._result_desc.set_selectable(True)
@@ -131,13 +131,13 @@ class DriveSetupDialog(Adw.Dialog):
         done_btn.connect('clicked', lambda *_: self.close())
         result.append(done_btn)
 
-        self._retry_btn = Gtk.Button(label='Try again')
+        self._retry_btn = Gtk.Button(label='Try Again')
         self._retry_btn.add_css_class('flat')
         self._retry_btn.set_halign(Gtk.Align.CENTER)
         self._retry_btn.connect('clicked', self._on_retry)
         result.append(self._retry_btn)
 
-        self._manual_btn = Gtk.Button(label='Enter offset manually')
+        self._manual_btn = Gtk.Button(label='Enter Offset Manually')
         self._manual_btn.add_css_class('flat')
         self._manual_btn.set_halign(Gtk.Align.CENTER)
         self._manual_btn.connect('clicked', self._on_manual)
@@ -145,7 +145,7 @@ class DriveSetupDialog(Adw.Dialog):
         self._stack.add_named(result, 'result')
 
         manual = self._page()
-        manual.append(self._heading('Sample offset'))
+        manual.append(self._heading('Sample Offset'))
         manual.append(
             self._body(
                 'Enter the AccurateRip value for this drive. See accuraterip.com/driveoffsets.htm.'
@@ -153,7 +153,7 @@ class DriveSetupDialog(Adw.Dialog):
         )
         offset_group = Adw.PreferencesGroup()
         self._manual_offset = Adw.SpinRow(
-            title='Sample offset',
+            title='Sample Offset',
             adjustment=Gtk.Adjustment(
                 value=settings.drive_sample_offset,
                 lower=-2000,
@@ -314,20 +314,24 @@ class DriveSetupDialog(Adw.Dialog):
         if 'cancel' in lower:
             self._prog_title.set_label('Cancelling…')
         elif 'extract' in lower or 'reading track' in lower:
-            self._prog_title.set_label('Reading track')
+            self._prog_title.set_label('Reading Track')
         elif 'offset' in lower or 'scanning' in lower or 'checking' in lower:
-            self._prog_title.set_label('Matching offsets')
+            self._prog_title.set_label('Matching Offsets')
         elif 'database' in lower or 'looking up' in lower:
-            self._prog_title.set_label('Looking up disc')
+            self._prog_title.set_label('Looking Up Disc')
         elif 'table of contents' in lower or 'reading disc' in lower:
-            self._prog_title.set_label('Reading disc')
+            self._prog_title.set_label('Reading Disc')
         elif 'match found' in lower:
-            self._prog_title.set_label('Sample offset detected')
+            self._prog_title.set_label('Sample Offset Detected')
         else:
             self._prog_title.set_label('Detecting…')
         return GLib.SOURCE_REMOVE
 
     def _flash(self, kind: str = 'success') -> None:
+        # Reduced motion: no full-dialog colour flash (the page text reports it).
+        settings = Gtk.Settings.get_default()
+        if settings is not None and not settings.get_property('gtk-enable-animations'):
+            return
         if self._flash_id is not None:
             GLib.source_remove(self._flash_id)
             self._flash_id = None
@@ -350,7 +354,7 @@ class DriveSetupDialog(Adw.Dialog):
         return GLib.SOURCE_REMOVE
 
     def _show_cancelled(self) -> None:
-        self._result_title.set_label('Detection cancelled')
+        self._result_title.set_label('Detection Cancelled')
         self._result_desc.set_label(
             'No offset was saved. Start again when a commercial CD is ready.'
         )
@@ -361,10 +365,10 @@ class DriveSetupDialog(Adw.Dialog):
     def _show_result(self, device: str, result: CalibrationResult) -> None:
         if result.success and result.offset is not None:
             save_calibration(self._store, device=device, offset=result.offset)
-            self._prog_title.set_label('Sample offset detected')
+            self._prog_title.set_label('Sample Offset Detected')
             self._prog_status.set_label(f'{result.offset:+d} samples')
             self._flash('success')
-            self._result_title.set_label('Sample offset detected')
+            self._result_title.set_label('Sample Offset Detected')
             conf = f' · confidence {result.confidence}' if result.confidence else ''
             track = f' · track {result.track_number}' if result.track_number else ''
             snap = self._store.get()
@@ -390,7 +394,7 @@ class DriveSetupDialog(Adw.Dialog):
             return
 
         self._flash('error')
-        self._result_title.set_label('Could not detect offset')
+        self._result_title.set_label('Could Not Detect Offset')
         detail = (result.message or '').strip() or ('No AccurateRip match for this disc and drive.')
         self._result_desc.set_label(
             f'{detail}\nTry another commercial CD, or enter the offset manually.'
@@ -406,7 +410,7 @@ class DriveSetupDialog(Adw.Dialog):
         device = self._device()
         offset = int(self._manual_offset.get_value())
         save_calibration(self._store, device=device, offset=offset)
-        self._result_title.set_label('Offset saved')
+        self._result_title.set_label('Offset Saved')
         snap = self._store.get()
         from ready2rip.disc.overread import (
             capability_from_settings,

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- App resources. The metainfo is the Meson-configured copy (build dir), so
+     Adw.AboutDialog.new_from_appdata() reads the same release notes AppStream does. -->
+<gresources>
+  <gresource prefix="/io/github/gnostiko/ready2rip">
+    <file>io.github.gnostiko.ready2rip.metainfo.xml</file>
+  </gresource>
+</gresources>

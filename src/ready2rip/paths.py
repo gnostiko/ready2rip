@@ -31,17 +31,6 @@ _WIN_RESERVED = {
 DEFAULT_FILENAME_TEMPLATE = '{track:02d} - {title}'
 DEFAULT_ALBUM_FOLDER_TEMPLATE = '{album_artist}/{dated_album}/{disc_folder}'
 
-# Tokens shown in settings tooltips / docs.
-FOLDER_TEMPLATE_HELP = (
-    'Available tokens: {album_artist} {album} {dated_album} {date} {year} '
-    '{genre} {label} {disc} {totaldiscs} {disc_folder}'
-)
-FILENAME_TEMPLATE_HELP = (
-    'Available tokens: {track:02d} {disc_track} {disc_prefix} {title} '
-    '{artist} {album_artist} {album} {year} {date} {genre} {disc} '
-    '{totaldiscs} {track_total}'
-)
-
 
 @dataclass(frozen=True)
 class NamingScheme:
@@ -66,25 +55,25 @@ FOLDER_SCHEMES: tuple[NamingScheme, ...] = (
         'artist_dated',
         'Artist / (Date) - Album',
         DEFAULT_ALBUM_FOLDER_TEMPLATE,
-        'Full release date when known; otherwise just the album name.',
+        'Full release date when known; otherwise just the album name',
     ),
     NamingScheme(
         'artist_album_year',
         'Artist / Album (Year)',
         '{album_artist}/{album} ({year})/{disc_folder}',
-        'Common library layout — album artist, then album with year.',
+        'Common library layout — album artist, then album with year',
     ),
     NamingScheme(
         'artist_album',
         'Artist / Album',
         '{album_artist}/{album}/{disc_folder}',
-        'Album artist and album title only.',
+        'Album artist and album title only',
     ),
     NamingScheme(
         'custom',
         'Custom…',
         '',
-        'Edit the folder template with the tokens listed below.',
+        'Build your own with the + button',
     ),
 )
 
@@ -93,19 +82,19 @@ FILENAME_SCHEMES: tuple[NamingScheme, ...] = (
         'smart_disc',
         '01 - Title',
         DEFAULT_FILENAME_TEMPLATE,
-        'Track number and title.',
+        'Track number and title',
     ),
     NamingScheme(
         'va_smart',
         '01 - Artist - Title',
         '{track:02d} - {artist} - {title}',
-        'Includes the track artist — useful for compilations.',
+        'Includes the track artist — useful for compilations',
     ),
     NamingScheme(
         'custom',
         'Custom…',
         '',
-        'Edit the filename template with the tokens listed below.',
+        'Build your own with the + button',
     ),
 )
 

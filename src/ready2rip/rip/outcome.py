@@ -44,7 +44,7 @@ def archival_db_warnings(
     *,
     ar_results: list[AccurateRipResult],
 ) -> list[str]:
-    """Pressing/DB mismatch notes (soft unless ``archival_strict``)."""
+    """Pressing/DB mismatch notes (soft: they never fail the rip)."""
     warnings: list[str] = []
     if job.verify_accuraterip and ar_results:
         bad = _ar_mismatch_tracks(ar_results)
@@ -63,9 +63,9 @@ def archival_fail_reasons(
 ) -> list[str]:
     """Reasons a finished rip is not archival-grade.
 
-    Default (lenient): hard-fail on insecure extract / verify infrastructure
-    errors only. AccurateRip *mismatches* are soft unless
-    ``job.archival_strict`` is on. ``require_db_match`` still requires ≥1 MATCH.
+    Hard-fail on insecure extract / verify infrastructure errors only.
+    AccurateRip *mismatches* and discs missing from the database are soft:
+    they are noted in the log and summary but never fail the rip.
     """
     reasons: list[str] = []
     # Intentional Burst mode already opted out of secure extract — do not
@@ -87,14 +87,6 @@ def archival_fail_reasons(
                 reasons.append(f'AccurateRip error on track(s) {_tracks_csv(errors)}')
         elif expect_verify:
             reasons.append('AccurateRip: verification produced no results')
-        if job.require_db_match:
-            matches = [r for r in ar_results if r.confidence == AccurateRipConfidence.MATCH]
-            if not ar_results:
-                reasons.append('AccurateRip: no verify results (require ≥1 MATCH is on)')
-            elif not matches:
-                reasons.append('AccurateRip: no tracks matched (require ≥1 MATCH is on)')
-    if job.archival_strict:
-        reasons.extend(archival_db_warnings(job, ar_results=ar_results))
     return reasons
 
 

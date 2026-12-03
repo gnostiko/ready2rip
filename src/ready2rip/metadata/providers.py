@@ -67,8 +67,10 @@ _MB_RELEASE_ID_RE = re.compile(
 
 # Re-exported for ``from ready2rip.metadata.providers import …``.
 __all__ = [
+    'MB_BASE',
     'USER_AGENT',
     'AlbumMetadata',
+    'LookupCancelled',
     'MetadataProvider',
     'MusicBrainzProvider',
     'TrackMetadata',
@@ -76,6 +78,10 @@ __all__ = [
     'lookup_metadata',
     'parse_musicbrainz_release_id',
 ]
+
+
+class LookupCancelled(Exception):
+    """Raised between requests when the caller cancelled the lookup."""
 
 
 class MetadataProvider(ABC):
@@ -98,6 +104,8 @@ class MusicBrainzProvider(MetadataProvider):
         self.timeout = timeout
         self.rich_credits = bool(rich_credits)
         self.last_error: str | None = None
+        # Set by ReleaseSearchClient; checked while waiting for the rate limit.
+        self.cancel_event: threading.Event | None = None
 
     def lookup_by_discid(self, discid: str) -> list[AlbumMetadata]:
         if not discid:
@@ -212,11 +220,6 @@ class MusicBrainzProvider(MetadataProvider):
                     album.style = style
         return album
 
-    def get_release_group_genre(self, release_group_id: str) -> str:
-        """Fetch the top genre for a release-group (dedicated genres+tags call)."""
-        genre, _style = self.get_release_group_genres(release_group_id)
-        return genre
-
     def get_release_group_genres(self, release_group_id: str) -> tuple[str, str]:
         """Return ``(primary_genre, style)`` for a release-group."""
         if not release_group_id:
@@ -238,8 +241,23 @@ class MusicBrainzProvider(MetadataProvider):
             now = time.monotonic()
             wait = _MB_MIN_INTERVAL - (now - _MB_LAST_REQUEST)
             if wait > 0:
-                time.sleep(wait)
+                self._sleep(wait)
+            self._check_cancelled()
             _MB_LAST_REQUEST = time.monotonic()
+
+    def _check_cancelled(self) -> None:
+        event = self.cancel_event
+        if event is not None and event.is_set():
+            raise LookupCancelled
+
+    def _sleep(self, seconds: float) -> None:
+        """Sleep, waking early (and raising) when the lookup is cancelled."""
+        event = self.cancel_event
+        if event is None:
+            time.sleep(seconds)
+            return
+        if event.wait(seconds):
+            raise LookupCancelled
 
     def _get_json(self, url: str) -> dict[str, Any] | None:
         if not is_safe_http_url(url):
@@ -295,7 +313,7 @@ class MusicBrainzProvider(MetadataProvider):
                         4,
                         delay,
                     )
-                    time.sleep(delay)
+                    self._sleep(delay)
                     last_err = f'HTTP {code} (service busy)'
                     continue
                 last_err = f'HTTP {code}' + (f': {detail}' if detail else '')
@@ -318,7 +336,7 @@ class MusicBrainzProvider(MetadataProvider):
                         4,
                         delay,
                     )
-                    time.sleep(delay)
+                    self._sleep(delay)
                     continue
                 log.warning('MusicBrainz request failed: %s', exc)
                 break
@@ -338,6 +356,7 @@ class MusicBrainzProvider(MetadataProvider):
 
         title = release.get('title') or ''
         artist = _artist_credit(release.get('artist-credit'))
+        artist_id = _first_artist_id(release.get('artist-credit'))
         barcode = release.get('barcode') or ''
         country = release.get('country') or ''
         status = release.get('status') or ''
@@ -416,6 +435,7 @@ class MusicBrainzProvider(MetadataProvider):
                         or artist,
                         musicbrainz_recording_id=recording.get('id') or '',
                         isrc=isrc,
+                        length_ms=_length_ms(track.get('length') or recording.get('length')),
                         composer=str(credits.get('composer') or ''),
                         lyricist=str(credits.get('lyricist') or ''),
                         conductor=str(credits.get('conductor') or ''),
@@ -461,6 +481,7 @@ class MusicBrainzProvider(MetadataProvider):
             medium_count=len(media) if media else 1,
             medium_position=medium_position,
             compilation=compilation,
+            musicbrainz_album_artist_id=artist_id,
             release_group_primary_type=release_group_primary_type(rg),
             producer=str(release_credits.get('producer') or ''),
             engineer=str(release_credits.get('engineer') or ''),
@@ -468,6 +489,13 @@ class MusicBrainzProvider(MetadataProvider):
             ensemble=str(release_credits.get('ensemble') or ''),
             orchestra=str(release_credits.get('orchestra') or ''),
         )
+
+
+def _length_ms(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _retry_delay_seconds(retry_after: str | None, attempt: int) -> float:
@@ -504,6 +532,17 @@ def _short_network_error(exc: BaseException) -> str:
     if reason is not None:
         return str(reason)
     return str(exc)
+
+
+def _first_artist_id(credit: Any) -> str:
+    """MusicBrainz id of the first artist in an artist-credit (or '')."""
+    if not credit or isinstance(credit, str):
+        return ''
+    for item in credit:
+        artist = item.get('artist') if isinstance(item, dict) else None
+        if isinstance(artist, dict) and artist.get('id'):
+            return str(artist['id']).strip()
+    return ''
 
 
 def _artist_credit(credit: Any) -> str:

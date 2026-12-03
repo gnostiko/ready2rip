@@ -10,6 +10,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -624,21 +625,62 @@ def texture_from_artwork(image: ArtworkImage, display_max: int = 0):
     return _texture_from_pixbuf(pixbuf)
 
 
+# Decoding and scaling a cover is by far the heaviest thing the window does
+# while it is being resized, so both steps are cached: the decoded source once
+# per image, and the finished square texture per (image, size).
+_SOURCE_DECODE_MAX = 4096
+_COVER_TEXTURE_CACHE_SIZE = 4
+_source_cache: tuple[ArtworkImage, int, object] | None = None
+_cover_texture_cache: OrderedDict[tuple[int, int, int], tuple[ArtworkImage, object]] = OrderedDict()
+
+
+def clear_cover_caches() -> None:
+    """Drop cached decodes and textures (tests, or after artwork is replaced)."""
+    global _source_cache
+    _source_cache = None
+    _cover_texture_cache.clear()
+
+
+def _decoded_source(image: ArtworkImage):
+    """Decoded pixbuf for *image*, decoded once and reused for every size."""
+    global _source_cache
+    size = len(image.data or b'')
+    if _source_cache is not None and _source_cache[0] is image and _source_cache[1] == size:
+        return _source_cache[2]
+    pixbuf = pixbuf_from_artwork(image, display_max=_SOURCE_DECODE_MAX)
+    if pixbuf is not None:
+        _source_cache = (image, size, pixbuf)
+    return pixbuf
+
+
 def cover_texture_from_artwork(image: ArtworkImage, edge: int = 240):
     """Square, center-cropped texture at *edge*×*edge* for a fixed cover widget.
 
     Pre-sizing avoids ``Gtk.Picture`` expanding to the image's natural size.
     Pass *edge* in **device pixels** (logical size × scale factor) for sharp
-    HiDPI output.
+    HiDPI output. Results are cached per image and size.
     """
+    edge = max(1, int(edge))
+    key = (id(image), edge, len(image.data or b''))
+    hit = _cover_texture_cache.get(key)
+    if hit is not None and hit[0] is image:
+        _cover_texture_cache.move_to_end(key)
+        return hit[1]
+    texture = _build_cover_texture(image, edge)
+    if texture is not None:
+        _cover_texture_cache[key] = (image, texture)
+        while len(_cover_texture_cache) > _COVER_TEXTURE_CACHE_SIZE:
+            _cover_texture_cache.popitem(last=False)
+    return texture
+
+
+def _build_cover_texture(image: ArtworkImage, edge: int):
     import gi
 
     gi.require_version('GdkPixbuf', '2.0')
     from gi.repository import GdkPixbuf
 
-    edge = max(1, int(edge))
-    # Decode well above the target so HYPER downscale stays sharp.
-    pixbuf = pixbuf_from_artwork(image, display_max=max(edge * 3, 2048))
+    pixbuf = _decoded_source(image)
     if pixbuf is None:
         return texture_from_artwork(image, display_max=edge)
 
@@ -669,6 +711,57 @@ def cover_texture_from_artwork(image: ArtworkImage, edge: int = 240):
     return _texture_from_pixbuf(cropped)
 
 
+_LOGICAL_PAINTABLE_CLASS = None
+
+
+def logical_size_paintable(texture, edge: int):
+    """Wrap a HiDPI *texture* so its intrinsic size is *edge* logical px.
+
+    ``Gdk.Texture`` reports its pixel size as its intrinsic size, so a cover
+    texture built at ``edge × scale_factor`` made ``Gtk.Picture`` ask for twice
+    the width at 125 %/200 % scaling. The Artwork column then grew wider than
+    the cover, leaving a gap before the Album list. Drawing still uses every
+    texture pixel, so the cover stays sharp.
+    """
+    global _LOGICAL_PAINTABLE_CLASS
+    if _LOGICAL_PAINTABLE_CLASS is None:
+        import gi
+
+        gi.require_version('Gdk', '4.0')
+        from gi.repository import Gdk, GObject
+
+        class _LogicalSizePaintable(GObject.Object, Gdk.Paintable):
+            __gtype_name__ = 'Ready2RipLogicalSizePaintable'
+
+            def __init__(self, tex, size: int) -> None:
+                super().__init__()
+                self._texture = tex
+                self._edge = max(1, int(size))
+
+            @property
+            def texture(self):
+                return self._texture
+
+            def do_get_intrinsic_width(self) -> int:
+                return self._edge
+
+            def do_get_intrinsic_height(self) -> int:
+                return self._edge
+
+            def do_get_intrinsic_aspect_ratio(self) -> float:
+                return 1.0
+
+            def do_get_flags(self):
+                # Static size and contents (GDK_PAINTABLE_STATIC_*).
+                return Gdk.PaintableFlags.SIZE | Gdk.PaintableFlags.CONTENTS
+
+            def do_snapshot(self, snapshot, width: float, height: float) -> None:
+                self._texture.snapshot(snapshot, width, height)
+
+        _LOGICAL_PAINTABLE_CLASS = _LogicalSizePaintable
+    return _LOGICAL_PAINTABLE_CLASS(texture, edge)
+
+
 def blank_cover_texture(edge: int, *, scale: int = 1):
     """Transparent *edge*×*edge* (× scale) texture to hold the cover slot size.
 
@@ -685,7 +778,8 @@ def blank_cover_texture(edge: int, *, scale: int = 1):
     if pixbuf is None:
         return None
     pixbuf.fill(0x00000000)
-    return _texture_from_pixbuf(pixbuf)
+    texture = _texture_from_pixbuf(pixbuf)
+    return logical_size_paintable(texture, int(edge)) if texture is not None else None
 
 
 def apply_artwork_to_picture(picture_widget, image: ArtworkImage, *, edge: int = 240) -> bool:
@@ -702,7 +796,8 @@ def apply_artwork_to_picture(picture_widget, image: ArtworkImage, *, edge: int =
     texture = cover_texture_from_artwork(image, edge=max(1, int(edge) * scale))
     if texture is None:
         return False
-    picture_widget.set_paintable(texture)
+    # Report the logical edge, not the HiDPI pixel size, as the natural size.
+    picture_widget.set_paintable(logical_size_paintable(texture, int(edge)))
     # Already cropped square — avoid another soft COVER resample.
     try:
         from gi.repository import Gtk
@@ -710,6 +805,21 @@ def apply_artwork_to_picture(picture_widget, image: ArtworkImage, *, edge: int =
         picture_widget.set_content_fit(Gtk.ContentFit.FILL)
     except Exception:
         pass
+    return True
+
+
+def rescale_cover_paintable(picture_widget, edge: int) -> bool:
+    """Re-report the current cover at *edge* logical px without rebuilding it.
+
+    Used while the window is being resized: the existing texture is simply
+    drawn at the new size by the GPU, and a crisp one is built once resizing
+    settles. Returns False when the picture has no cover paintable to reuse.
+    """
+    current = picture_widget.get_paintable()
+    texture = getattr(current, 'texture', None)
+    if texture is None:
+        return False
+    picture_widget.set_paintable(logical_size_paintable(texture, int(edge)))
     return True
 
 

@@ -70,7 +70,6 @@ def job_from_settings(
             str(settings.resolved_also_encode_directory()) if also_folder == 'custom_folder' else ''
         ),
         apply_replaygain=settings.apply_replaygain,
-        write_sound_check=settings.write_sound_check,
         add_ripper_tag=settings.add_ripper_tag,
         embed_lyrics=settings.embed_lyrics,
         lyrics_save_mode=normalize_lyrics_save_mode(settings.lyrics_save_mode),
@@ -90,8 +89,6 @@ def job_from_settings(
         m4a_feat_artists=False,
         save_cover_file=folder_art is not None,
         verify_accuraterip=settings.verify_accuraterip,
-        require_db_match=settings.require_db_match,
-        archival_strict=settings.archival_strict,
         sample_offset=settings.drive_sample_offset,
         offset_configured=bool(settings.drive_offset_configured),
         overread=_overread_from_settings(settings),

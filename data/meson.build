@@ -14,6 +14,18 @@ appstream_file = configure_file(
   install_dir: datadir / 'metainfo',
 )
 
+# GResource bundle (metainfo for Adw.AboutDialog.new_from_appdata). Installed
+# beside the Python package; ready2rip/resources.py registers it at startup.
+gnome.compile_resources(
+  'ready2rip',
+  'io.github.gnostiko.ready2rip.gresource.xml',
+  gresource_bundle: true,
+  source_dir: meson.current_build_dir(),
+  dependencies: appstream_file,
+  install: true,
+  install_dir: pkgdatadir,
+)
+
 # Application icons (optimized PNG sizes + compact scalable/symbolic SVGs).
 icon_sizes = ['16x16', '24x24', '32x32', '48x48', '64x64', '128x128', '256x256', '512x512']
 foreach size : icon_sizes

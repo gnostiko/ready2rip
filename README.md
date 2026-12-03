@@ -30,7 +30,7 @@ Rip mode defaults to Secure: secure paranoia with retries, plus a test-and-copy 
 
 Hidden Track One Audio (a longer, non-silent track-1 pregap, saved as track 00) and mixed-mode or CD-Extra data tracks (raw `.bin`) are on. A rip log and a CUE sheet are written in the album folder. AccurateRip verification is on. Strict Secure (fail the rip on database mismatches) and burst fallback after Secure retries fail are both off. Auto-rip and auto-eject are off. If a destination already exists, the default is to overwrite it; you can switch that to Ask, Skip existing, or Keep both.
 
-MusicBrainz lookup is on. ReplayGain is written by default, and Sound Check is written on MP3, M4A, AIFF, and WAV. Cover art comes from the Cover Art Archive and iTunes. It is embedded in lossy files at 600 px by default; lossless embed is off unless you turn it on, and `cover.jpg` in the album folder stays full resolution. Lyrics are off until you enable them, and then they are only saved with lossless rips (tags, `.lrc`/`.txt` sidecars, or both).
+MusicBrainz lookup is on. ReplayGain is written by default. Cover art comes from the Cover Art Archive and iTunes. It is embedded in the Additional Format at 600 px by default; embedding in the Main Format is off unless you turn it on, and `cover.jpg` in the album folder stays full resolution. Lyrics are off until you enable them, and then they are only saved with the Main Format (tags, `.lrc`/`.txt` sidecars, or both).
 
 The optical device defaults to `/dev/sr0`.
 

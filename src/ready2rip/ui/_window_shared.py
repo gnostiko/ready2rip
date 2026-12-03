@@ -36,13 +36,18 @@ from ready2rip.disc.probe import DiscInfo, probe_disc
 from ready2rip.drive_setup import needs_drive_setup
 from ready2rip.icons import apply_icon
 from ready2rip.metadata.album_edit import gap_fill_album
+from ready2rip.metadata.lyrics import LYRICS_KIND_LABELS, lyrics_kind, lyrics_view
 from ready2rip.metadata.models import AlbumMetadata
-from ready2rip.metadata.providers import (
-    fetch_album_from_musicbrainz_link,
-    lookup_metadata,
-    parse_musicbrainz_release_id,
+from ready2rip.metadata.providers import LookupCancelled
+from ready2rip.metadata.release_search import (
+    MatchLevel,
+    ReleaseCandidate,
+    ReleaseSearchClient,
+    SearchError,
+    disc_match_pool,
+    disc_track_lengths_s,
+    prefill_text,
 )
-from ready2rip.metadata_dialog import MetadataPickerDialog
 from ready2rip.paths import track_meta_for
 from ready2rip.rip.engine import RipEngine, RipJob, RipProgress, RipResult, RipState
 from ready2rip.settings import (
@@ -55,8 +60,16 @@ from ready2rip.settings import (
     normalize_wavpack_level,
 )
 from ready2rip.setup_dialog import DriveSetupDialog
+from ready2rip.ui.choose_release import ChooseReleaseDialog
+from ready2rip.ui.find_release import FindReleaseDialog
+from ready2rip.ui.header_state import rip_button_state
+from ready2rip.ui.toasts import make_toast
 from ready2rip.util import validate_device_path
-from ready2rip.window_styles import banner_fill_css
+from ready2rip.window_styles import (
+    PROGRESS_ART_CLASS,
+    progress_fill_css,
+    progress_value_text,
+)
 
 log = logging.getLogger(__name__)
 

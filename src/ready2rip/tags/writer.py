@@ -47,6 +47,44 @@ def _apply_id3_encoder_tags(
         tags.add(TENC(encoding=3, text=encoded_by))
 
 
+def _apply_vorbis_release(audio, album_meta: AlbumMetadata | None) -> None:
+    """Release Details tags (Picard names): country, status, type, edition, MBIDs."""
+    from ready2rip.metadata.release_details import RELEASE_TAGS, release_tag_values
+
+    values = release_tag_values(album_meta)
+    for attr, tag in RELEASE_TAGS.items():
+        if values[attr]:
+            audio[tag.vorbis] = [values[attr]]
+        else:
+            audio.pop(tag.vorbis, None)
+
+
+def _apply_mp4_release(audio, album_meta: AlbumMetadata | None) -> None:
+    from mutagen.mp4 import MP4FreeForm
+
+    from ready2rip.metadata.release_details import RELEASE_TAGS, release_tag_values
+
+    values = release_tag_values(album_meta)
+    for attr, tag in RELEASE_TAGS.items():
+        key = f'----:com.apple.iTunes:{tag.mp4}'
+        if values[attr]:
+            audio[key] = [MP4FreeForm(values[attr].encode('utf-8'))]
+        elif key in audio:
+            del audio[key]
+
+
+def _apply_id3_release(tags, album_meta: AlbumMetadata | None) -> None:
+    from mutagen.id3 import TXXX
+
+    from ready2rip.metadata.release_details import RELEASE_TAGS, release_tag_values
+
+    values = release_tag_values(album_meta)
+    for attr, tag in RELEASE_TAGS.items():
+        tags.delall(f'TXXX:{tag.id3_txxx}')
+        if values[attr]:
+            tags.add(TXXX(encoding=3, desc=tag.id3_txxx, text=[values[attr]]))
+
+
 def _apply_id3_compilation(tags, album_meta: AlbumMetadata | None) -> None:
     """Write TCMP (or TXXX:COMPILATION) for Various Artists; clear otherwise."""
     from mutagen.id3 import TXXX
@@ -151,7 +189,9 @@ class TagWriter:
         *encoder* is the codec/tool string (ENCODER / TSSE / ©too).
         *encoded_by* is optional ``Ready2Rip <version>`` (ENCODED-BY / TENC / ©enc).
         When *rich_credits* is False, Work/movement/production/performer/
-        ensemble/Style tags are cleared rather than written.
+        ensemble tags are cleared rather than written. STYLE and the Release
+        Details tags (country, status, type, edition, MusicBrainz IDs) are
+        always written when set.
         *m4a_feat_artists* is ignored (Multiple artists applies to all formats).
         """
         del m4a_feat_artists
@@ -339,37 +379,6 @@ class TagWriter:
         else:
             log.debug('No ReplayGain writer for %s', path)
 
-    def write_sound_check(
-        self,
-        path: Path,
-        *,
-        gain_db: float,
-        peak: float,
-    ) -> bool:
-        """Write iTunNORM Sound Check. Return True if written."""
-        from ready2rip.rip.soundcheck import (
-            replaygain_to_itunnorm,
-            supports_sound_check,
-        )
-
-        suffix = path.suffix.lower()
-        if not supports_sound_check(suffix):
-            return False
-        text = replaygain_to_itunnorm(gain_db, peak)
-        try:
-            if suffix == '.mp3':
-                self._write_mp3_itunnorm(path, text)
-            elif suffix in {'.m4a', '.mp4', '.aac'}:
-                self._write_mp4_itunnorm(path, text)
-            elif suffix in {'.wav', '.aiff', '.aif'}:
-                self._write_id3_itunnorm(path, text, container=suffix)
-            else:
-                return False
-        except Exception:
-            log.debug('Sound Check write failed for %s', path, exc_info=True)
-            return False
-        return True
-
     def embed_artwork(
         self,
         path: Path,
@@ -517,38 +526,6 @@ class TagWriter:
             )
         audio.save()
 
-    def _write_mp3_itunnorm(self, path: Path, text: str) -> None:
-        from mutagen.id3 import COMM, ID3
-        from mutagen.mp3 import MP3
-
-        audio = MP3(path, ID3=ID3)
-        if audio.tags is None:
-            audio.add_tags()
-        assert audio.tags is not None
-        audio.tags.delall('COMM:iTunNORM:eng')
-        audio.tags.delall('COMM:iTunNORM:')
-        # Match iTunes: description iTunNORM, empty language often used too.
-        audio.tags.add(COMM(encoding=3, lang='eng', desc='iTunNORM', text=[text]))
-        audio.save(v2_version=4)
-
-    def _write_mp4_itunnorm(self, path: Path, text: str) -> None:
-        from mutagen.mp4 import MP4, MP4FreeForm
-
-        audio = MP4(path)
-        audio['----:com.apple.iTunes:iTunNORM'] = [MP4FreeForm(text.encode('utf-8'))]
-        audio.save()
-
-    def _write_id3_itunnorm(self, path: Path, text: str, *, container: str) -> None:
-        from mutagen.id3 import COMM
-
-        audio = self._open_id3_container(path, container=container)
-        tags = audio.tags
-        assert tags is not None
-        tags.delall('COMM:iTunNORM:eng')
-        tags.delall('COMM:iTunNORM:')
-        tags.add(COMM(encoding=3, lang='eng', desc='iTunNORM', text=[text]))
-        audio.save()
-
     def _embed_id3_artwork(
         self,
         path: Path,
@@ -689,6 +666,7 @@ class TagWriter:
             audio['COMPILATION'] = ['1']
         else:
             audio.pop('COMPILATION', None)
+        _apply_vorbis_release(audio, album_meta)
         _apply_vorbis_people(audio, 'COMPOSER', composer)
         _apply_vorbis_rich_credits(
             audio,
@@ -772,18 +750,27 @@ class TagWriter:
             audio['\xa9gen'] = [album_meta.genre]
         elif '\xa9gen' in audio:
             del audio['\xa9gen']
+        label_key = '----:com.apple.iTunes:LABEL'
         if album_meta and album_meta.label:
             audio['\xa9pub'] = [album_meta.label]
-        elif '\xa9pub' in audio:
-            del audio['\xa9pub']
+            # Picard reads the label from the LABEL freeform atom.
+            audio[label_key] = [MP4FreeForm(album_meta.label.encode('utf-8'))]
+        else:
+            if '\xa9pub' in audio:
+                del audio['\xa9pub']
+            if label_key in audio:
+                del audio[label_key]
         date = _album_date(album_meta)
         if date:
             audio['\xa9day'] = [date]
         elif '\xa9day' in audio:
             del audio['\xa9day']
         barcode = _album_barcode(album_meta)
+        barcode_key = '----:com.apple.iTunes:BARCODE'
         if barcode:
-            audio['----:com.apple.iTunes:BARCODE'] = [MP4FreeForm(barcode.encode('utf-8'))]
+            audio[barcode_key] = [MP4FreeForm(barcode.encode('utf-8'))]
+        elif barcode_key in audio:
+            del audio[barcode_key]
         catalog = _album_catalog(album_meta)
         catalog_key = '----:com.apple.iTunes:CATALOGNUMBER'
         if catalog:
@@ -803,6 +790,7 @@ class TagWriter:
             audio['cpil'] = [True]
         elif 'cpil' in audio:
             del audio['cpil']
+        _apply_mp4_release(audio, album_meta)
         _apply_mp4_people(audio, '\xa9wrt', composer)
         _apply_mp4_rich_credits(
             audio,
@@ -949,6 +937,7 @@ class TagWriter:
             if isrc:
                 tags.add(TSRC(encoding=3, text=isrc))
         _apply_id3_compilation(tags, album_meta)
+        _apply_id3_release(tags, album_meta)
         _apply_id3_credits_classical(
             tags,
             composer=composer,
@@ -1087,6 +1076,7 @@ class TagWriter:
                 if isrc:
                     tags.add(TSRC(encoding=3, text=isrc))
             _apply_id3_compilation(tags, album_meta)
+            _apply_id3_release(tags, album_meta)
             _apply_id3_credits_classical(
                 tags,
                 composer=composer,
@@ -1169,13 +1159,10 @@ def _artist_names_for_tags(value: str, *, style: str) -> list[str]:
 
 
 def _is_compilation(album_meta: AlbumMetadata | None) -> bool:
-    if album_meta is None:
-        return False
-    if bool(getattr(album_meta, 'compilation', False)):
-        return True
-    from ready2rip.metadata.mb_credits import is_va_album_artist
+    """Various Artists, the user's choice, or detected (see compilation_effective)."""
+    from ready2rip.metadata.release_details import compilation_effective
 
-    return is_va_album_artist(album_meta.artist)
+    return compilation_effective(album_meta)[0]
 
 
 def _album_catalog(album_meta: AlbumMetadata | None) -> str:
@@ -1215,6 +1202,9 @@ def _track_credit_kwargs(
     out = _empty_rich_credit_kwargs()
     if track is not None:
         out['composer'] = (track.composer or '').strip()
+    if album is not None:
+        # Style is shown in Release Details regardless of Detailed credits.
+        out['style'] = (album.style or '').strip()
     if not rich_credits:
         return out
     if track is not None:
@@ -1236,7 +1226,6 @@ def _track_credit_kwargs(
             }
         )
     if album is not None:
-        out['style'] = (album.style or '').strip()
         for key in ('producer', 'engineer', 'mixer', 'ensemble', 'orchestra'):
             out[key] = merge_album_track_credits(
                 str(out.get(key) or ''),
@@ -1291,7 +1280,7 @@ def _apply_vorbis_rich_credits(
         movementnumber = movementtotal = 0
         showmovement = False
         producer = engineer = mixer = performer = ''
-        ensemble = orchestra = style = ''
+        ensemble = orchestra = ''  # STYLE is a genre, not a credit
     _apply_vorbis_people(audio, 'LYRICIST', lyricist)
     _apply_vorbis_people(audio, 'CONDUCTOR', conductor)
     _apply_vorbis_people(audio, 'PRODUCER', producer)
@@ -1385,7 +1374,7 @@ def _apply_mp4_rich_credits(
         movementnumber = movementtotal = 0
         showmovement = False
         producer = engineer = mixer = performer = ''
-        ensemble = orchestra = style = ''
+        ensemble = orchestra = ''  # STYLE is a genre, not a credit
     prefix = '----:com.apple.iTunes:'
     _apply_mp4_freeform_people(audio, f'{prefix}LYRICIST', lyricist)
     _apply_mp4_freeform_people(audio, f'{prefix}CONDUCTOR', conductor)
@@ -1486,6 +1475,8 @@ def _apply_id3_credits_classical(
 
     if (composer or '').strip():
         tags.add(TCOM(encoding=3, text=_people_tag_values(composer)))
+    # STYLE is a genre (Release Details), written regardless of Detailed credits.
+    _apply_id3_txxx_style(tags, style)
     if not rich_credits:
         return
     if (lyricist or '').strip():
@@ -1498,7 +1489,6 @@ def _apply_id3_credits_classical(
     _apply_id3_txxx_people(tags, 'PERFORMER', performer)
     _apply_id3_txxx_people(tags, 'ENSEMBLE', ensemble)
     _apply_id3_txxx_people(tags, 'ORCHESTRA', orchestra)
-    _apply_id3_txxx_style(tags, style)
     work_text = (work or '').strip()
     if work_text:
         tags.add(TIT1(encoding=3, text=work_text))

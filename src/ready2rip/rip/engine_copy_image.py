@@ -731,16 +731,8 @@ class CopyImageMixin:
                 primary_out = output_files[0] if output_files else None
                 album_dir = primary_album
 
-                if (
-                    (job.apply_replaygain or job.write_sound_check)
-                    and output_files
-                    and not self._cancelled
-                ):
-                    loud_msg = (
-                        'Analyzing ReplayGain (track + album)…'
-                        if job.apply_replaygain
-                        else 'Analyzing loudness for Sound Check…'
-                    )
+                if job.apply_replaygain and output_files and not self._cancelled:
+                    loud_msg = 'Analyzing ReplayGain (track + album)…'
                     report(RipState.REPLAYGAIN, 0.94, loud_msg)
                     audio_for_rg = [
                         p
@@ -765,7 +757,6 @@ class CopyImageMixin:
                         rg_notes = apply_replaygain(
                             audio_for_rg or [p for p in output_files if p.suffix.lower() != '.cue'],
                             write_rg_tags=job.apply_replaygain,
-                            write_sound_check=job.write_sound_check,
                         )
                     notes.extend(rg_notes)
                     if rip_log is not None:

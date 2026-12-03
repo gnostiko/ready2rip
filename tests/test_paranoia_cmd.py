@@ -12,9 +12,17 @@ from ready2rip.rip.paranoia_cmd import (
 from ready2rip.util import paranoia_backend
 
 
-def test_paranoia_backend_names() -> None:
+def _classic_xiph(tmp_path) -> str:
+    """A real, non-symlink ``cdparanoia`` so the host's own install can't leak in."""
+    path = tmp_path / 'cdparanoia'
+    path.write_text('#!/bin/sh\n')
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_paranoia_backend_names(tmp_path) -> None:
     assert paranoia_backend('/usr/bin/cd-paranoia') == 'libcdio'
-    assert paranoia_backend('/usr/bin/cdparanoia') == 'xiph'
+    assert paranoia_backend(_classic_xiph(tmp_path)) == 'xiph'
     assert paranoia_backend(None) == 'unknown'
     assert paranoia_backend('/opt/bin/foo') == 'unknown'
 
@@ -36,7 +44,7 @@ def test_want_force_overread_edges() -> None:
     assert want_force_overread(6, None) is False
 
 
-def test_build_paranoia_argv_force_overread_libcdio_only() -> None:
+def test_build_paranoia_argv_force_overread_libcdio_only(tmp_path) -> None:
     lib = build_paranoia_argv(
         '/usr/bin/cd-paranoia',
         '/dev/sr0',
@@ -49,7 +57,7 @@ def test_build_paranoia_argv_force_overread_libcdio_only() -> None:
     assert '667' in lib
 
     xiph = build_paranoia_argv(
-        '/usr/bin/cdparanoia',
+        _classic_xiph(tmp_path),
         '/dev/sr0',
         mode='secure',
         sample_offset=667,

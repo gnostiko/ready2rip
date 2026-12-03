@@ -16,30 +16,12 @@ from ready2rip.settings_defs import (
     derive_extract_flags,
     migrate_rip_mode_from_legacy,
     normalize_rip_mode,
-    rip_mode_subtitle,
-    rip_mode_tooltip,
 )
 
 
 def test_normalize_rip_mode() -> None:
     assert normalize_rip_mode('ARCHIVAL') == 'archival'
     assert normalize_rip_mode('nope') == 'archival'
-
-
-def test_rip_mode_subtitle() -> None:
-    assert 'secure ok' in rip_mode_subtitle('archival').lower()
-    assert 'not secure ok' in rip_mode_subtitle('normal').lower()
-    assert 'not secure ok' in rip_mode_subtitle('burst').lower()
-    assert '-z' in rip_mode_subtitle('burst').lower()
-    assert rip_mode_subtitle('nope') == rip_mode_subtitle('archival')
-
-
-def test_rip_mode_tooltip_distinguishes_secure_ok() -> None:
-    tip = rip_mode_tooltip().lower()
-    assert 'secure ok' in tip
-    assert 'never secure ok' in tip
-    assert 'db verified' in tip
-    assert 'secure' in tip and 'normal' in tip and 'burst' in tip
 
 
 def test_migrate_from_legacy_bools() -> None:

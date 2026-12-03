@@ -65,7 +65,7 @@ class DriveMonitorMixin:
                     if err is not None or status is None:
                         self.status_page.set_title('Drive probe failed')
                         self.status_page.set_description(
-                            f'{err or "Unknown error"}\nCheck Optical device path in Settings.'
+                            f'{err or "Unknown error"}\nCheck Optical device path in Preferences.'
                         )
                         if drive is not None:
                             self._drive_info = drive
@@ -188,7 +188,7 @@ class DriveMonitorMixin:
             if prev is not DriveTrayState.NOT_READY:
                 if self.stack.get_visible_child_name() == 'empty':
                     self._set_status_page_icon(None)
-                    self.status_page.set_title('Drive not ready')
+                    self.status_page.set_title('Drive Not Ready')
                     self.status_page.set_description('Waiting for the drive to finish spinning up…')
             return
 
@@ -228,6 +228,8 @@ class DriveMonitorMixin:
         self._disc = None
         self._ids = None
         self._album = None
+        self._disc_release_candidates = None
+        self._cancel_metadata_lookup()
         self._accuraterip_results = []
         self._accuraterip_offset = None
         self._verify_display = {}
@@ -331,6 +333,8 @@ class DriveMonitorMixin:
         self._disc = info
         self._album = None
         self._ids = None
+        self._disc_release_candidates = None
+        self._cancel_metadata_lookup()
         self._accuraterip_results = []
         self._accuraterip_offset = None
         self._verify_display = {}
@@ -342,7 +346,7 @@ class DriveMonitorMixin:
             self._set_lookup_controls_sensitive(False)
             self._set_status_page_icon(None)
             if status.state is DriveTrayState.NOT_READY:
-                self.status_page.set_title('Drive not ready')
+                self.status_page.set_title('Drive Not Ready')
                 self.status_page.set_description(
                     'Waiting for the drive to finish loading the disc…'
                 )
@@ -350,7 +354,7 @@ class DriveMonitorMixin:
                 from ready2rip.util import find_cdparanoia
 
                 if find_cdparanoia() is None:
-                    self.status_page.set_title('cd-paranoia required')
+                    self.status_page.set_title('cd-paranoia Required')
                     self.status_page.set_description(
                         'A disc is in the drive, but libcdio-paranoia was not found.\n'
                         'Install it (Debian/Ubuntu: sudo apt install cd-paranoia; '
@@ -358,7 +362,7 @@ class DriveMonitorMixin:
                         're-insert the disc or reopen Ready2Rip.'
                     )
                 else:
-                    self.status_page.set_title('No audio CD detected')
+                    self.status_page.set_title('No Audio CD Detected')
                     self.status_page.set_description(
                         f'A disc is present on {device}, but no audio tracks were found. '
                         'Insert an audio CD.'
@@ -405,9 +409,7 @@ class DriveMonitorMixin:
         ):
             self._accuraterip_results = list(cached.accuraterip)
             self._accuraterip_offset = offset_now
-            self._verify_display = {
-                int(r.track_number): r for r in self._accuraterip_results
-            }
+            self._verify_display = {int(r.track_number): r for r in self._accuraterip_results}
             self._apply_verify_results_to_rows(ar_results=self._accuraterip_results)
 
         if cached_art is not None:
@@ -442,7 +444,7 @@ class DriveMonitorMixin:
 
         # Only auto-lookup when we have nothing useful cached.
         if settings.auto_lookup_metadata and not restored:
-            self._start_metadata_lookup(interactive=False)
+            self._start_metadata_lookup()
 
         # Auto-rip when a new disc is detected (especially via monitor).
         disc_key = self._disc_identity_key(info, self._ids)
@@ -475,19 +477,17 @@ class DriveMonitorMixin:
                 info = DriveInfo(device=device, notes=[f'Probe failed: {exc}'])
             self._drive_info = info
 
-        self.drive_group.set_description(info.display_name or device)
-
         # Prefer cached tray status; never ioctl here on the main thread.
         st = self._drive_status
         if st is not None:
-            tray_row = Adw.ActionRow(title='Tray / media', subtitle=st.label)
+            tray_row = Adw.ActionRow(title='Tray / Media', subtitle=st.label)
             if st.message and st.message != st.state.value:
                 tray_row.set_tooltip_text(st.message)
             else:
                 tray_row.set_tooltip_text(st.label)
         else:
             tray_row = Adw.ActionRow(
-                title='Tray / media',
+                title='Tray / Media',
                 subtitle='Checking…',
             )
         self.drive_group.add(tray_row)
@@ -525,4 +525,4 @@ class DriveMonitorMixin:
         self._setup_dialog_open = is_open
         if was_open and not is_open and self._pending_auto_lookup:
             self._pending_auto_lookup = False
-            self._start_metadata_lookup(interactive=False)
+            self._start_metadata_lookup()

@@ -457,17 +457,9 @@ class RipEngine(
                 )
                 outputs.extend(data_paths)
 
-                # ReplayGain / Sound Check on the complete audio set
-                if (
-                    (job.apply_replaygain or job.write_sound_check)
-                    and outputs
-                    and not self._cancelled
-                ):
-                    loud_msg = (
-                        'Analyzing ReplayGain (track + album)…'
-                        if job.apply_replaygain
-                        else 'Analyzing loudness for Sound Check…'
-                    )
+                # ReplayGain on the complete audio set
+                if job.apply_replaygain and outputs and not self._cancelled:
+                    loud_msg = 'Analyzing ReplayGain (track + album)…'
                     report(
                         tracks[-1] if tracks else 0,
                         RipState.REPLAYGAIN,
@@ -507,7 +499,6 @@ class RipEngine(
                         rg_notes = apply_replaygain(
                             audio_for_rg or outputs,
                             write_rg_tags=job.apply_replaygain,
-                            write_sound_check=job.write_sound_check,
                         )
                     notes.extend(rg_notes)
                     if rip_log is not None:

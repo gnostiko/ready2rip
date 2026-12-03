@@ -116,15 +116,12 @@ class RipLog:
         self.burst_mode: bool = False
         self.burst_fallback: bool = False
         self.verify_accuraterip: bool = True
-        self.require_db_match: bool = False
-        self.archival_strict: bool = False
         self.apply_replaygain: bool = True
         # Filled by finish_result before write.
         self.outcome_secure_ok: bool | None = None
         self.outcome_db_verified: bool | None = None
         self.outcome_archival_ok: bool | None = None
         self.outcome_summary: str = ''
-        self.write_sound_check: bool = True
         self.add_ripper_tag: bool = True
         self.embed_lyrics: bool = True
         self.lyrics_save_mode: str = 'both'
@@ -200,10 +197,7 @@ class RipLog:
         self.burst_mode = bool(getattr(job, 'burst_mode', False))
         self.burst_fallback = job.burst_fallback
         self.verify_accuraterip = job.verify_accuraterip
-        self.require_db_match = bool(getattr(job, 'require_db_match', False))
-        self.archival_strict = bool(getattr(job, 'archival_strict', False))
         self.apply_replaygain = job.apply_replaygain
-        self.write_sound_check = bool(getattr(job, 'write_sound_check', True))
         self.add_ripper_tag = bool(getattr(job, 'add_ripper_tag', True))
         self.embed_lyrics = bool(getattr(job, 'embed_lyrics', True))
         self.lyrics_save_mode = getattr(job, 'lyrics_save_mode', None) or 'both'
@@ -341,9 +335,7 @@ class RipLog:
             if src:
                 gap_bits.append(src)
             gap_tracks = sum(
-                1
-                for t in self.disc.tracks
-                if int(getattr(t, 'pregap_sectors', 0) or 0) > 0
+                1 for t in self.disc.tracks if int(getattr(t, 'pregap_sectors', 0) or 0) > 0
             )
             if gap_tracks:
                 gap_bits.append(f'{gap_tracks} track(s) with INDEX 00')
@@ -402,9 +394,9 @@ class RipLog:
                 also_bits.append(rip_log_mp3_quality(self.mp3_quality))
             elif also_fmt == 'opus':
                 also_bits.append(f'{self.opus_bitrate} kBit/s VBR')
-            lines.append(f'Also encode: {" · ".join(also_bits)}')
+            lines.append(f'Additional format: {" · ".join(also_bits)}')
             lines.append(
-                'Lossy encoder: '
+                'Additional encoder: '
                 + encode_command_summary(
                     self.also_encode_format,
                     flac_compression=self.flac_compression,
@@ -438,16 +430,11 @@ class RipLog:
         else:
             tag_bits.append('art no')
         tag_bits.append(f'RG {"yes" if self.apply_replaygain else "no"}')
-        tag_bits.append(f'Sound Check {"yes" if self.write_sound_check else "no"}')
         lines.append('Tags: ' + ' · '.join(tag_bits))
 
         db_bits = [
             f'AccurateRip {"yes" if self.verify_accuraterip else "no"}',
         ]
-        if self.require_db_match:
-            db_bits.append('require AR match (≥1 MATCH)')
-        if self.archival_strict:
-            db_bits.append('strict Secure')
         if self.ar_status:
             db_bits.append(f'AR DB: {self.ar_status}')
         lines.append(' · '.join(db_bits))

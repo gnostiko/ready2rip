@@ -13,6 +13,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from ready2rip import config
 from ready2rip.drive_setup import needs_drive_setup
 from ready2rip.icons import register_application_icons
+from ready2rip.resources import METAINFO_RESOURCE, register_resources
 from ready2rip.settings import SettingsStore
 from ready2rip.shortcuts import present_keyboard_shortcuts
 
@@ -53,6 +54,10 @@ class Application(Adw.Application):
         GLib.set_prgname(config.APPLICATION_ID)
         try:
             register_application_icons()
+        except Exception:
+            pass
+        try:
+            register_resources()
         except Exception:
             pass
         self._setup_actions()
@@ -96,82 +101,31 @@ class Application(Adw.Application):
         self.set_accels_for_action('win.rip', ['<primary>r'])
         self.set_accels_for_action('win.eject', ['<primary>e'])
         self.set_accels_for_action('win.preferences', ['<primary>comma'])
+        self.set_accels_for_action('win.find-release', ['<primary>f'])
 
     def build_primary_menu(self) -> Gio.Menu:
-        """About menu: keyboard shortcuts and about."""
+        """HIG primary menu: app actions first, then the standard items.
+
+        Eject Disc is here too so it stays reachable when the compact layout
+        hides the header button.
+        """
         menu = Gio.Menu()
-        menu.append('Keyboard shortcuts', 'app.shortcuts')
-        menu.append(f'About {config.APPLICATION_NAME}', 'app.about')
+        disc = Gio.Menu()
+        disc.append('_Find Release…', 'win.find-release')
+        disc.append('_Eject Disc', 'win.eject')
+        menu.append_section(None, disc)
+        section = Gio.Menu()
+        section.append('_Preferences', 'win.preferences')
+        section.append('_Keyboard Shortcuts', 'app.shortcuts')
+        section.append(f'_About {config.APPLICATION_NAME}', 'app.about')
+        menu.append_section(None, section)
         return menu
 
     def on_shortcuts(self, *_args) -> None:
         present_keyboard_shortcuts(self.props.active_window)
 
     def on_about(self, *_args) -> None:
-        about = Adw.AboutDialog(
-            application_name=config.APPLICATION_NAME,
-            application_icon=config.APPLICATION_ID,
-            developer_name='gnostiko',
-            version=config.APPLICATION_VERSION,
-            developers=['gnostiko https://github.com/gnostiko'],
-            copyright='© 2026 gnostiko',
-            license_type=Gtk.License.GPL_3_0,
-            comments=(
-                'Secure CD ripper for Linux. Ready2Rip uses libcdio-paranoia, '
-                'secure extraction, test and copy, cache defeat, AccurateRip, '
-                'MusicBrainz metadata, ReplayGain, and album artwork.'
-            ),
-            website='https://github.com/gnostiko/ready2rip',
-            issue_url='https://github.com/gnostiko/ready2rip/issues',
-        )
-        about.present(self.props.active_window)
-        self._center_about_body_text(about)
-
-    @staticmethod
-    def _center_about_body_text(about: Adw.AboutDialog) -> None:
-        """Center-align Details and Legal body copy (Adwaita defaults to left)."""
-        comments = (about.get_comments() or '').strip()
-        copyright_ = (about.get_copyright() or '').strip()
-
-        def should_center(label: Gtk.Label) -> bool:
-            text = (label.get_text() or label.get_label() or '').strip()
-            if not text:
-                return False
-            css = set(label.get_css_classes())
-            if 'body' not in css:
-                return False
-            # Details comments
-            if comments and (text == comments or comments[:40] in text):
-                return True
-            # Legal: copyright + warranty / GPL blurb
-            if copyright_ and copyright_ in text:
-                return True
-            return 'GNU General Public License' in text
-
-        def walk(widget: Gtk.Widget) -> None:
-            if isinstance(widget, Gtk.Label) and should_center(widget):
-                widget.set_justify(Gtk.Justification.CENTER)
-                widget.set_xalign(0.5)
-                widget.set_halign(Gtk.Align.FILL)
-            try:
-                model = widget.observe_children()
-                children = [model.get_item(i) for i in range(model.get_n_items())]
-            except Exception:
-                children = []
-                child = widget.get_first_child()
-                while child is not None:
-                    children.append(child)
-                    child = child.get_next_sibling()
-            for child in children:
-                if isinstance(child, Gtk.Widget):
-                    walk(child)
-
-        def apply() -> bool:
-            walk(about)
-            return GLib.SOURCE_REMOVE
-
-        # Pages/labels are built when the dialog is presented.
-        GLib.idle_add(apply)
+        build_about_dialog().present(self.props.active_window)
 
     def create_action(self, name: str, callback, shortcuts: list[str] | None = None) -> None:
         action = Gio.SimpleAction.new(name, None)
@@ -179,3 +133,42 @@ class Application(Adw.Application):
         self.add_action(action)
         if shortcuts:
             self.set_accels_for_action(f'app.{name}', shortcuts)
+
+
+_COMMENTS = (
+    'Secure CD ripper for Linux. Ready2Rip uses libcdio-paranoia, '
+    'secure extraction, test and copy, cache defeat, AccurateRip, '
+    'MusicBrainz metadata, ReplayGain, and album artwork.'
+)
+
+
+def build_about_dialog() -> Adw.AboutDialog:
+    """About dialog from the AppStream metainfo (release notes included).
+
+    ``Adw.AboutDialog.new_from_appdata`` (libadwaita 1.5+) fills the name, icon,
+    developer, version, links, license and "What's New" from the metainfo
+    GResource. Without the resource (or on older libadwaita) the same fields are
+    set by hand. Stock layout only; no reaching into the dialog's children.
+    """
+    about = None
+    if register_resources() and hasattr(Adw.AboutDialog, 'new_from_appdata'):
+        try:
+            about = Adw.AboutDialog.new_from_appdata(METAINFO_RESOURCE, config.APPLICATION_VERSION)
+        except Exception:
+            about = None
+    if about is None:
+        about = Adw.AboutDialog(
+            application_name=config.APPLICATION_NAME,
+            application_icon=config.APPLICATION_ID,
+            developer_name='gnostiko',
+            version=config.APPLICATION_VERSION,
+            website='https://github.com/gnostiko/ready2rip',
+            issue_url='https://github.com/gnostiko/ready2rip/issues',
+        )
+    # Not covered by AppStream: credits, copyright, an explicit GTK license
+    # (so the Legal page never falls back to "Custom"), and a short blurb.
+    about.set_developers(['gnostiko https://github.com/gnostiko'])
+    about.set_copyright('© 2026 gnostiko')
+    about.set_license_type(Gtk.License.GPL_3_0)
+    about.set_comments(_COMMENTS)
+    return about

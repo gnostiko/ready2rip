@@ -10,7 +10,6 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
-from ready2rip.rip.soundcheck import supports_sound_check
 from ready2rip.tags.writer import ReplayGainValues, TagWriter
 from ready2rip.util import subprocess_env_for
 
@@ -125,12 +124,11 @@ def apply_replaygain(
     files: list[Path],
     *,
     write_rg_tags: bool = True,
-    write_sound_check: bool = False,
 ) -> list[str]:
-    """Analyze each file once; write ReplayGain and/or Sound Check."""
+    """Analyze each file once; write ReplayGain track + album tags."""
     if not files:
         return []
-    if not write_rg_tags and not write_sound_check:
+    if not write_rg_tags:
         return []
 
     notes: list[str] = []
@@ -179,7 +177,6 @@ def apply_replaygain(
         suf = path.suffix.lower()
         peaks_by_suffix[suf] = max(peaks_by_suffix[suf], values.track_peak)
 
-    sc_written = 0
     for path, values in analyzed:
         values.album_gain_db = album_gain
         suf = path.suffix.lower()
@@ -187,26 +184,13 @@ def apply_replaygain(
             values.album_peak = ref_album_peak
         else:
             values.album_peak = peaks_by_suffix.get(suf, values.track_peak)
-        if write_rg_tags:
-            writer.write_replaygain(path, values)
-        if write_sound_check and supports_sound_check(path.suffix):
-            if writer.write_sound_check(
-                path,
-                gain_db=values.track_gain_db,
-                peak=values.track_peak,
-            ):
-                sc_written += 1
+        writer.write_replaygain(path, values)
 
-    if write_rg_tags:
-        notes.append(
-            f'ReplayGain track + album (ffmpeg ebur128 true peak, {album_method}) on '
-            f'{len(analyzed)} file(s) '
-            f'(album gain {album_gain:+.2f} dB, album peak {ref_album_peak:.6f})'
-        )
-    if write_sound_check:
-        notes.append(
-            f'Sound Check from track ReplayGain on {sc_written} file(s)'
-        )
+    notes.append(
+        f'ReplayGain track + album (ffmpeg ebur128 true peak, {album_method}) on '
+        f'{len(analyzed)} file(s) '
+        f'(album gain {album_gain:+.2f} dB, album peak {ref_album_peak:.6f})'
+    )
     return notes
 
 

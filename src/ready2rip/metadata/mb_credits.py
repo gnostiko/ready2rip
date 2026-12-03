@@ -324,13 +324,6 @@ def _empty_credits() -> dict[str, Any]:
     }
 
 
-def _merge_credit_strings(*parts: str) -> str:
-    names: list[str] = []
-    for part in parts:
-        names.extend(split_artists(part) if part else [])
-    return _uniq_join(names)
-
-
 def credits_from_recording(
     recording: dict[str, Any] | None,
     *,

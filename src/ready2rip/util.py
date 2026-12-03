@@ -27,7 +27,7 @@ _DEVICE_OK = re.compile(
 _DEVICE_BAD = re.compile(r'[\x00-\x1f;&|`$<>(){}\n\r]')
 
 # Max artwork payload we will hold in memory (bytes).
-# Applies to local picks and remote downloads (CAA / iTunes / cover URL).
+# Applies to local picks and remote downloads (CAA / catalog / cover URL).
 MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 
 # Cap for draining HTTPError bodies (ResourceWarning avoidance only).

@@ -82,7 +82,6 @@ from ready2rip.rip.encode_dest import (
     is_lossless_extension,
     is_lossless_format,
     is_lossy_format,
-    should_embed_artwork_for_format,
 )
 from ready2rip.rip.engine_types import *
 from ready2rip.rip.engine_types import (

@@ -14,7 +14,7 @@ ENCODERS = (
 
 ENCODER_IDS = frozenset(e[0] for e in ENCODERS)
 
-# Secondary “Also encode lossy” codecs.
+# Secondary “Additional Format” codecs.
 ALSO_ENCODERS = (
     ('mp3', 'MP3'),
     ('aac', 'AAC'),
@@ -25,18 +25,18 @@ ALSO_ENCODER_IDS = frozenset(e[0] for e in ALSO_ENCODERS)
 
 # Where secondary encodes are written relative to the album folder.
 ALSO_FOLDER_LAYOUTS = (
-    ('format_subdir', 'Subfolder by format'),
-    ('same_folder', 'Same album folder'),
-    ('custom_folder', 'Custom folder'),
+    ('format_subdir', 'Subfolder by Format'),
+    ('same_folder', 'Same Album Folder'),
+    ('custom_folder', 'Custom Folder'),
 )
 
 ALSO_FOLDER_LAYOUT_IDS = frozenset(e[0] for e in ALSO_FOLDER_LAYOUTS)
 
-# How lyrics are stored when “Save lyrics (lossless)” is on.
+# Where fetched lyrics are saved for lossless rips (Metadata › Lyrics › Save In).
 LYRICS_SAVE_MODES = (
-    ('both', 'Embed and sidecar'),
-    ('embed', 'Embed in tags'),
-    ('sidecar', 'Sidecar files only'),
+    ('both', 'Tags and Sidecar Files'),
+    ('embed', 'Tags'),
+    ('sidecar', 'Sidecar Files'),
 )
 LYRICS_SAVE_MODE_IDS = frozenset(m[0] for m in LYRICS_SAVE_MODES)
 DEFAULT_LYRICS_SAVE_MODE = 'both'
@@ -49,27 +49,22 @@ def normalize_lyrics_save_mode(value: str | None) -> str:
     return DEFAULT_LYRICS_SAVE_MODE
 
 
-PROGRESS_FILL_MODES: tuple[tuple[str, str], ...] = (
-    ('theme', 'Green'),
-    ('album-art', 'Album art'),
-)
-PROGRESS_FILL_MODE_IDS = frozenset(m[0] for m in PROGRESS_FILL_MODES)
-DEFAULT_PROGRESS_FILL = 'theme'
-
-
-def normalize_progress_fill(value: str | None) -> str:
-    raw = (value or '').strip().lower().replace('_', '-')
-    if raw in PROGRESS_FILL_MODE_IDS:
-        return raw
-    return DEFAULT_PROGRESS_FILL
-
-
 def lyrics_mode_writes_tags(mode: str | None) -> bool:
     return normalize_lyrics_save_mode(mode) in ('embed', 'both')
 
 
 def lyrics_mode_writes_sidecar(mode: str | None) -> bool:
     return normalize_lyrics_save_mode(mode) in ('sidecar', 'both')
+
+
+def quality_row_title(fmt: str) -> str:
+    """Preferences row title for a codec's compression, quality, or bitrate."""
+    key = (fmt or '').strip().lower()
+    if key in ('flac', 'wavpack'):
+        return 'Compression'
+    if key == 'opus':
+        return 'Bitrate'
+    return 'Quality'
 
 
 def normalize_also_encode_format(value: str | None) -> str:
@@ -108,8 +103,8 @@ WAVPACK_LEVELS = (
     ('fast', 'Fast'),
     ('normal', 'Normal'),
     ('high', 'High (Default)'),
-    ('veryhigh', 'Very high'),
-    ('extra', 'High + extra'),
+    ('veryhigh', 'Very High'),
+    ('extra', 'High + Extra'),
 )
 WAVPACK_LEVEL_IDS = frozenset(level for level, _label in WAVPACK_LEVELS)
 DEFAULT_WAVPACK_LEVEL = 'high'
@@ -243,8 +238,8 @@ def opus_bitrate_label(bitrate: int) -> str:
 EXISTING_FILE_POLICIES = (
     ('overwrite', 'Overwrite'),
     ('ask', 'Ask'),
-    ('skip', 'Skip existing'),
-    ('version', 'Keep both'),
+    ('skip', 'Skip Existing'),
+    ('version', 'Keep Both'),
 )
 EXISTING_FILE_POLICY_IDS = frozenset(p[0] for p in EXISTING_FILE_POLICIES)
 DEFAULT_EXISTING_FILES_POLICY = 'overwrite'
@@ -262,17 +257,6 @@ RIP_MODES = (
     ('normal', 'Normal'),
     ('burst', 'Burst'),
 )
-RIP_MODE_SUBTITLES = {
-    'archival': 'Dual-pass → Secure OK',
-    'normal': 'Single-pass with repair (not Secure OK)',
-    'burst': 'Fast -Z (not Secure OK)',
-}
-RIP_MODE_TOOLTIP = (
-    'Secure: dual-pass; can be Secure OK.\n'
-    'Normal: single-pass with repair; never Secure OK.\n'
-    'Burst: fast -Z; never Secure OK.\n'
-    'AccurateRip DB verified is separate.'
-)
 RIP_MODE_IDS = frozenset(m[0] for m in RIP_MODES)
 DEFAULT_RIP_MODE = 'archival'
 
@@ -282,16 +266,6 @@ def normalize_rip_mode(value: str | None) -> str:
     if raw in RIP_MODE_IDS:
         return raw
     return DEFAULT_RIP_MODE
-
-
-def rip_mode_subtitle(value: str | None) -> str:
-    """Short ComboRow subtitle for the selected rip mode."""
-    return RIP_MODE_SUBTITLES.get(normalize_rip_mode(value), RIP_MODE_SUBTITLES[DEFAULT_RIP_MODE])
-
-
-def rip_mode_tooltip(_value: str | None = None) -> str:
-    """Full tooltip explaining modes vs Secure OK / DB verified."""
-    return RIP_MODE_TOOLTIP
 
 
 def migrate_rip_mode_from_legacy(

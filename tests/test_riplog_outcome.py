@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Rip log outcome footer and require-match settings."""
+"""Rip log outcome footer."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from ready2rip.rip.riplog import RipLog
 def test_riplog_outcome_footer() -> None:
     log = RipLog()
     log.verify_accuraterip = True
-    log.require_db_match = True
     log.set_outcome(
         secure_ok=True,
         db_verified=False,
@@ -18,7 +17,8 @@ def test_riplog_outcome_footer() -> None:
     )
     log.finish()
     text = log.render()
-    assert 'require AR match (≥1 MATCH)' in text
+    assert 'require AR match' not in text
+    assert 'strict Secure' not in text
     assert 'Outcome: Pass OK · Secure OK · not DB-verified' in text
 
 

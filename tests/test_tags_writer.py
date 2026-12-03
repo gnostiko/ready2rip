@@ -136,11 +136,13 @@ def test_apply_vorbis_writes_date_barcode_isrc() -> None:
     assert audio['BARCODE'] == ['0123456789012']
     assert audio['ISRC'] == ['USRC17607839']
     assert audio['CATALOGNUMBER'] == ['CAT']
-    # Still omitted extras.
+    # Release Details fields are written (Picard names); non-UUID IDs are not.
+    assert audio['RELEASECOUNTRY'] == ['GB']
+    assert 'MUSICBRAINZ_ALBUMID' not in audio
+    # Still omitted extras (not shown in the UI).
     assert 'MEDIA' not in audio
     assert 'MUSICBRAINZ_RECORDINGID' not in audio
-    assert 'MUSICBRAINZ_ALBUMID' not in audio
-    assert 'RELEASECOUNTRY' not in audio
+    assert 'MUSICBRAINZ_TRACKID' not in audio
     assert 'MUSICBRAINZ_DISCID' not in audio
 
 
@@ -233,7 +235,8 @@ def test_apply_vorbis_rich_credits_off_clears_extras() -> None:
     assert 'WORK' not in audio
     assert 'PRODUCER' not in audio
     assert 'PERFORMER' not in audio
-    assert 'STYLE' not in audio
+    # Style is a genre shown in Release Details: written regardless.
+    assert audio['STYLE'] == ['Should not write']
     assert 'SHOWMOVEMENT' not in audio
 
 

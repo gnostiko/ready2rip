@@ -36,15 +36,11 @@ def test_desktop_and_metainfo_icon_match_application_id() -> None:
     desktop_in = (ROOT / 'data' / f'{APP_ID}.desktop.in').read_text(encoding='utf-8')
     assert 'Icon=@APPLICATION_ID@' in desktop_in
 
-    appimage_desktop = (
-        ROOT / 'appimage' / f'{APP_ID}.desktop'
-    ).read_text(encoding='utf-8')
+    appimage_desktop = (ROOT / 'appimage' / f'{APP_ID}.desktop').read_text(encoding='utf-8')
     assert f'Icon={APP_ID}' in appimage_desktop
     assert f'StartupWMClass={APP_ID}' in appimage_desktop
 
-    metainfo = (ROOT / 'data' / f'{APP_ID}.metainfo.xml.in').read_text(
-        encoding='utf-8'
-    )
+    metainfo = (ROOT / 'data' / f'{APP_ID}.metainfo.xml.in').read_text(encoding='utf-8')
     assert '<icon type="stock">@APPLICATION_ID@</icon>' in metainfo
 
 
@@ -66,9 +62,7 @@ def test_appimage_build_syncs_full_hicolor_and_diricon() -> None:
     assert '256x256/apps/${APP_ID}.png' in script
 
 
-def test_appdir_icon_root_prefers_bundled_hicolor(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_appdir_icon_root_prefers_bundled_hicolor(monkeypatch, tmp_path: Path) -> None:
     appdir = tmp_path / 'AppDir'
     hicolor = appdir / 'usr' / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps'
     hicolor.mkdir(parents=True)
@@ -82,24 +76,14 @@ def test_appdir_icon_root_prefers_bundled_hicolor(
     assert icons._app_icon_file(symbolic=False) == hicolor / f'{APP_ID}.svg'
 
 
-def test_appimage_installs_user_hicolor_from_appdir(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_appimage_installs_user_hicolor_from_appdir(monkeypatch, tmp_path: Path) -> None:
     home = tmp_path / 'home'
     home.mkdir()
     monkeypatch.setenv('HOME', str(home))
     monkeypatch.delenv('FLATPAK_ID', raising=False)
 
     appdir = tmp_path / 'AppDir'
-    src = (
-        appdir
-        / 'usr'
-        / 'share'
-        / 'icons'
-        / 'hicolor'
-        / '128x128'
-        / 'apps'
-    )
+    src = appdir / 'usr' / 'share' / 'icons' / 'hicolor' / '128x128' / 'apps'
     src.mkdir(parents=True)
     icon = src / f'{APP_ID}.png'
     icon.write_bytes(b'\x89PNG\r\n\x1a\n')

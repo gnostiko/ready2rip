@@ -13,6 +13,8 @@ class TrackMetadata:
     artist: str = ''
     musicbrainz_recording_id: str = ''
     isrc: str = ''
+    # Track length from MusicBrainz (ms); 0 = unknown. Used to match the TOC.
+    length_ms: int = 0
     # Unsynced lyrics (plain text) and optional LRC; filled by LRCLIB / manual.
     lyrics: str = ''
     lyrics_synced: str = ''
@@ -60,8 +62,14 @@ class AlbumMetadata:
     disambiguation: str = ''
     medium_count: int = 1
     medium_position: int = 1
-    # True when VA heuristic or MB release-group secondary type Compilation.
+    # MB release-group secondary type Compilation, or the user's own choice when
+    # ``compilation_manual`` is set. Otherwise the effective state is detected
+    # (see metadata.release_details.compilation_effective).
     compilation: bool = False
+    # True once the user flipped the Compilation switch: detection stops.
+    compilation_manual: bool = False
+    # MusicBrainz id of the release's first credited artist (Various Artists check).
+    musicbrainz_album_artist_id: str = ''
     # Release-group primary type from MusicBrainz (e.g. Album, Classical).
     release_group_primary_type: str = ''
     # Album-level production / group credits (fill track gaps at tag time).
