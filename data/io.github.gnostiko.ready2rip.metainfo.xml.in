@@ -4,20 +4,18 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Ready2Rip</name>
-  <summary>Secure CD ripper for Linux</summary>
+  <summary>Simple yet versatile CD ripper</summary>
   <icon type="stock">@APPLICATION_ID@</icon>
   <description>
-    <p>
-      Ready2Rip is a secure CD ripper for Linux. Built as a modern GNOME app, it
-      focuses on careful archival extraction with libcdio-paranoia (test &amp;
-      copy, retries, and drive calibration), then verifies results with
-      AccurateRip.
-    </p>
-    <p>
-      It also looks up metadata via MusicBrainz, writes ReplayGain, and fetches
-      album art with optional embed sizes—so you get trustworthy rips and
-      complete tags in one place.
-    </p>
+    <p>Ready2Rip is a simple yet versatile CD ripper. It offers three different extraction modes (Secure, Normal and Burst) to fit your ripping needs.</p>
+    <p>Some features include:</p>
+    <ul>
+      <li>FLAC, WAV, AIFF, WavPack or ALAC rips with an optional MP3, AAC or Opus copy</li>
+      <li>Simple or extensive music tags, high-quality album art, lyric fetching and ReplayGain calculation</li>
+      <li>‘Test &amp; Copy’ and ‘Copy Image’ features with optional AccurateRip verification</li>
+      <li>Flexible file and folder naming schemes</li>
+      <li>Detailed rip logs and .cue sheets for archivists</li>
+    </ul>
   </description>
   <launchable type="desktop-id">@APPLICATION_ID@.desktop</launchable>
   <url type="homepage">@PACKAGE_URL@</url>
@@ -35,7 +33,7 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="@APPLICATION_VERSION@" date="2026-11-30">
+    <release version="0.5.7" date="2026-11-30">
       <description>
         <p>
           0.5.7: Changed Archival to Secure, refactored code, changed settings
