@@ -1,6 +1,6 @@
 # Ready2Rip
 
-Ready2Rip is a simple yet versatile CD ripper for Linux. It offers three modes of extraction (Secure, Normal and Burst) to fit your ripping needs.
+Ready2Rip is a simple yet versatile CD ripper for Linux. It offers three modes of extraction (Secure, Normal and Burst) to fit your ripping needs, along with extensive metadata, AccurateRip, ReplayGain and archival features
 
 
 
