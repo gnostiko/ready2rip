@@ -1,6 +1,6 @@
 # Ready2Rip
 
-ready2rip is a secure CD ripper for Linux. It extracts with libcdio-paranoia (`cd-paranoia`), checks the result against AccurateRip, and tags the files from MusicBrainz, along with any CD-TEXT, MCN, and ISRC the drive can read.
+Ready2Rip is a simple yet versatile CD ripper for Linux. It offers three modes of extraction (Secure, Normal and Burst) to fit your ripping needs, along with extensive metadata, AccurateRip, ReplayGain and archival features
 
 
 
@@ -24,7 +24,7 @@ Choose a format and rip mode in Settings, then press Rip (Ctrl+R). Files go unde
 
 ## Settings
 
-The primary rip is always lossless: FLAC (default, compression level 5), WAV, AIFF, WavPack, or ALAC. You can also encode a lossy copy of the same rip: MP3 (default V0), AAC (default 256 kbps CBR), Opus (default 160 kbps VBR), or Ogg Vorbis (default Q5, about 160 kbps). Every format is encoded by ffmpeg.
+The primary rip is always lossless: FLAC (default, compression level 5), WAV, AIFF, WavPack, or ALAC. You can also encode a lossy copy of the same rip: MP3 (default V0), AAC (default 256 kbps CBR), or Opus (default 160 kbps VBR).
 
 Rip mode defaults to Secure: secure paranoia with retries, plus a test-and-copy CRC check. Normal is a single paranoia pass with repair. Burst is `cd-paranoia -Z` (paranoia off), which is faster but not Secure-grade. Copy image, off by default, writes one continuous lossless file instead of per-track files. AccurateRip still checks each track in that mode, and the lossy "also encode" step is skipped. If you somehow still have a lossy format selected for the image, it falls back to FLAC.
 
@@ -72,10 +72,16 @@ sudo apt install ./ready2rip_…_amd64.deb   # or _arm64.deb
 ```bash
 sudo dnf install ./ready2rip-….x86_64.rpm   # or .aarch64.rpm
 ```
+Fedora's stock ffmpeg (ffmpeg-free) has no libmp3lame encoder, so MP3 encoding will not work. Enable RPM Fusion (the free repository is enough) and swap to the full build:
+
+```bash
+sudo dnf swap ffmpeg-free ffmpeg --allowerasing
+```
+That is the command from RPM Fusion's [multimedia howto](https://rpmfusion.org/Howto/Multimedia).
 
 ## From source
 
-You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, and Pillow. For the disc, ready2rip requires libcdio-paranoia (`cd-paranoia`); classic Xiph `cdparanoia` is not used. Encoding uses `ffmpeg` only; it must include the `libmp3lame`, `libopus`, `libvorbis`, `flac`, `wavpack`, and `alac` encoders (a standard build does; on Fedora use ffmpeg from RPM Fusion, because `ffmpeg-free` has no MP3 encoder). WAV is written directly and does not need an encoder. Meson, Ninja, and a C compiler are only required if you want to install or package it.
+You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, and Pillow. For the disc, ready2rip requires libcdio-paranoia (`cd-paranoia`); classic Xiph `cdparanoia` is not used. Encoding uses `ffmpeg` only; it must include the `flac`, `libmp3lame`, `libopus`, `libvorbis`, `wavpack`, and `alac` encoders (a standard build does). `libfdk_aac` is optional and used for AAC when present. ffmpeg is also used for ReplayGain. WAV is written directly and does not need an encoder. `cdrdao` is optional (INDEX 00 pregap detection). Meson, Ninja, and a C compiler are only required if you want to install or package it.
 
 ```bash
 # Fedora
@@ -87,21 +93,16 @@ sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
   python3-mutagen python3-pil cd-paranoia ffmpeg
 ```
 
-Add `meson`, `ninja`, and a C compiler if you plan to install with Meson.
+On Fedora, install the full `ffmpeg` from RPM Fusion as shown above; `ffmpeg-free` cannot encode MP3.
 
+Add `meson`, `ninja`, and a C compiler if you plan to install with Meson.
 From the repo root:
 
 ```bash
 ./run
 ```
 
-That starts the GTK app from the source tree. No Meson build is required. To run the tests:
-
-```bash
-pip install --user 'mutagen>=1.47' 'pillow>=10' ruff pytest
-ruff check src tests
-PYTHONPATH=src pytest -q
-```
+That starts the GTK app from the source tree. No Meson build is required.
 
 To install system-wide, or to build packages:
 
@@ -116,6 +117,7 @@ sudo meson install -C build
 ```
 
 After a system install the command is `ready2rip`. There are no extra CLI flags; this is a desktop app.
+
 
 ## Notes
 
