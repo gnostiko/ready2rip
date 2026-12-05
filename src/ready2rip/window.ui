@@ -181,7 +181,7 @@
                                                                 <property name="hexpand">true</property>
                                                                 <property name="vexpand">true</property>
                                                                 <property name="can-shrink">true</property>
-                                                                <property name="content-fit">cover</property>
+                                                                <property name="content-fit">fill</property>
                                                                 <style>
                                                                   <class name="ready2rip-cover-picture"/>
                                                                 </style>

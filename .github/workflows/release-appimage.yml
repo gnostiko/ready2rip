@@ -2,7 +2,7 @@
 # GPG-sign them, and attach to the GitHub Release for the matching tag.
 #
 # Why 26.04: matches current GitHub Actions GA runners and ships a current
-# toolchain / system Python with flac 1.5+. Hosts need glibc ≥ 2.43 (Ubuntu
+# toolchain / system Python with a current ffmpeg. Hosts need glibc ≥ 2.43 (Ubuntu
 # 26.04+ / recent rolling). Older hosts should use deb/rpm or an older
 # AppImage release built on 24.04.
 #
@@ -115,10 +115,7 @@ jobs:
             gnupg \
             zsync \
             cd-paranoia \
-            flac \
-            lame \
             ffmpeg \
-            opus-tools \
             libffi-dev \
             libpcre2-dev \
             zlib1g-dev \
@@ -182,11 +179,16 @@ jobs:
           set -euo pipefail
           echo "runner arch=$(uname -m) expected=${{ matrix.arch }}"
           test "$(uname -m)" = "${{ matrix.arch }}"
-          for t in python3 meson ninja gcc curl cd-paranoia flac lame ffmpeg opusenc zsyncmake gpg; do
+          for t in python3 meson ninja gcc curl cd-paranoia ffmpeg zsyncmake gpg; do
             command -v "$t"
           done
           python3 --version
-          flac --version | head -1
+          ffmpeg -version | head -1
+          encoders="$(ffmpeg -hide_banner -encoders)"
+          for enc in libmp3lame libopus libvorbis flac wavpack alac; do
+            grep -Eq "^ A[.A-Z]{5} ${enc} " <<<"$encoders" \
+              || { echo "ffmpeg lacks the ${enc} encoder"; exit 1; }
+          done
           meson --version
           ldd --version | head -1
 

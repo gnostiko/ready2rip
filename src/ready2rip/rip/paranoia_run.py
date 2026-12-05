@@ -173,6 +173,7 @@ def run_paranoia_streaming(
     try:
         proc = subprocess.Popen(
             run_cmd,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             # Binary pipe + non-blocking reads: never block on a partial line.
@@ -190,10 +191,7 @@ def run_paranoia_streaming(
         deadline = time.monotonic() + timeout if timeout is not None else None
         while True:
             if cancelled():
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
+                _stop_process(proc)
                 break
             if deadline is not None and time.monotonic() > deadline:
                 proc.kill()
@@ -266,5 +264,31 @@ def run_paranoia_streaming(
     except OSError as exc:
         raise RuntimeError(f'Failed to run {what}: {exc}') from exc
     finally:
-        if proc is not None and unregister_proc is not None:
-            unregister_proc(proc)
+        if proc is not None:
+            # An unexpected error (or KeyboardInterrupt) must not orphan a
+            # cd-paranoia that still holds the drive, or leak the stderr pipe.
+            if proc.poll() is None:
+                _stop_process(proc, grace=0.0)
+            if proc.stderr is not None:
+                try:
+                    proc.stderr.close()
+                except OSError:
+                    pass
+            if unregister_proc is not None:
+                unregister_proc(proc)
+
+
+def _stop_process(proc: subprocess.Popen, *, grace: float = 5.0) -> None:
+    """Terminate *proc* (kill if it ignores SIGTERM for *grace* s) and reap it."""
+    try:
+        if grace > 0:
+            proc.terminate()
+            try:
+                proc.wait(timeout=grace)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+        proc.kill()
+        proc.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        log.warning('Could not stop pid %s', proc.pid)

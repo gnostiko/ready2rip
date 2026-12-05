@@ -478,6 +478,7 @@ class RipEngine(
                             '.mp3',
                             '.m4a',
                             '.opus',
+                            '.ogg',
                             '.wav',
                             '.aiff',
                             '.aif',

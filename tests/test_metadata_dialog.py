@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
-from ready2rip.metadata.picker_text import disc_label, subtitle, track_count_mismatch
+from ready2rip.metadata.picker_text import disc_label, subtitle
 
 
 def test_disc_label_only_for_multi_disc() -> None:
@@ -32,12 +32,3 @@ def test_subtitle_includes_disc_and_track_mismatch() -> None:
     assert 'Disc 1/2' in text
     assert '12 tracks (disc has 14)' in text
     assert 'US' in text
-
-
-def test_track_count_mismatch_badge() -> None:
-    album = AlbumMetadata(
-        tracks=[TrackMetadata(number=1, title='A'), TrackMetadata(number=2, title='B')]
-    )
-    assert track_count_mismatch(album, 2) is None
-    assert track_count_mismatch(album, 14) == '2 ≠ 14'
-    assert track_count_mismatch(album, 0) is None

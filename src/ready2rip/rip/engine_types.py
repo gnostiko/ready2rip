@@ -93,10 +93,11 @@ class RipJob:
     encode_format: str = 'flac'  # flac | wav | aiff | wavpack | alac (+ lossy via also-encode)
     flac_compression: int = 5
     wavpack_compression: str = 'high'  # fast | normal | high | veryhigh | extra
-    mp3_quality: str = 'v0'  # LAME v0–v5 or cbr128/192/256/320
-    aac_quality: str = 'cbr256'  # FDK VBR 1–5 or cbr128/192/256/320
+    mp3_quality: str = 'v0'  # LAME v0–v9 or cbr128/160/192/256/320
+    aac_quality: str = 'cbr256'  # VBR 1–5 or cbr128/160/192/256/320
     aac_bitrate: int = 256  # legacy; prefer aac_quality
     opus_bitrate: int = 160
+    vorbis_quality: str = 'q5'  # libvorbis q3–q10
     # Optional second (lossy) encode from the same verified WAV.
     also_encode: bool = False
     also_encode_format: str = 'mp3'
@@ -104,11 +105,11 @@ class RipJob:
     # Used when also_encode_folder == 'custom_folder' (second output root).
     also_encode_directory: str = ''
     apply_replaygain: bool = True
-    # Embed cover into MP3 / M4A / Opus.
+    # Embed cover into MP3 / M4A / Opus / Ogg Vorbis.
     embed_artwork: bool = True
     # Embed cover into FLAC / WAV / AIFF.
     embed_artwork_lossless: bool = False
-    # Lossy embed-sized preview (MP3 / M4A / Opus); prepare re-encodes JPEG Q90.
+    # Lossy embed-sized preview (MP3 / M4A / Opus / Ogg Vorbis); prepare re-encodes JPEG Q90.
     artwork: ArtworkImage | None = None
     # Lossless embed-sized preview (FLAC / WAV / AIFF); prepare re-encodes JPEG Q90.
     artwork_lossless: ArtworkImage | None = None

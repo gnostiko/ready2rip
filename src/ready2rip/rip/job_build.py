@@ -63,6 +63,7 @@ def job_from_settings(
         aac_quality=settings.aac_quality,
         aac_bitrate=settings.aac_bitrate,
         opus_bitrate=settings.opus_bitrate,
+        vorbis_quality=settings.vorbis_quality,
         also_encode=bool(settings.also_encode),
         also_encode_format=normalize_also_encode_format(settings.also_encode_format),
         also_encode_folder=also_folder,

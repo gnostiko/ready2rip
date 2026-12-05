@@ -14,6 +14,36 @@ _STACKED_WIDTH_SHARE = 0.60
 _STACKED_HEIGHT_SHARE = 0.35
 
 
+def fitted_cover_size(src_width: int, src_height: int, edge: int) -> tuple[int, int]:
+    """Width and height of *src* fitted into an *edge*×*edge* box.
+
+    The image keeps its aspect ratio and never exceeds *edge* on either side.
+    Wide covers keep the full width and become shorter; tall covers keep the
+    full height and become narrower; square covers stay *edge*×*edge*.
+    """
+    edge = max(1, int(edge))
+    width, height = int(src_width), int(src_height)
+    if width <= 0 or height <= 0:
+        return edge, edge
+    if width >= height:
+        return edge, max(1, min(edge, round(edge * height / width)))
+    return max(1, min(edge, round(edge * width / height))), edge
+
+
+def cover_frame_halign(*, stacked: bool, frame_width: int, edge: int) -> str:
+    """Horizontal align of the cover frame in the Artwork column.
+
+    Tall covers are narrower than the slot and are centered so they do not
+    hug the leading edge. Wide and square covers fill the slot width, so
+    ``start`` and ``center`` look the same; the wide layout still reports
+    ``start``. When the groups are stacked the frame is always centered,
+    like the Artwork column itself.
+    """
+    if stacked or int(frame_width) < int(edge):
+        return 'center'
+    return 'start'
+
+
 def cover_edge(content_width: int, visible_height: int, *, stacked: bool) -> int:
     """Square cover edge for the given content width and scrolled-view height.
 

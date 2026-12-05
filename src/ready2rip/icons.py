@@ -188,6 +188,7 @@ def _icon_search_roots() -> list[Path]:
 
 def _app_icon_file(*, symbolic: bool = False) -> Path | None:
     """Path to the scalable or symbolic app icon."""
+    names: tuple[str, ...]
     if symbolic:
         names = (f'hicolor/symbolic/apps/{config.APPLICATION_ID}-symbolic.svg',)
     else:

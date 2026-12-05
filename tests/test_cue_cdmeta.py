@@ -12,8 +12,6 @@ from ready2rip.disc.cdmeta import (
     parse_mcn_response,
     read_cd_text,
     read_disc_codes,
-    read_isrc,
-    read_mcn,
 )
 from ready2rip.disc.probe import DiscInfo, TrackInfo
 from ready2rip.metadata.mb_parse import _mb_primary_genre, _mb_style_genres
@@ -119,8 +117,6 @@ def test_cdmeta_failed_device_returns_empty_without_inventing() -> None:
     """Unreadable devices yield empty results; existing album is unchanged."""
     album = AlbumMetadata(title='Keep', artist='Me')
     assert read_cd_text('/dev/null') is None
-    assert read_mcn('/dev/null') == ''
-    assert read_isrc('/dev/null', 1) == ''
     codes = read_disc_codes('/dev/null', [1, 2])
     assert codes.mcn == ''
     assert codes.isrcs == {}

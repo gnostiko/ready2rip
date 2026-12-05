@@ -64,15 +64,18 @@ from ready2rip.rip.cue import (
     write_multi_file_cue_sheet,
 )
 from ready2rip.rip.encode import (
+    VERIFIED_LOSSLESS_FORMATS,
     aac_encode_argv,
     aiff_encode_argv,
     alac_encode_argv,
     encoder_tag_for_format,
     flac_encode_argv,
+    missing_encoder_message,
     mp3_encode_argv,
-    opus_encode_argv,
     opus_ffmpeg_argv,
-    wavpack_encode_argv,
+    parse_pcm_md5,
+    pcm_md5_argv,
+    vorbis_encode_argv,
     wavpack_ffmpeg_argv,
 )
 from ready2rip.rip.encode_dest import (

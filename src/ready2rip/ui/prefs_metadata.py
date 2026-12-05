@@ -52,7 +52,7 @@ ARTWORK_HELP = (
     'Covers are saved at full size as cover.jpg in the album folder. Embedded covers '
     'are scaled so their longest edge matches Size.\n\n'
     'Main Format is the Format chosen on the Output page; Additional Format is the '
-    'optional MP3, AAC or Opus copy. WAV and AIFF keep an embedded cover in an ID3 '
+    'optional MP3, AAC, Opus or Ogg Vorbis copy. WAV and AIFF keep an embedded cover in an ID3 '
     'chunk, which some players ignore.'
 )
 LYRICS_HELP = (

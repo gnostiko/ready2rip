@@ -21,6 +21,7 @@ from ready2rip.rip.encode import encode_command_summary
 from ready2rip.settings_defs import (
     rip_log_aac_quality,
     rip_log_mp3_quality,
+    rip_log_vorbis_quality,
 )
 
 _ENGLISH_MONTHS = (
@@ -108,6 +109,7 @@ class RipLog:
         self.aac_quality: str = 'cbr256'
         self.aac_bitrate: int = 256
         self.opus_bitrate: int = 160
+        self.vorbis_quality: str = 'q5'
         self.also_encode: bool = False
         self.also_encode_format: str = 'mp3'
         self.also_encode_folder: str = 'format_subdir'
@@ -189,6 +191,7 @@ class RipLog:
         )
         self.aac_bitrate = job.aac_bitrate
         self.opus_bitrate = job.opus_bitrate
+        self.vorbis_quality = getattr(job, 'vorbis_quality', '') or 'q5'
         self.also_encode = bool(getattr(job, 'also_encode', False))
         self.also_encode_format = getattr(job, 'also_encode_format', None) or 'mp3'
         self.also_encode_folder = getattr(job, 'also_encode_folder', None) or 'format_subdir'
@@ -361,6 +364,8 @@ class RipLog:
             encode_bits.append(rip_log_aac_quality(self.aac_quality))
         elif fmt == 'opus':
             encode_bits.append(f'{self.opus_bitrate} kBit/s VBR')
+        elif fmt == 'vorbis':
+            encode_bits.append(rip_log_vorbis_quality(self.vorbis_quality))
         else:
             encode_bits.append('PCM')
         lines.append(' · '.join(encode_bits))
@@ -373,6 +378,7 @@ class RipLog:
                 mp3_quality=self.mp3_quality,
                 aac_quality=self.aac_quality,
                 opus_bitrate=self.opus_bitrate,
+                vorbis_quality=self.vorbis_quality,
             )
         )
         if self.also_encode:
@@ -381,6 +387,7 @@ class RipLog:
                 'mp3': 'MP3',
                 'aac': 'AAC',
                 'opus': 'Opus',
+                'vorbis': 'Ogg Vorbis',
             }.get(also_fmt, also_fmt.upper())
             layout = self.also_encode_folder or 'format_subdir'
             if layout == 'custom_folder' and self.also_encode_directory:
@@ -394,6 +401,8 @@ class RipLog:
                 also_bits.append(rip_log_mp3_quality(self.mp3_quality))
             elif also_fmt == 'opus':
                 also_bits.append(f'{self.opus_bitrate} kBit/s VBR')
+            elif also_fmt == 'vorbis':
+                also_bits.append(rip_log_vorbis_quality(self.vorbis_quality))
             lines.append(f'Additional format: {" · ".join(also_bits)}')
             lines.append(
                 'Additional encoder: '
@@ -403,6 +412,7 @@ class RipLog:
                     mp3_quality=self.mp3_quality,
                     aac_quality=self.aac_quality,
                     opus_bitrate=self.opus_bitrate,
+                    vorbis_quality=self.vorbis_quality,
                 )
             )
 

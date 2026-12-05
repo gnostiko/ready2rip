@@ -49,7 +49,7 @@ def build_encoding_settings(window: Ready2RipWindow, settings: Any, ids: list[st
     )
 
     window._also_format_row = Adw.ComboRow(title='Format')
-    window._also_format_row.set_tooltip_text('MP3, AAC, or Opus')
+    window._also_format_row.set_tooltip_text('MP3, AAC, Opus, or Ogg Vorbis')
     window._also_format_row.set_model(Gtk.StringList.new([label for _id, label in ALSO_ENCODERS]))
     window._select_combo(
         window._also_format_row,

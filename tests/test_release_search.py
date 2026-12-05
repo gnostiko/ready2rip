@@ -170,12 +170,6 @@ def test_parse_query_splits_artist_and_title() -> None:
     assert parse_query('Jay-Z').artist == ''  # hyphen inside a word is no separator
 
 
-def test_direct_queries_skip_the_typing_delay() -> None:
-    assert parse_query(MBID).is_direct
-    assert parse_query('075678263927').is_direct
-    assert not parse_query('Gojira').is_direct
-
-
 def test_prefill_from_album_fields() -> None:
     assert prefill_text(AlbumMetadata(title='Fortitude', artist='Gojira')) == 'Gojira – Fortitude'
     assert prefill_text(AlbumMetadata(title='Fortitude')) == 'Fortitude'
@@ -312,7 +306,7 @@ def test_lookup_disc_exact_and_fuzzy() -> None:
     client = ReleaseSearchClient(provider=FakeProvider(routes))
     cands = client.lookup_disc(_ids(3), 3)
     assert [c.match for c in cands] == [MatchLevel.DISC_ID, MatchLevel.TOC]
-    assert all(c.from_disc and c.album is not None for c in cands)
+    assert all(c.album is not None for c in cands)
     assert cands[0].album.discid == DISCID and cands[1].album.discid == ''
     assert [t.length_ms for t in cands[0].album.tracks] == [200000] * 3
     call = client.provider.calls[0]

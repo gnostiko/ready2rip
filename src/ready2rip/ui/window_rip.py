@@ -162,7 +162,7 @@ class RipActionsMixin:
                     folder_art = full
                     self._show_artwork(full, announce=True)
             except Exception:
-                pass
+                log.warning('Artwork fetch before rip failed', exc_info=True)
         elif folder_art is not None and (
             self._artwork_embed is None or self._artwork_embed_lossless is None
         ):
@@ -254,7 +254,25 @@ class RipActionsMixin:
             self._queue_rip_progress(progress)
 
         def worker() -> None:
-            result = engine.run(job, on_progress=on_progress)
+            try:
+                result = engine.run(job, on_progress=on_progress)
+            except Exception as exc:
+                # engine.run catches failures inside its main loop, but setup
+                # (path resolve, overread probe, layout detect, disc image)
+                # runs before it. Always hand a result back so the UI leaves
+                # the ripping state instead of hanging.
+                cancelled = bool(getattr(engine, '_cancelled', False))
+                if cancelled:
+                    log.info('Rip cancelled (%s)', exc)
+                else:
+                    log.exception('Rip failed before the track loop')
+                result = RipResult(
+                    success=False,
+                    cancelled=cancelled,
+                    error='Cancelled' if cancelled else str(exc) or type(exc).__name__,
+                    secure_ok=False,
+                    archival_ok=False,
+                )
 
             def done() -> bool:
                 self._on_rip_finished(result)
@@ -742,7 +760,12 @@ class RipActionsMixin:
         self.eject_button.set_sensitive(False)
 
         def work() -> None:
-            ok, message = eject_drive(device)
+            try:
+                ok, message = eject_drive(device)
+            except Exception as exc:
+                # Keep done() reachable so the Eject button is re-enabled.
+                log.exception('Eject failed on %s', device)
+                ok, message = False, str(exc) or type(exc).__name__
 
             def done() -> bool:
                 self.eject_button.set_sensitive(not self._ripping)

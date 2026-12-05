@@ -11,7 +11,9 @@ from ready2rip.ui.cover_layout import (
     COVER_EDGE_MAX,
     COVER_EDGE_MIN,
     cover_edge,
+    cover_frame_halign,
     distribute_extra_height,
+    fitted_cover_size,
     matched_cover_edge,
 )
 
@@ -69,3 +71,24 @@ def test_distribute_extra_height_is_exact_and_even() -> None:
     assert sum(rows) == 308
     assert max(rows) - min(rows) <= 1
     assert distribute_extra_height([50, 50], 0) == [50, 50]
+
+
+def test_fitted_cover_size_wide_tall_and_square() -> None:
+    assert fitted_cover_size(1676, 1480, 400) == (400, 353)
+    assert fitted_cover_size(900, 1400, 400) == (257, 400)
+    assert fitted_cover_size(1200, 1200, 328) == (328, 328)
+    assert fitted_cover_size(0, 0, 280) == (280, 280)
+    w, h = fitted_cover_size(200, 100, 100)
+    assert w == 100 and h == 50 and w <= 100 and h <= 100
+    w, h = fitted_cover_size(100, 200, 100)
+    assert w == 50 and h == 100
+
+
+def test_cover_frame_halign_centers_tall_covers_in_the_column() -> None:
+    # Tall: narrower than the slot, centered in the wide layout.
+    assert cover_frame_halign(stacked=False, frame_width=211, edge=328) == 'center'
+    # Square and wide fill the slot width; the wide layout keeps 'start'.
+    assert cover_frame_halign(stacked=False, frame_width=328, edge=328) == 'start'
+    # Stacked / narrow layout is always centered.
+    assert cover_frame_halign(stacked=True, frame_width=211, edge=328) == 'center'
+    assert cover_frame_halign(stacked=True, frame_width=328, edge=328) == 'center'

@@ -561,7 +561,7 @@ class ExtractMixin:
                         written = job_pending.future.result()
                 else:
                     written = job_pending.future.result()
-                primary_out: Path | None = None
+                primary_out = None
                 for dest, out_path in zip(job_pending.dests, written, strict=True):
                     outputs.append(out_path)
                     if dest.primary:
@@ -707,6 +707,11 @@ class ExtractMixin:
                             f'(secure retries exhausted; enable Burst '
                             f'Fallback to allow insecure recovery)'
                         )
+                        from ready2rip.verify_mark import attach_crc_verified
+
+                        fail_verify = attach_crc_verified(
+                            local_verify_fail(track_no, fail_msg), False
+                        )
                         report(
                             track_no,
                             RipState.DONE,
@@ -714,7 +719,7 @@ class ExtractMixin:
                             sub=1.0,
                             message=fail_msg,
                             total_units=total_units,
-                            verify_result=local_verify_fail(track_no, fail_msg),
+                            verify_result=fail_verify,
                         )
                         raise _CrcMismatch(track_no, fail_msg)
 
@@ -756,6 +761,8 @@ class ExtractMixin:
 
                 # Local green when AR is off; re-attach AR on DONE so coalescing
                 # cannot drop the VERIFYING verify_result mid-rip.
+                from ready2rip.verify_mark import attach_crc_verified
+
                 done_verify = None
                 if ar_verifier is None:
                     done_verify = local_verify_ok(track_no, message=f'Track {track_no} ripped OK')
@@ -764,6 +771,8 @@ class ExtractMixin:
                         if int(r.track_number) == int(track_no):
                             done_verify = r
                             break
+                crc_now = log_entry.crc_verified if log_entry is not None else None
+                attach_crc_verified(done_verify, crc_now)
                 report(
                     track_no,
                     RipState.DONE,
@@ -1743,7 +1752,7 @@ class ExtractMixin:
                     )
                     return mode_label, primary_stats
                 except Exception:
-                    pass
+                    log.debug('%s: %s WAV not usable after error', what, mode_label, exc_info=True)
 
         if not burst_fallback:
             raise RuntimeError(f'{mode_label.capitalize()} rip failed for {what}: {primary_err}')

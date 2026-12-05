@@ -19,6 +19,7 @@ ALSO_ENCODERS = (
     ('mp3', 'MP3'),
     ('aac', 'AAC'),
     ('opus', 'Opus'),
+    ('vorbis', 'Ogg Vorbis'),
 )
 
 ALSO_ENCODER_IDS = frozenset(e[0] for e in ALSO_ENCODERS)
@@ -125,15 +126,21 @@ def rip_log_wavpack_level(level: str) -> str:
     return key
 
 
-# MP3 presets: VBR (-V n) and CBR (-b n) — lowest quality → highest.
+# MP3 presets: VBR (LAME -V n) and CBR — lowest quality → highest.
+# The kbps in a VBR label is LAME's documented average for 44.1 kHz stereo.
 MP3_QUALITIES = (
-    ('v5', 'V5 (VBR)'),
-    ('v4', 'V4 (VBR)'),
-    ('v3', 'V3 (VBR)'),
-    ('v2', 'V2 (VBR)'),
-    ('v1', 'V1 (VBR)'),
-    ('v0', 'V0 (VBR)'),
+    ('v9', 'V9 (~65 kbps)'),
+    ('v8', 'V8 (~85 kbps)'),
+    ('v7', 'V7 (~100 kbps)'),
+    ('v6', 'V6 (~115 kbps)'),
+    ('v5', 'V5 (~130 kbps)'),
+    ('v4', 'V4 (~165 kbps)'),
+    ('v3', 'V3 (~175 kbps)'),
+    ('v2', 'V2 (~190 kbps)'),
+    ('v1', 'V1 (~225 kbps)'),
+    ('v0', 'V0 (~245 kbps)'),
     ('cbr128', '128 kbps CBR'),
+    ('cbr160', '160 kbps CBR'),
     ('cbr192', '192 kbps CBR'),
     ('cbr256', '256 kbps CBR'),
     ('cbr320', '320 kbps CBR'),
@@ -142,7 +149,7 @@ MP3_QUALITIES = (
 MP3_QUALITY_IDS = frozenset(q[0] for q in MP3_QUALITIES)
 
 # Opus VBR target bitrates (kbps) — lowest → highest.
-OPUS_BITRATES = (96, 128, 160, 192, 256)
+OPUS_BITRATES = (64, 96, 128, 160, 192, 256, 320)
 
 # AAC presets (VBR 1–5) + CBR — lowest quality → highest.
 AAC_QUALITIES = (
@@ -152,12 +159,29 @@ AAC_QUALITIES = (
     ('vbr4', 'VBR 4'),
     ('vbr5', 'VBR 5 (highest)'),
     ('cbr128', '128 kbps CBR'),
+    ('cbr160', '160 kbps CBR'),
     ('cbr192', '192 kbps CBR'),
     ('cbr256', '256 kbps CBR'),
     ('cbr320', '320 kbps CBR'),
 )
 
 AAC_QUALITY_IDS = frozenset(q[0] for q in AAC_QUALITIES)
+
+# Ogg Vorbis (libvorbis ``-q:a``) — lowest quality → highest. The kbps is the
+# usual average for 44.1 kHz stereo; actual VBR rates vary with the music.
+VORBIS_QUALITIES = (
+    ('q3', 'Q3 (~112 kbps)'),
+    ('q4', 'Q4 (~128 kbps)'),
+    ('q5', 'Q5 (~160 kbps)'),
+    ('q6', 'Q6 (~192 kbps)'),
+    ('q7', 'Q7 (~224 kbps)'),
+    ('q8', 'Q8 (~256 kbps)'),
+    ('q9', 'Q9 (~320 kbps)'),
+    ('q10', 'Q10 (~500 kbps)'),
+)
+
+VORBIS_QUALITY_IDS = frozenset(q[0] for q in VORBIS_QUALITIES)
+DEFAULT_VORBIS_QUALITY = 'q5'
 
 
 def normalize_mp3_quality(value: str | None) -> str:
@@ -178,16 +202,19 @@ def mp3_quality_from_bitrate(bitrate: int) -> str:
     return mapping.get(int(bitrate), 'cbr320')
 
 
-def lame_args_for_mp3_quality(quality: str) -> list[str]:
-    """LAME flags for a stored mp3-quality id (without input/output paths)."""
+def ffmpeg_args_for_mp3_quality(quality: str) -> list[str]:
+    """ffmpeg ``libmp3lame`` flags for a stored mp3-quality id.
+
+    ``-q:a n`` is LAME's ``-V n``; CBR presets use ``-b:a``.
+    """
     q = normalize_mp3_quality(quality)
     if q.startswith('v') and q[1:].isdigit():
-        return ['-V', q[1:]]
+        return ['-q:a', q[1:]]
     if q.startswith('cbr'):
         br = q[3:]
         if br.isdigit():
-            return ['-b', br]
-    return ['-V', '0']
+            return ['-b:a', f'{br}k']
+    return ['-q:a', '0']
 
 
 def rip_log_mp3_quality(quality: str) -> str:
@@ -232,6 +259,27 @@ def rip_log_aac_quality(quality: str) -> str:
 
 def opus_bitrate_label(bitrate: int) -> str:
     return f'{int(bitrate)} kbps VBR'
+
+
+def normalize_vorbis_quality(value: str | None) -> str:
+    raw = (value or '').strip().lower()
+    if raw in VORBIS_QUALITY_IDS:
+        return raw
+    return DEFAULT_VORBIS_QUALITY
+
+
+def ffmpeg_args_for_vorbis_quality(quality: str) -> list[str]:
+    """ffmpeg ``libvorbis`` flags for a stored vorbis-quality id."""
+    return ['-q:a', normalize_vorbis_quality(quality)[1:]]
+
+
+def rip_log_vorbis_quality(quality: str) -> str:
+    """Human-readable Vorbis setting for the rip log."""
+    q = normalize_vorbis_quality(quality)
+    for qid, label in VORBIS_QUALITIES:
+        if qid == q:
+            return f'{label} VBR'
+    return q
 
 
 # When an output path already exists (re-rip / same templates).

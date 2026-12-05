@@ -169,21 +169,6 @@ def test_cache_budget_is_500_mb() -> None:
     assert CACHE_MAX_BYTES == 500 * 1024 * 1024
 
 
-def test_clear_all_removes_json_and_covers(tmp_path: Path) -> None:
-    cache = MetadataCache(tmp_path, prune_on_init=False)
-    cache.save(
-        _disc('hhhh8888'),
-        AlbumMetadata(title='Wipe'),
-        artwork=_art(b'\xff\xd8' + b'x' * 40 + b'\xff\xd9'),
-    )
-    assert list(tmp_path.glob('*.json'))
-    assert list((tmp_path / 'covers').iterdir())
-    removed = cache.clear_all()
-    assert removed >= 2
-    assert not list(tmp_path.glob('*.json'))
-    assert not list((tmp_path / 'covers').iterdir())
-
-
 def test_accuraterip_round_trip(tmp_path: Path) -> None:
     from ready2rip.accuraterip import AccurateRipConfidence, AccurateRipResult
 

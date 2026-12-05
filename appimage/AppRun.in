@@ -5,7 +5,7 @@
 HERE="$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")"
 export APPDIR="$HERE"
 
-# Bundled tools first (cd-paranoia, flac, ffmpeg, …)
+# Bundled tools first (cd-paranoia, ffmpeg, …)
 export PATH="$HERE/usr/bin${PATH:+:$PATH}"
 
 # ---------------------------------------------------------------------------

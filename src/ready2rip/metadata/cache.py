@@ -134,6 +134,13 @@ def _prior_artwork_meta(prior: dict, root: Path) -> dict:
     return meta
 
 
+def _crc_verified_from_cache(raw: object) -> bool | None:
+    """Accept JSON true/false; anything else (missing, null) means not tested."""
+    if raw is True or raw is False:
+        return raw
+    return None
+
+
 def accuraterip_to_dicts(results: list[AccurateRipResult]) -> list[dict]:
     out: list[dict] = []
     for r in results:
@@ -149,6 +156,7 @@ def accuraterip_to_dicts(results: list[AccurateRipResult]) -> list[dict]:
                 'crc_v2': r.crc_v2 or '',
                 'matched_version': r.matched_version or '',
                 'message': r.message or '',
+                'crc_verified': r.crc_verified,
             }
         )
     return out
@@ -183,6 +191,7 @@ def accuraterip_from_dicts(raw: object) -> list[AccurateRipResult]:
                 crc_v2=str(item.get('crc_v2') or ''),
                 matched_version=str(item.get('matched_version') or ''),
                 message=str(item.get('message') or ''),
+                crc_verified=_crc_verified_from_cache(item.get('crc_verified')),
             )
         )
     return out
@@ -376,33 +385,6 @@ class MetadataCache:
         except OSError as exc:
             log.warning('Failed to write metadata cache %s: %s', path, exc)
         self.prune()
-
-    def clear_all(self) -> int:
-        """Delete all metadata JSON and covers under the cache root.
-
-        Returns the number of files removed. Preferences / GSettings are untouched.
-        """
-        removed = 0
-        covers = self.root / 'covers'
-        for path in list(self.root.glob('*.json')):
-            try:
-                if path.is_file():
-                    path.unlink()
-                    removed += 1
-            except OSError as exc:
-                log.warning('Failed to delete cache file %s: %s', path, exc)
-        if covers.is_dir():
-            for path in list(covers.iterdir()):
-                try:
-                    if path.is_file():
-                        path.unlink()
-                        removed += 1
-                except OSError as exc:
-                    log.warning('Failed to delete cover %s: %s', path, exc)
-        self.root.mkdir(parents=True, exist_ok=True)
-        covers.mkdir(parents=True, exist_ok=True)
-        log.info('Cleared metadata cache (%s files)', removed)
-        return removed
 
     def prune(self) -> int:
         """Delete oldest cache entries until under the size budget.

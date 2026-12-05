@@ -11,21 +11,8 @@ from ready2rip.rip._engine_shared import *  # noqa: F403
 
 class EncodeMixin:
     def _missing_encoder(self, fmt: str) -> str | None:
-        if fmt == 'flac' and not shutil.which('flac'):
-            return 'flac encoder not found'
-        if fmt == 'wavpack' and not shutil.which('wavpack') and not shutil.which('ffmpeg'):
-            return 'wavpack or ffmpeg required for WavPack'
-        if fmt == 'alac' and not shutil.which('ffmpeg'):
-            return 'ffmpeg required for ALAC'
-        if fmt == 'mp3' and not shutil.which('lame'):
-            return 'lame encoder not found'
-        if fmt == 'aac' and not shutil.which('ffmpeg'):
-            return 'ffmpeg required for AAC'
-        if fmt == 'aiff' and not shutil.which('ffmpeg'):
-            return 'ffmpeg required for AIFF'
-        if fmt == 'opus' and not shutil.which('opusenc') and not shutil.which('ffmpeg'):
-            return 'opusenc or ffmpeg required for Opus'
-        return None
+        """Error text when ffmpeg cannot encode *fmt* (checked before a rip starts)."""
+        return missing_encoder_message(fmt)
 
     def _destinations_for_track(
         self,
@@ -109,6 +96,7 @@ class EncodeMixin:
                         '.mp3',
                         '.m4a',
                         '.opus',
+                        '.ogg',
                     }:
                         out_name = f'{stem_path.stem}{enc_ext}'
                     else:
@@ -329,12 +317,12 @@ class EncodeMixin:
         if fmt == 'flac':
             self._run(
                 flac_encode_argv(wav_path, out_path, job.flac_compression),
-                what='flac',
+                what='ffmpeg flac',
             )
         elif fmt == 'mp3':
             self._run(
                 mp3_encode_argv(wav_path, out_path, job.mp3_quality),
-                what='lame',
+                what='ffmpeg mp3',
             )
         elif fmt == 'aac':
             quality = job.aac_quality or (
@@ -345,33 +333,25 @@ class EncodeMixin:
                 what='ffmpeg aac',
             )
         elif fmt == 'opus':
-            if shutil.which('opusenc'):
-                self._run(
-                    opus_encode_argv(wav_path, out_path, job.opus_bitrate),
-                    what='opusenc',
-                )
-            else:
-                self._run(
-                    opus_ffmpeg_argv(wav_path, out_path, job.opus_bitrate),
-                    what='ffmpeg opus',
-                )
+            self._run(
+                opus_ffmpeg_argv(wav_path, out_path, job.opus_bitrate),
+                what='ffmpeg opus',
+            )
+        elif fmt == 'vorbis':
+            self._run(
+                vorbis_encode_argv(wav_path, out_path, job.vorbis_quality),
+                what='ffmpeg vorbis',
+            )
         elif fmt == 'aiff':
             self._run(
                 aiff_encode_argv(wav_path, out_path),
                 what='ffmpeg aiff',
             )
         elif fmt == 'wavpack':
-            level = job.wavpack_compression or 'high'
-            if shutil.which('wavpack'):
-                self._run(
-                    wavpack_encode_argv(wav_path, out_path, level),
-                    what='wavpack',
-                )
-            else:
-                self._run(
-                    wavpack_ffmpeg_argv(wav_path, out_path, level),
-                    what='ffmpeg wavpack',
-                )
+            self._run(
+                wavpack_ffmpeg_argv(wav_path, out_path, job.wavpack_compression or 'high'),
+                what='ffmpeg wavpack',
+            )
         elif fmt == 'alac':
             self._run(
                 alac_encode_argv(wav_path, out_path),
@@ -382,3 +362,44 @@ class EncodeMixin:
 
         if not out_path.is_file() or out_path.stat().st_size < 100:
             raise RuntimeError(f'Encoder produced no output: {out_path}')
+
+        if fmt in VERIFIED_LOSSLESS_FORMATS:
+            self._verify_lossless_encode(fmt, wav_path, out_path)
+
+    def _pcm_md5(self, path: Path, *, what: str) -> str:
+        """MD5 of *path* decoded to s16le PCM (via ffmpeg)."""
+        code, stdout, stderr = self._run_capture_text(pcm_md5_argv(path), what=what)
+        digest = parse_pcm_md5(stdout) if code == 0 else None
+        if digest is None:
+            detail = (stderr or '').strip()[:300] or f'exit {code}'
+            raise RuntimeError(f'{what} failed: {detail}')
+        return digest
+
+    def _verify_lossless_encode(self, fmt: str, wav_path: Path, out_path: Path) -> None:
+        """Decode the encoded file and require the same PCM as the source WAV.
+
+        Replaces ``flac --verify``. A hash mismatch fails the track and
+        removes the output so it cannot be mistaken for a good archive
+        file. If the probe itself fails (ffmpeg missing, a decode error,
+        a timeout), the track still fails with a clear error but the
+        output is kept. Cancel during the probe is not reported as a
+        verify failure.
+        """
+        label = {'flac': 'FLAC', 'wavpack': 'WavPack', 'alac': 'ALAC'}.get(fmt, fmt.upper())
+        what = f'ffmpeg {fmt} verify'
+        try:
+            expected = self._pcm_md5(wav_path, what=f'{what} (source)')
+            actual = self._pcm_md5(out_path, what=what)
+        except RuntimeError as exc:
+            if self._cancelled:
+                return
+            detail = str(exc).strip() or 'probe failed'
+            raise RuntimeError(f'could not verify the {label} encode: {detail}') from exc
+        if self._cancelled:
+            return
+        if expected != actual:
+            out_path.unlink(missing_ok=True)
+            raise RuntimeError(
+                f'{label} verify failed: the decoded {label} audio does not match the '
+                f'ripped PCM (source MD5 {expected}, decoded MD5 {actual})'
+            )

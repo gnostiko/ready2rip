@@ -23,14 +23,11 @@ from ready2rip.metadata.release_details import (
     compilation_effective,
     compilation_note,
     compilation_reason,
-    filled_count,
     normalize_country,
     normalize_release_type,
     normalize_status,
-    release_group_url,
     release_tag_values,
     release_url,
-    total_count,
     tracks_by_different_artists,
 )
 from ready2rip.tags.writer import TagWriter
@@ -106,28 +103,14 @@ def test_release_details_has_release_level_fields_only() -> None:
     assert 'of {total} filled' not in ui
 
 
-def test_filled_count() -> None:
-    album = _album()
-    # style label cat barcode country edition (6) + status type (2) + 2 IDs = 10;
-    # producer / engineer / mixer on the album do not count (no rows for them).
-    assert filled_count(album) == 10
-    assert filled_count(None) == 0
-    assert filled_count(AlbumMetadata()) == 0
-    assert total_count() == 11
-    # Non-UUID IDs do not count (they are not written either).
-    assert filled_count(AlbumMetadata(musicbrainz_release_id='rel')) == 0
-
-
 def test_compilation_forced_for_various_artists() -> None:
     assert compilation_effective(_album()) == (False, False)
     assert compilation_effective(_album(compilation=True)) == (True, False)
     assert compilation_effective(_album(artist='Various Artists')) == (True, True)
-    assert filled_count(_album(artist='Various Artists')) == 11
 
 
 def test_urls() -> None:
     assert release_url(_album()) == f'https://musicbrainz.org/release/{RID}'
-    assert release_group_url(_album()) == f'https://musicbrainz.org/release-group/{GID}'
     assert release_url(_album(musicbrainz_release_id='bogus')) == ''
     assert release_url(None) == ''
 

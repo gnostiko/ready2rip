@@ -21,6 +21,7 @@ def _settings(**overrides: object) -> SimpleNamespace:
         'aac_quality': 'cbr256',
         'aac_bitrate': 256,
         'opus_bitrate': 160,
+        'vorbis_quality': 'q5',
         'also_encode': False,
         'also_encode_format': 'mp3',
         'also_encode_folder': 'format_subdir',

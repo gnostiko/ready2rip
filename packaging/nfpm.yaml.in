@@ -31,10 +31,7 @@ overrides:
       - python3-mutagen
       - python3-pil
       - cd-paranoia
-      - flac
-      - lame
       - ffmpeg
-      - opus-tools
   rpm:
     depends:
       - python3
@@ -44,7 +41,4 @@ overrides:
       - python3-mutagen
       - python3-pillow
       - libcdio-paranoia
-      - flac
-      - lame
       - ffmpeg
-      - opus-tools

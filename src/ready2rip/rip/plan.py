@@ -19,6 +19,7 @@ ENCODE_EXTENSIONS: dict[str, str] = {
     'mp3': '.mp3',
     'aac': '.m4a',
     'opus': '.opus',
+    'vorbis': '.ogg',
     'wav': '.wav',
     'aiff': '.aiff',
 }
@@ -86,7 +87,7 @@ def place_wav_output(src: Path, dest: Path, *, move: bool) -> None:
 def unique_album_dirs(outputs: list[Path], album_dir: Path | None) -> list[Path]:
     """Lossless album folders that should receive data-track .bin files.
 
-    Lossy companion folders (MP3 / M4A / Opus) are omitted so ``.bin`` stays
+    Lossy companion folders (MP3 / M4A / Opus / Vorbis) are omitted so ``.bin`` stays
     with the primary lossless rip only.
     """
     dirs: list[Path] = []
@@ -96,7 +97,7 @@ def unique_album_dirs(outputs: list[Path], album_dir: Path | None) -> list[Path]
         seen.add(album_dir)
     skip = {'.cue', '.log', '.jpg', '.jpeg', '.png', '.bin'}
     # AAC also-encode folders share ``.m4a`` with ALAC — skip by name.
-    lossy_folders = {format_folder_name(f) for f in ('mp3', 'aac', 'opus')}
+    lossy_folders = {format_folder_name(f) for f in ('mp3', 'aac', 'opus', 'vorbis')}
     for path in outputs:
         suffix = path.suffix.lower()
         if suffix in skip:

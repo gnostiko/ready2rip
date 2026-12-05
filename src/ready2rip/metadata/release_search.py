@@ -65,16 +65,6 @@ class ParsedQuery:
     artist: str = ''
     title: str = ''
 
-    @property
-    def is_direct(self) -> bool:
-        """IDs and codes run at once; free text waits for the typing pause."""
-        return self.kind in (
-            QueryKind.RELEASE_ID,
-            QueryKind.RELEASE_GROUP,
-            QueryKind.BARCODE,
-            QueryKind.CATNO,
-        )
-
 
 class MatchLevel(enum.IntEnum):
     """How well a release fits the inserted disc (higher is better)."""
@@ -105,7 +95,6 @@ class ReleaseCandidate:
     medium_track_counts: list[int] = field(default_factory=list)
     score: int = 0
     match: MatchLevel = MatchLevel.UNKNOWN
-    from_disc: bool = False  # came from the Disc ID / TOC lookup
     is_stub: bool = False  # MusicBrainz CD stub (no release, no MBID)
     album: AlbumMetadata | None = None  # full metadata once loaded
     max_length_delta_s: float | None = None
@@ -328,7 +317,6 @@ def parse_cdstub(data: dict[str, Any] | None, discid: str = '') -> ReleaseCandid
         formats=['CD'],
         medium_track_counts=[count],
         is_stub=True,
-        from_disc=True,
         match=MatchLevel.DISC_ID,
         album=album,
     )
@@ -629,7 +617,6 @@ class ReleaseSearchClient:
                 continue
             exact = bool(discid) and medium_has_disc_id(release, discid)
             cand.match = MatchLevel.DISC_ID if exact else MatchLevel.TOC
-            cand.from_disc = True
             # Tracks come with the lookup: keep a shallow album for lengths.
             cand.album = self.provider._release_to_album(
                 release, discid if exact else '', preferred_track_count=disc_track_count

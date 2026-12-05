@@ -52,7 +52,7 @@
       <summary>Encoder / output format (lossless only)</summary>
       <description>
         The first rip is always lossless (FLAC, WAV, AIFF, WavPack, or ALAC).
-        Use Additional Format for MP3, AAC, or Opus companions.
+        Use Additional Format for MP3, AAC, Opus, or Ogg Vorbis companions.
       </description>
     </key>
 
@@ -73,14 +73,17 @@
       <default>'high'</default>
       <summary>WavPack compression preset</summary>
       <description>
-        Fast / Normal / High / Very high / High+extra. Uses the wavpack CLI
-        when installed; otherwise ffmpeg -c:a wavpack with a matching
-        compression_level.
+        Fast / Normal / High / Very high / High+extra. Encoded with
+        ffmpeg -c:a wavpack and a matching compression_level.
       </description>
     </key>
 
     <key name="mp3-quality" type="s">
       <choices>
+        <choice value="v9"/>
+        <choice value="v8"/>
+        <choice value="v7"/>
+        <choice value="v6"/>
         <choice value="v5"/>
         <choice value="v4"/>
         <choice value="v3"/>
@@ -88,6 +91,7 @@
         <choice value="v1"/>
         <choice value="v0"/>
         <choice value="cbr128"/>
+        <choice value="cbr160"/>
         <choice value="cbr192"/>
         <choice value="cbr256"/>
         <choice value="cbr320"/>
@@ -111,6 +115,7 @@
         <choice value="vbr4"/>
         <choice value="vbr5"/>
         <choice value="cbr128"/>
+        <choice value="cbr160"/>
         <choice value="cbr192"/>
         <choice value="cbr256"/>
         <choice value="cbr320"/>
@@ -131,6 +136,21 @@
       <summary>Opus bitrate (kbps)</summary>
     </key>
 
+    <key name="vorbis-quality" type="s">
+      <choices>
+        <choice value="q3"/>
+        <choice value="q4"/>
+        <choice value="q5"/>
+        <choice value="q6"/>
+        <choice value="q7"/>
+        <choice value="q8"/>
+        <choice value="q9"/>
+        <choice value="q10"/>
+      </choices>
+      <default>'q5'</default>
+      <summary>Ogg Vorbis quality (VBR; lowest → highest)</summary>
+    </key>
+
     <key name="also-encode" type="b">
       <default>false</default>
       <summary>Additional Format: also save a smaller copy from the same rip</summary>
@@ -141,6 +161,7 @@
         <choice value="mp3"/>
         <choice value="aac"/>
         <choice value="opus"/>
+        <choice value="vorbis"/>
       </choices>
       <default>'mp3'</default>
       <summary>Format when Additional Format is on</summary>
@@ -163,7 +184,7 @@
 
     <key name="embed-artwork" type="b">
       <default>true</default>
-      <summary>Embed album artwork in lossy encodes (MP3, M4A, Opus)</summary>
+      <summary>Embed album artwork in lossy encodes (MP3, M4A, Opus, Ogg Vorbis)</summary>
     </key>
 
     <key name="embed-artwork-lossless" type="b">
@@ -191,7 +212,7 @@
       <default>600</default>
       <summary>Lossy embed artwork edge length (pixels)</summary>
       <description>
-        Longest edge for covers embedded into MP3 / M4A / Opus (300–800).
+        Longest edge for covers embedded into MP3 / M4A / Opus / Ogg Vorbis (300–800).
         Folder cover.jpg stays full resolution. Default is 600.
       </description>
     </key>

@@ -26,7 +26,6 @@ class CueTrack:
     # PREGAP command (silence not stored in the file), typically track-1 pause.
     pregap_sectors: int = 0
     is_data: bool = False
-    data_mode: str = 'MODE1/2352'
 
 
 def sectors_to_msf(sectors: int) -> str:

@@ -9,4 +9,4 @@ Categories=AudioVideo;Audio;Music;
 Keywords=CD;Rip;Audio;Music;AccurateRip;MusicBrainz;
 StartupNotify=true
 StartupWMClass=io.github.gnostiko.ready2rip
-X-AppImage-Version=0.5.8
+X-AppImage-Version=0.5.9

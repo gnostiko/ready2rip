@@ -10,7 +10,7 @@
 # Build-host requirements:
 #   python3 (>=3.11), pip, meson, ninja, gcc, curl
 #   PyGObject + GTK 4 + libadwaita (bundled into the image)
-#   cd-paranoia (libcdio-paranoia), flac, lame, ffmpeg (recommended; bundled)
+#   cd-paranoia (libcdio-paranoia), ffmpeg (every encoder; bundled)
 #
 # Preferred build host: Ubuntu 26.04 (glibc 2.43). Set GNOME_PREFIX to a prefix
 # from appimage/build-gnome-prefix.sh so GLib/GTK/Adw stay pinned and portable.
@@ -726,13 +726,27 @@ else
   exit 1
 fi
 
-for tool in flac lame ffmpeg eject opusenc; do
-  if command -v "$tool" >/dev/null 2>&1; then
-    copy_bin_with_libs "$(command -v "$tool")" "$tool" || true
-  else
-    echo "    warning: $tool not on host (optional)"
-  fi
-done
+# ffmpeg encodes every output format (libmp3lame, libopus, libvorbis, flac,
+# wavpack, alac), so the build host must have it with those encoders.
+if command -v ffmpeg >/dev/null 2>&1; then
+  copy_bin_with_libs "$(command -v ffmpeg)" ffmpeg
+  host_encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null || true)"
+  for enc in libmp3lame libopus libvorbis flac wavpack alac; do
+    if ! grep -Eq "^ A[.A-Z]{5} ${enc} " <<<"$host_encoders"; then
+      echo "error: host ffmpeg has no ${enc} encoder (needed for a working AppImage)" >&2
+      exit 1
+    fi
+  done
+else
+  echo "error: ffmpeg required on build host for a working AppImage" >&2
+  exit 1
+fi
+
+if command -v eject >/dev/null 2>&1; then
+  copy_bin_with_libs "$(command -v eject)" eject || true
+else
+  echo "    warning: eject not on host (optional)"
+fi
 
 # libdiscid optional (MusicBrainz discid put path)
 for lib in /usr/lib/libdiscid.so* /usr/lib64/libdiscid.so* \
@@ -946,7 +960,6 @@ run_linuxdeploy() {
     --appdir="$APPDIR"
     --executable="${APPDIR}/usr/bin/python3"
     --executable="${APPDIR}/usr/bin/cd-paranoia"
-    --executable="${APPDIR}/usr/bin/flac"
     --desktop-file="${APPDIR}/usr/share/applications/${APP_ID}.desktop"
     --icon-file="${APPDIR}/${APP_ID}.png"
   )

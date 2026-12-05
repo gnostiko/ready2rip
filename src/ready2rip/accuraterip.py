@@ -44,6 +44,8 @@ class AccurateRipResult:
     message: str = ''
     # True for mid-rip local OK/fail icons (not AccurateRip DB); never cache.
     local: bool = False
+    # Test & copy: True/False when a dual-pass was performed; None if not tested.
+    crc_verified: bool | None = None
 
 
 def local_verify_ok(track_number: int, message: str = 'Track ripped OK') -> AccurateRipResult:

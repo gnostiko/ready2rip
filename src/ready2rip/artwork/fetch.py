@@ -426,34 +426,6 @@ def encode_jpeg_baseline(im, *, quality: int = JPEG_EMBED_QUALITY) -> bytes:
     return buf.getvalue()
 
 
-def jpeg_as_baseline(
-    image: ArtworkImage,
-    *,
-    quality: int = JPEG_EMBED_QUALITY,
-) -> ArtworkImage:
-    """Re-encode *image* to baseline JPEG at *quality* (no resize).
-
-    Never returns *image* unchanged — used when tag embeds must be JPEG Q90
-    regardless of source format or prior encode.
-    """
-    try:
-        from PIL import Image
-    except ImportError as exc:
-        raise ValueError('Pillow is required to encode JPEG artwork') from exc
-    with Image.open(io.BytesIO(image.data)) as im:
-        rgb = _pil_rgb(im)
-        width, height = rgb.size
-        data = encode_jpeg_baseline(rgb, quality=quality)
-    return ArtworkImage(
-        data=data,
-        mime='image/jpeg',
-        width=width,
-        height=height,
-        source=image.source,
-        url=image.url,
-    )
-
-
 def itunes_hires_url(url: str, size: int = 10000) -> str:
     """Rewrite an iTunes artwork URL to request a large resolution.
 
@@ -627,7 +599,7 @@ def texture_from_artwork(image: ArtworkImage, display_max: int = 0):
 
 # Decoding and scaling a cover is by far the heaviest thing the window does
 # while it is being resized, so both steps are cached: the decoded source once
-# per image, and the finished square texture per (image, size).
+# per image, and the finished texture per (image, slot size).
 _SOURCE_DECODE_MAX = 4096
 _COVER_TEXTURE_CACHE_SIZE = 4
 _source_cache: tuple[ArtworkImage, int, object] | None = None
@@ -654,11 +626,12 @@ def _decoded_source(image: ArtworkImage):
 
 
 def cover_texture_from_artwork(image: ArtworkImage, edge: int = 240):
-    """Square, center-cropped texture at *edge*×*edge* for a fixed cover widget.
+    """Texture of *image* fitted into an *edge*×*edge* box, aspect preserved.
 
-    Pre-sizing avoids ``Gtk.Picture`` expanding to the image's natural size.
-    Pass *edge* in **device pixels** (logical size × scale factor) for sharp
-    HiDPI output. Results are cached per image and size.
+    Wide covers are *edge* wide and shorter; tall covers are *edge* tall and
+    narrower. Pass *edge* in **device pixels** (logical size × scale factor)
+    for sharp HiDPI output. Results are cached per image and slot size. The
+    source bytes are not modified.
     """
     edge = max(1, int(edge))
     key = (id(image), edge, len(image.data or b''))
@@ -680,6 +653,8 @@ def _build_cover_texture(image: ArtworkImage, edge: int):
     gi.require_version('GdkPixbuf', '2.0')
     from gi.repository import GdkPixbuf
 
+    from ready2rip.ui.cover_layout import fitted_cover_size
+
     pixbuf = _decoded_source(image)
     if pixbuf is None:
         return texture_from_artwork(image, display_max=edge)
@@ -687,41 +662,42 @@ def _build_cover_texture(image: ArtworkImage, edge: int):
     w, h = pixbuf.get_width(), pixbuf.get_height()
     if w <= 0 or h <= 0:
         return None
-
-    # Scale so the shorter side becomes *edge* (cover / crop-to-fill).
-    scale = max(edge / w, edge / h)
-    nw = max(edge, round(w * scale))
-    nh = max(edge, round(h * scale))
-    # HYPER is slower but much cleaner than BILINEAR for downscales.
-    interp = GdkPixbuf.InterpType.HYPER
-    scaled = pixbuf.scale_simple(nw, nh, interp)
-    if scaled is None:
-        return None
-
-    x = max(0, (scaled.get_width() - edge) // 2)
-    y = max(0, (scaled.get_height() - edge) // 2)
-    # new_subpixbuf shares pixels; copy so the texture owns stable data.
-    cropped = scaled.new_subpixbuf(x, y, edge, edge)
-    if cropped is None:
-        return _texture_from_pixbuf(scaled)
-    try:
-        cropped = cropped.copy()
-    except Exception:
-        pass
-    return _texture_from_pixbuf(cropped)
+    nw, nh = fitted_cover_size(w, h, edge)
+    if (nw, nh) != (w, h):
+        # HYPER is slower but much cleaner than BILINEAR for downscales.
+        pixbuf = pixbuf.scale_simple(nw, nh, GdkPixbuf.InterpType.HYPER)
+        if pixbuf is None:
+            return None
+    return _texture_from_pixbuf(pixbuf)
 
 
 _LOGICAL_PAINTABLE_CLASS = None
 
 
-def logical_size_paintable(texture, edge: int):
-    """Wrap a HiDPI *texture* so its intrinsic size is *edge* logical px.
+def logical_size_from_texture(texture, scale: int) -> tuple[int, int]:
+    """Logical CSS pixel size of a device-pixel *texture* at *scale*.
+
+    Rounding the texture's own dimensions (instead of fitting the source
+    image into the slot again) keeps the paintable aspect identical to the
+    texture under ``ContentFit.FILL`` on HiDPI, where integer scaling can
+    differ from ``fitted_cover_size(src, edge)`` by a pixel.
+    """
+    scale = max(1, int(scale))
+    return (
+        max(1, round(int(texture.get_width()) / scale)),
+        max(1, round(int(texture.get_height()) / scale)),
+    )
+
+
+def logical_size_paintable(texture, width: int, height: int | None = None):
+    """Wrap a HiDPI *texture* so its intrinsic size is logical CSS pixels.
 
     ``Gdk.Texture`` reports its pixel size as its intrinsic size, so a cover
-    texture built at ``edge × scale_factor`` made ``Gtk.Picture`` ask for twice
+    texture built at ``size × scale_factor`` made ``Gtk.Picture`` ask for twice
     the width at 125 %/200 % scaling. The Artwork column then grew wider than
     the cover, leaving a gap before the Album list. Drawing still uses every
-    texture pixel, so the cover stays sharp.
+    texture pixel, so the cover stays sharp. *height* defaults to *width*
+    (square placeholder).
     """
     global _LOGICAL_PAINTABLE_CLASS
     if _LOGICAL_PAINTABLE_CLASS is None:
@@ -733,23 +709,24 @@ def logical_size_paintable(texture, edge: int):
         class _LogicalSizePaintable(GObject.Object, Gdk.Paintable):
             __gtype_name__ = 'Ready2RipLogicalSizePaintable'
 
-            def __init__(self, tex, size: int) -> None:
+            def __init__(self, tex, width: int, height: int | None = None) -> None:
                 super().__init__()
                 self._texture = tex
-                self._edge = max(1, int(size))
+                self._width = max(1, int(width))
+                self._height = max(1, int(height if height is not None else width))
 
             @property
             def texture(self):
                 return self._texture
 
             def do_get_intrinsic_width(self) -> int:
-                return self._edge
+                return self._width
 
             def do_get_intrinsic_height(self) -> int:
-                return self._edge
+                return self._height
 
             def do_get_intrinsic_aspect_ratio(self) -> float:
-                return 1.0
+                return self._width / self._height
 
             def do_get_flags(self):
                 # Static size and contents (GDK_PAINTABLE_STATIC_*).
@@ -759,14 +736,14 @@ def logical_size_paintable(texture, edge: int):
                 self._texture.snapshot(snapshot, width, height)
 
         _LOGICAL_PAINTABLE_CLASS = _LogicalSizePaintable
-    return _LOGICAL_PAINTABLE_CLASS(texture, edge)
+    return _LOGICAL_PAINTABLE_CLASS(texture, width, height)
 
 
 def blank_cover_texture(edge: int, *, scale: int = 1):
-    """Transparent *edge*×*edge* (× scale) texture to hold the cover slot size.
+    """Transparent *edge*×*edge* (× scale) texture to hold the placeholder slot.
 
     An empty ``Gtk.Picture`` collapses without a paintable; this keeps the
-    placeholder frame the same size as real artwork.
+    placeholder frame the same size as a square cover.
     """
     import gi
 
@@ -783,22 +760,24 @@ def blank_cover_texture(edge: int, *, scale: int = 1):
 
 
 def apply_artwork_to_picture(picture_widget, image: ArtworkImage, *, edge: int = 240) -> bool:
-    """Show *image* full-bleed on a fixed-size ``Gtk.Picture`` cover.
+    """Show *image* in a ``Gtk.Picture`` fitted to an *edge*×*edge* slot.
 
-    *edge* is the logical CSS-pixel size of the cover widget. The texture is
-    built at ``edge × scale_factor`` so HiDPI displays stay sharp.
+    The texture matches the image's aspect ratio (wide covers are shorter,
+    tall covers narrower) and is built at device pixels so HiDPI stays sharp.
+    It is cached; we do not rescale on every redraw. *image.data* is not
+    changed. The caller sizes the cover frame to the same aspect.
     """
     scale = 1
     try:
         scale = max(1, int(picture_widget.get_scale_factor()))
     except Exception:
         pass
-    texture = cover_texture_from_artwork(image, edge=max(1, int(edge) * scale))
+    dev = max(1, int(edge) * scale)
+    texture = cover_texture_from_artwork(image, edge=dev)
     if texture is None:
         return False
-    # Report the logical edge, not the HiDPI pixel size, as the natural size.
-    picture_widget.set_paintable(logical_size_paintable(texture, int(edge)))
-    # Already cropped square — avoid another soft COVER resample.
+    width, height = logical_size_from_texture(texture, scale)
+    picture_widget.set_paintable(logical_size_paintable(texture, width, height))
     try:
         from gi.repository import Gtk
 
@@ -808,8 +787,8 @@ def apply_artwork_to_picture(picture_widget, image: ArtworkImage, *, edge: int =
     return True
 
 
-def rescale_cover_paintable(picture_widget, edge: int) -> bool:
-    """Re-report the current cover at *edge* logical px without rebuilding it.
+def rescale_cover_paintable(picture_widget, width: int, height: int | None = None) -> bool:
+    """Re-report the current cover at a new logical size without rebuilding it.
 
     Used while the window is being resized: the existing texture is simply
     drawn at the new size by the GPU, and a crisp one is built once resizing
@@ -819,7 +798,7 @@ def rescale_cover_paintable(picture_widget, edge: int) -> bool:
     texture = getattr(current, 'texture', None)
     if texture is None:
         return False
-    picture_widget.set_paintable(logical_size_paintable(texture, int(edge)))
+    picture_widget.set_paintable(logical_size_paintable(texture, int(width), height))
     return True
 
 

@@ -107,24 +107,3 @@ def artist_style_for_container(
     """
     del suffix, encode_format, m4a_feat_artists
     return normalize_artist_style(style)
-
-
-def format_title_with_artists(
-    title: str | None,
-    artist: str | None,
-    style: str | None = DEFAULT_ARTIST_STYLE,
-) -> str:
-    """Return *title* unchanged.
-
-    Featured guests belong on the artist string (``format_artists`` / ``feat.``
-    style), not the title. *artist* / *style* are accepted for call-site
-    compatibility.
-    """
-    del artist, style
-    return (title or '').strip()
-
-
-def primary_artist(value: str | None) -> str:
-    """First name from a multi-artist string (empty if none)."""
-    names = split_artists(value)
-    return names[0] if names else ''

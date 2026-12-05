@@ -10,7 +10,6 @@ from ready2rip.metadata.mb_credits import (
     release_group_is_compilation,
     release_group_primary_type,
 )
-from ready2rip.metadata.models import AlbumMetadata, TrackMetadata, album_shows_credit_fields
 
 
 def test_credits_multi_composer_and_lyricist() -> None:
@@ -195,26 +194,6 @@ def test_release_group_compilation_and_va() -> None:
     assert release_group_primary_type({'primary-type': 'Classical'}) == 'Classical'
     assert is_va_album_artist('Various Artists')
     assert not is_va_album_artist('Radiohead')
-
-
-def test_album_shows_credit_fields() -> None:
-    assert not album_shows_credit_fields(AlbumMetadata(title='X', artist='Y'))
-    assert album_shows_credit_fields(
-        AlbumMetadata(title='X', artist='Y', release_group_primary_type='Classical')
-    )
-    assert album_shows_credit_fields(
-        AlbumMetadata(
-            title='X',
-            artist='Y',
-            tracks=[TrackMetadata(number=1, composer='Bach')],
-        )
-    )
-    assert album_shows_credit_fields(AlbumMetadata(title='X', artist='Y', genre='Classical'))
-    assert album_shows_credit_fields(AlbumMetadata(title='X', artist='Y', producer='Rick Rubin'))
-    # Substring must not match (e.g. "operatic" / compound names).
-    assert not album_shows_credit_fields(
-        AlbumMetadata(title='X', artist='Y', genre='operatic rock')
-    )
 
 
 def test_credits_conductor_from_work_relations() -> None:

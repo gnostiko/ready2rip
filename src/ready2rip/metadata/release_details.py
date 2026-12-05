@@ -99,11 +99,6 @@ def release_url(album: AlbumMetadata | None) -> str:
     return f'{MB_SITE}/release/{rid}' if is_mbid(rid) else ''
 
 
-def release_group_url(album: AlbumMetadata | None) -> str:
-    gid = (album.musicbrainz_release_group_id if album else '') or ''
-    return f'{MB_SITE}/release-group/{gid}' if is_mbid(gid) else ''
-
-
 # MusicBrainz "Various Artists" special-purpose artist.
 VARIOUS_ARTISTS_MBID = '89ad4ac3-39f7-470e-963a-56509c546377'
 
@@ -191,24 +186,6 @@ def compilation_effective(album: AlbumMetadata | None) -> tuple[bool, bool]:
 def compilation_note(album: AlbumMetadata | None) -> str:
     """Subtitle for the Compilation row (empty when the user chose it)."""
     return _REASON_TEXT.get(compilation_reason(album), '')
-
-
-def filled_count(album: AlbumMetadata | None) -> int:
-    """Number of Release Details rows that have a value (the group's suffix)."""
-    if album is None:
-        return 0
-    count = sum(1 for spec in ALL_TEXT_FIELDS if str(getattr(album, spec.attr, '') or '').strip())
-    count += bool((album.status or '').strip())
-    count += bool((album.release_group_primary_type or '').strip())
-    count += compilation_effective(album)[0]
-    count += is_mbid(album.musicbrainz_release_id)
-    count += is_mbid(album.musicbrainz_release_group_id)
-    return count
-
-
-def total_count() -> int:
-    """All rows the count can reach (for the tooltip "5 of 11 filled")."""
-    return len(ALL_TEXT_FIELDS) + 5
 
 
 # —— Tag values (Picard / MusicBrainz tag mapping) ——

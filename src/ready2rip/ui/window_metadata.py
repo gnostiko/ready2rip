@@ -616,7 +616,6 @@ class MetadataActionsMixin:
         self._artwork_embed = None
         self._artwork_embed_lossless = None
         self._banner_seed = None
-        self._banner_css_key = None
         self._banner_css_frac = -1.0
         if hasattr(self, '_apply_banner_fill'):
             self._apply_banner_fill()
@@ -692,22 +691,21 @@ class MetadataActionsMixin:
             self._artwork_embed_lossless = None
 
     def _show_artwork(self, image: ArtworkImage, *, announce: bool = False) -> None:
-        """Show *image* full-bleed in the cover frame."""
+        """Show *image* in a cover frame that matches its aspect ratio."""
         size = getattr(self, '_cover_display_size', self._COVER_SIZE)
-        self.cover_picture.set_content_fit(Gtk.ContentFit.COVER)
         self._apply_cover_display_size(size)
 
         if not apply_artwork_to_picture(self.cover_picture, image, edge=size):
             self._show_placeholder_cover()
             self._sync_cover_action_sensitivity()
             return
+        self._sync_cover_widgets_to_paintable()
 
         self.cover_placeholder.set_visible(False)
         self._set_cover_frame_empty(False)
         self._update_cover_size_label()
         if hasattr(self, '_refresh_banner_art_color'):
             self._refresh_banner_art_color()
-            self._banner_css_key = None
             self._banner_css_frac = -1.0
             if hasattr(self, '_apply_banner_fill'):
                 self._apply_banner_fill()

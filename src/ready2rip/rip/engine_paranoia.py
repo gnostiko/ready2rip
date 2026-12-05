@@ -211,11 +211,23 @@ class ParanoiaMixin:
         what: str,
         timeout: int | None = None,
     ) -> tuple[int, str]:
+        code, _stdout, stderr = self._run_capture_text(cmd, what=what, timeout=timeout)
+        return code, stderr
+
+    def _run_capture_text(
+        self,
+        cmd: list[str],
+        *,
+        what: str,
+        timeout: int | None = None,
+    ) -> tuple[int, str, str]:
+        """Run *cmd* (cancellable) and return ``(exit code, stdout, stderr)``."""
         log.info('Running %s: %s', what, ' '.join(cmd))
         proc: subprocess.Popen[str] | None = None
         try:
             proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -224,7 +236,7 @@ class ParanoiaMixin:
             with self._proc_lock:
                 self._procs.add(proc)
             try:
-                _stdout, stderr = proc.communicate(timeout=timeout)
+                stdout, stderr = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 try:
@@ -233,7 +245,7 @@ class ParanoiaMixin:
                     pass
                 raise RuntimeError(f'{what} timed out after {timeout}s') from None
             code = proc.returncode if proc is not None else -1
-            return code if code is not None else -1, stderr or ''
+            return (code if code is not None else -1), stdout or '', stderr or ''
         except OSError as exc:
             raise RuntimeError(f'Failed to run {what}: {exc}') from exc
         finally:

@@ -211,6 +211,9 @@ button.ready2rip-track-extras-toggle image.ready2rip-track-extras-arrow {{
 .ready2rip-track-status-ok {{
     color: @success_color;
 }}
+.ready2rip-track-status-warning {{
+    color: @warning_color;
+}}
 .ready2rip-track-status-error {{
     color: @error_color;
 }}

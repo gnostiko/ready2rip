@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 
 import gi
@@ -18,6 +19,8 @@ from ready2rip.drive_setup import (
     save_calibration,
 )
 from ready2rip.settings import SettingsStore
+
+log = logging.getLogger(__name__)
 
 _SETUP_CSS = """
 .ready2rip-setup-flash {
@@ -288,11 +291,17 @@ class DriveSetupDialog(Adw.Dialog):
             def on_prog(msg: str, frac: float) -> None:
                 GLib.idle_add(self._update_progress, msg, frac)
 
-            result = calibrate_drive_offset(
-                device,
-                on_progress=on_prog,
-                should_cancel=self._cancel.is_set,
-            )
+            try:
+                result = calibrate_drive_offset(
+                    device,
+                    on_progress=on_prog,
+                    should_cancel=self._cancel.is_set,
+                )
+            except Exception as exc:
+                # Without a result the dialog would stay busy with Start and
+                # the device row disabled.
+                log.exception('Offset detection failed on %s', device)
+                result = CalibrationResult(success=False, message=str(exc) or type(exc).__name__)
 
             def done() -> bool:
                 self._busy = False

@@ -9,10 +9,8 @@ from ready2rip.tags.artists import (
     ARTIST_STYLE_SLASH,
     artist_style_for_container,
     format_artists,
-    format_title_with_artists,
     join_names_natural,
     normalize_artists,
-    primary_artist,
     split_artists,
 )
 
@@ -35,21 +33,6 @@ def test_format_artists_styles() -> None:
     assert format_artists(value, ARTIST_STYLE_SLASH) == 'Main / Guest / Other'
     assert format_artists(value, ARTIST_STYLE_FEAT) == 'Main feat. Guest & Other'
     assert format_artists('Solo', ARTIST_STYLE_FEAT) == 'Solo'
-
-
-def test_format_title_with_artists_leaves_title_clean() -> None:
-    # Guests belong on the artist string; title is never rewritten.
-    assert format_title_with_artists('Song', 'Main; Guest; Other', ARTIST_STYLE_FEAT) == 'Song'
-    assert format_title_with_artists('Song', 'Main; Guest', ARTIST_STYLE_SLASH) == 'Song'
-    assert (
-        format_title_with_artists('Song feat. Someone', 'Main; Guest', ARTIST_STYLE_FEAT)
-        == 'Song feat. Someone'
-    )
-
-
-def test_primary_artist() -> None:
-    assert primary_artist('Main; Guest') == 'Main'
-    assert primary_artist('') == ''
 
 
 def test_artist_style_for_container_no_m4a_override() -> None:

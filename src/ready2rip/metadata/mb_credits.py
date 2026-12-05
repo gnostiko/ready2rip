@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Set
 from typing import Any
 
 from ready2rip.tags.artists import join_artists, split_artists
@@ -50,7 +51,7 @@ def _uniq_join(names: list[str]) -> str:
 def _collect_artist_names(
     relations: list[Any] | None,
     *,
-    roles: set[str],
+    roles: Set[str],
 ) -> list[str]:
     """Ordered unique artist names for any of *roles*."""
     want = {r.casefold() for r in roles}

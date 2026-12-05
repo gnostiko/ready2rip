@@ -47,11 +47,14 @@ from ready2rip.settings_defs import (
     OPUS_BITRATES,
     RIP_MODE_IDS,
     RIP_MODES,
+    VORBIS_QUALITIES,
+    VORBIS_QUALITY_IDS,
     WAVPACK_LEVEL_IDS,
     WAVPACK_LEVELS,
     aac_quality_from_bitrate,
     derive_extract_flags,
-    lame_args_for_mp3_quality,
+    ffmpeg_args_for_mp3_quality,
+    ffmpeg_args_for_vorbis_quality,
     lyrics_mode_writes_sidecar,
     lyrics_mode_writes_tags,
     migrate_rip_mode_from_legacy,
@@ -65,11 +68,13 @@ from ready2rip.settings_defs import (
     normalize_lyrics_save_mode,
     normalize_mp3_quality,
     normalize_rip_mode,
+    normalize_vorbis_quality,
     normalize_wavpack_level,
     opus_bitrate_label,
     quality_row_title,
     rip_log_aac_quality,
     rip_log_mp3_quality,
+    rip_log_vorbis_quality,
     rip_log_wavpack_level,
 )
 from ready2rip.tags.artists import (
@@ -107,6 +112,8 @@ __all__ = [
     'RIP_MODES',
     'RIP_MODE_IDS',
     'SCHEMA_ID',
+    'VORBIS_QUALITIES',
+    'VORBIS_QUALITY_IDS',
     'WAVPACK_LEVELS',
     'WAVPACK_LEVEL_IDS',
     'AppSettings',
@@ -117,7 +124,8 @@ __all__ = [
     'default_output_directory',
     'derive_extract_flags',
     'display_output_directory',
-    'lame_args_for_mp3_quality',
+    'ffmpeg_args_for_mp3_quality',
+    'ffmpeg_args_for_vorbis_quality',
     'lyrics_mode_writes_sidecar',
     'lyrics_mode_writes_tags',
     'migrate_rip_mode_from_legacy',
@@ -132,12 +140,14 @@ __all__ = [
     'normalize_lyrics_save_mode',
     'normalize_mp3_quality',
     'normalize_rip_mode',
+    'normalize_vorbis_quality',
     'normalize_wavpack_level',
     'opus_bitrate_label',
     'quality_row_title',
     'repair_doubled_output_directory',
     'rip_log_aac_quality',
     'rip_log_mp3_quality',
+    'rip_log_vorbis_quality',
     'rip_log_wavpack_level',
 ]
 
@@ -157,6 +167,7 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'aac_quality': ('aac-quality', 'string'),
     'aac_bitrate': ('aac-bitrate', 'int'),
     'opus_bitrate': ('opus-bitrate', 'int'),
+    'vorbis_quality': ('vorbis-quality', 'string'),
     'also_encode': ('also-encode', 'bool'),
     'also_encode_format': ('also-encode-format', 'string'),
     'also_encode_folder': ('also-encode-folder', 'string'),
@@ -392,6 +403,7 @@ class AppSettings:
     # Legacy mirror of CBR aac_quality; prefer aac_quality.
     aac_bitrate: int = 256
     opus_bitrate: int = 160
+    vorbis_quality: str = 'q5'
     also_encode: bool = False
     also_encode_format: str = 'mp3'
     also_encode_folder: str = 'format_subdir'
@@ -546,6 +558,9 @@ def _normalize_string_setting(
         current = replace(current, aac_quality=value)
         if value.startswith('cbr') and value[3:].isdigit():
             current = replace(current, aac_bitrate=int(value[3:]))
+    elif attr == 'vorbis_quality':
+        value = normalize_vorbis_quality(value)
+        current = replace(current, vorbis_quality=value)
     elif attr == 'artist_style':
         value = normalize_artist_style(value)
         current = replace(current, artist_style=value)
@@ -620,6 +635,7 @@ class SettingsStore:
                     else _get_int(s, 'aac-bitrate', 256)
                 ),
                 opus_bitrate=s.get_int('opus-bitrate'),
+                vorbis_quality=normalize_vorbis_quality(_get_string(s, 'vorbis-quality', 'q5')),
                 also_encode=_get_bool(s, 'also-encode', False),
                 also_encode_format=normalize_also_encode_format(
                     _get_string(s, 'also-encode-format', 'mp3')

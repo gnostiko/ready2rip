@@ -24,7 +24,7 @@ Choose a format and rip mode in Settings, then press Rip (Ctrl+R). Files go unde
 
 ## Settings
 
-The primary rip is always lossless: FLAC (default, compression level 5), WAV, AIFF, WavPack, or ALAC. You can also encode a lossy copy of the same rip: MP3 (default V0), AAC (default 256 kbps CBR), or Opus (default 160 kbps VBR).
+The primary rip is always lossless: FLAC (default, compression level 5), WAV, AIFF, WavPack, or ALAC. You can also encode a lossy copy of the same rip: MP3 (default V0), AAC (default 256 kbps CBR), Opus (default 160 kbps VBR), or Ogg Vorbis (default Q5, about 160 kbps). Every format is encoded by ffmpeg.
 
 Rip mode defaults to Secure: secure paranoia with retries, plus a test-and-copy CRC check. Normal is a single paranoia pass with repair. Burst is `cd-paranoia -Z` (paranoia off), which is faster but not Secure-grade. Copy image, off by default, writes one continuous lossless file instead of per-track files. AccurateRip still checks each track in that mode, and the lossy "also encode" step is skipped. If you somehow still have a lossy format selected for the image, it falls back to FLAC.
 
@@ -75,19 +75,19 @@ sudo dnf install ./ready2rip-….x86_64.rpm   # or .aarch64.rpm
 
 ## From source
 
-You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, and Pillow. For the disc, ready2rip requires libcdio-paranoia (`cd-paranoia`); classic Xiph `cdparanoia` is not used. Encoding uses `flac`, `lame`, `ffmpeg`, and `opusenc`. ffmpeg can also handle Opus, WavPack, ALAC, and AIFF if the dedicated tools are missing. WAV is written directly and does not need an encoder. Meson, Ninja, and a C compiler are only required if you want to install or package it.
+You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, and Pillow. For the disc, ready2rip requires libcdio-paranoia (`cd-paranoia`); classic Xiph `cdparanoia` is not used. Encoding uses `ffmpeg` only; it must include the `libmp3lame`, `libopus`, `libvorbis`, `flac`, `wavpack`, and `alac` encoders (a standard build does; on Fedora use ffmpeg from RPM Fusion, because `ffmpeg-free` has no MP3 encoder). WAV is written directly and does not need an encoder. Meson, Ninja, and a C compiler are only required if you want to install or package it.
 
 ```bash
 # Fedora
 sudo dnf install python3-gobject gtk4 libadwaita python3-mutagen python3-pillow \
-  libcdio-paranoia flac lame ffmpeg opus-tools
+  libcdio-paranoia ffmpeg
 
 # Debian / Ubuntu
 sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
-  python3-mutagen python3-pil cd-paranoia flac lame ffmpeg opus-tools
+  python3-mutagen python3-pil cd-paranoia ffmpeg
 ```
 
-Add `meson`, `ninja`, and a C compiler if you plan to install with Meson. `wavpack` is optional; ffmpeg can encode WavPack without it.
+Add `meson`, `ninja`, and a C compiler if you plan to install with Meson.
 
 From the repo root:
 

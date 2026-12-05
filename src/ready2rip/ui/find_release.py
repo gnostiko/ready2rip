@@ -24,13 +24,14 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from ready2rip.metadata.models import AlbumMetadata
 from ready2rip.metadata.providers import LookupCancelled
 from ready2rip.metadata.release_search import (
     MIN_TEXT_QUERY_CHARS,
     MatchLevel,
+    ParsedQuery,
     QueryKind,
     ReleaseCandidate,
     ReleaseSearchClient,
@@ -89,7 +90,7 @@ class FindReleaseDialog(Adw.Dialog):
         self._search_candidates: list[ReleaseCandidate] = []
         self._search_total = 0
         self._last_query = parse_query('')
-        self._searched_query = None
+        self._searched_query: ParsedQuery | None = None
         self._client: ReleaseSearchClient | None = None
         self._generation = 0
         self._busy_loading_release = False
@@ -468,16 +469,26 @@ class FindReleaseDialog(Adw.Dialog):
             halign=Gtk.Align.CENTER,
         )
         thumb.add_css_class('dim-label')
+        # Fixed 48×48 slot so row titles stay aligned; the visible frame
+        # inside it shrinks to the image's aspect once the thumb loads.
+        slot = Gtk.Box(
+            width_request=THUMB_SIZE,
+            height_request=THUMB_SIZE,
+            hexpand=False,
+            valign=Gtk.Align.CENTER,
+        )
         frame = Gtk.Box(
             width_request=THUMB_SIZE,
             height_request=THUMB_SIZE,
             hexpand=False,
+            halign=Gtk.Align.CENTER,
             valign=Gtk.Align.CENTER,
             css_classes=['ready2rip-release-thumb'],
         )
         frame.set_overflow(Gtk.Overflow.HIDDEN)
         frame.append(thumb)
-        row.add_prefix(frame)
+        slot.append(frame)
+        row.add_prefix(slot)
 
         suffix = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
         badge = Gtk.Label(css_classes=['caption-heading'])
@@ -556,12 +567,31 @@ class FindReleaseDialog(Adw.Dialog):
 
     @staticmethod
     def _set_thumbnail(frame: Gtk.Box, data: bytes) -> None:
+        from ready2rip.artwork.fetch import (
+            ArtworkImage,
+            cover_texture_from_artwork,
+            logical_size_from_texture,
+            logical_size_paintable,
+        )
+
+        image = ArtworkImage(data, 'image/jpeg', 0, 0, 'coverartarchive')
+        scale = 1
         try:
-            texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(data))
-        except GLib.Error:
+            scale = max(1, int(frame.get_scale_factor()))
+        except Exception:
+            pass
+        texture = cover_texture_from_artwork(image, edge=THUMB_SIZE * scale)
+        if texture is None:
             return
-        # Gtk.Image draws a paintable at a fixed square size (no natural-size growth).
-        picture = Gtk.Image(paintable=texture, pixel_size=THUMB_SIZE)
+        width, height = logical_size_from_texture(texture, scale)
+        frame.set_size_request(width, height)
+        picture = Gtk.Picture(
+            content_fit=Gtk.ContentFit.FILL,
+            can_shrink=True,
+            hexpand=True,
+            vexpand=True,
+        )
+        picture.set_paintable(logical_size_paintable(texture, width, height))
         picture.update_property([Gtk.AccessibleProperty.LABEL], ['Cover'])
         child = frame.get_first_child()
         if child is not None:

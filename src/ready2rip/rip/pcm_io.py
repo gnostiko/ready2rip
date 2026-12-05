@@ -8,6 +8,7 @@ import struct
 import wave
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 
 @dataclass
@@ -18,7 +19,7 @@ class CddaWavView:
     mm: mmap.mmap
     pcm_offset: int
     nframes: int
-    _fh: object = None
+    _fh: BinaryIO | None = None
 
     @property
     def pcm_nbytes(self) -> int:

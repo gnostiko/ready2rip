@@ -15,7 +15,7 @@ from ready2rip.settings_defs import (
 # ``.m4a`` carefully — prefer format ids via ``is_lossless_format``.
 LOSSLESS_FORMATS = frozenset({'flac', 'wav', 'aiff', 'wavpack', 'alac'})
 LOSSLESS_EXTENSIONS = frozenset({'.flac', '.wav', '.aiff', '.aif', '.wv'})
-LOSSY_FORMATS = frozenset({'mp3', 'aac', 'opus'})
+LOSSY_FORMATS = frozenset({'mp3', 'aac', 'opus', 'vorbis'})
 
 _FORMAT_FOLDER_NAMES = {
     'flac': 'FLAC',
@@ -26,6 +26,7 @@ _FORMAT_FOLDER_NAMES = {
     'mp3': 'MP3',
     'aac': 'M4A',
     'opus': 'Opus',
+    'vorbis': 'Vorbis',
 }
 
 
@@ -43,16 +44,6 @@ def normalize_encode_format(value: str | None) -> str:
     if raw in LOSSLESS_FORMATS:
         return raw
     return 'flac'
-
-
-def should_embed_artwork_for_format(fmt: str, *, embed_lossy: bool, embed_lossless: bool) -> bool:
-    """Whether *fmt* should receive an embedded cover."""
-    key = (fmt or '').strip().lower()
-    if is_lossy_format(key):
-        return bool(embed_lossy)
-    if is_lossless_format(key):
-        return bool(embed_lossless)
-    return False
 
 
 def is_lossless_extension(ext: str) -> bool:

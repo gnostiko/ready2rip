@@ -554,6 +554,11 @@ class CopyImageMixin:
                 image_test_copy_ok = bool(
                     job.test_and_copy and not job.burst_mode and mode != 'burst'
                 )
+                # Dual-pass image CRC applies to every TOC-sliced track.
+                if job.test_and_copy and not job.burst_mode:
+                    image_crc_verified: bool | None = bool(image_test_copy_ok)
+                else:
+                    image_crc_verified = None
 
                 ar_verifier: AccurateRipVerifier | None = None
                 if job.verify_accuraterip:
@@ -582,6 +587,7 @@ class CopyImageMixin:
                     notes=notes,
                     rip_log=rip_log,
                     report=report,
+                    crc_verified=image_crc_verified,
                 )
 
                 if self._cancelled:

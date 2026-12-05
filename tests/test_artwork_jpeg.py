@@ -16,7 +16,6 @@ from ready2rip.artwork.fetch import (
     ArtworkFetcher,
     ArtworkImage,
     encode_jpeg_baseline,
-    jpeg_as_baseline,
 )
 from ready2rip.rip.artwork_prep import prepare_artwork, scaled_embed
 from ready2rip.rip.engine_types import RipJob
@@ -69,26 +68,6 @@ def test_encode_jpeg_baseline_is_not_progressive() -> None:
     with Image.open(io.BytesIO(data)) as im:
         assert not im.info.get('progressive')
         assert im.size == (64, 64)
-
-
-def test_jpeg_as_baseline_strips_progressive() -> None:
-    buf = io.BytesIO()
-    _rgb_image(128).save(buf, format='JPEG', quality=85, progressive=True)
-    progressive = buf.getvalue()
-    assert not _is_baseline_jpeg(progressive)
-
-    src = ArtworkImage(
-        data=progressive,
-        mime='image/jpeg',
-        width=128,
-        height=128,
-        source='test',
-    )
-    out = jpeg_as_baseline(src)
-    assert out.mime == 'image/jpeg'
-    assert _is_baseline_jpeg(out.data)
-    with Image.open(io.BytesIO(out.data)) as im:
-        assert not im.info.get('progressive')
 
 
 def test_resize_always_reencodes_baseline_q90() -> None:

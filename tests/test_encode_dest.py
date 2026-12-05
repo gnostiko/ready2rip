@@ -11,7 +11,6 @@ from ready2rip.rip.encode_dest import (
     format_folder_name,
     is_lossy_format,
     normalize_encode_format,
-    should_embed_artwork_for_format,
 )
 from ready2rip.rip.plan import (
     EncodeDest,
@@ -92,15 +91,6 @@ def test_is_lossy_format() -> None:
     assert not is_lossy_format('aiff')
     assert not is_lossy_format('wavpack')
     assert not is_lossy_format('alac')
-
-
-def test_should_embed_artwork_for_format() -> None:
-    assert should_embed_artwork_for_format('mp3', embed_lossy=True, embed_lossless=False)
-    assert should_embed_artwork_for_format('aac', embed_lossy=True, embed_lossless=False)
-    assert not should_embed_artwork_for_format('flac', embed_lossy=True, embed_lossless=False)
-    assert should_embed_artwork_for_format('flac', embed_lossy=True, embed_lossless=True)
-    assert should_embed_artwork_for_format('wav', embed_lossy=False, embed_lossless=True)
-    assert not should_embed_artwork_for_format('opus', embed_lossy=False, embed_lossless=True)
 
 
 def test_unique_album_dirs_skips_lossy_for_data_bins(tmp_path: Path) -> None:

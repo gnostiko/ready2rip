@@ -27,19 +27,26 @@ def build_lyrics_popover(view: LyricsView | None, number: int) -> Gtk.Popover:
     popover = Gtk.Popover()
     popover.add_css_class('ready2rip-lyrics-popover')
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    # Vertical inset only on the box. Horizontal inset lives on the header
+    # and the text, equally, so an overlay scrollbar can sit in the right
+    # padding without making that side look wider than the left.
     box.set_margin_top(12)
     box.set_margin_bottom(12)
-    box.set_margin_start(12)
-    box.set_margin_end(12)
+    box.set_margin_start(0)
+    box.set_margin_end(0)
 
     if view is None:
         empty = Gtk.Label(label='No lyrics', xalign=0.0)
         empty.add_css_class('dim-label')
+        empty.set_margin_start(12)
+        empty.set_margin_end(12)
         box.append(empty)
         popover.set_child(box)
         return popover
 
     header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    header.set_margin_start(12)
+    header.set_margin_end(12)
     title = Gtk.Label(label=view.title or f'Track {number:02d}', xalign=0.0)
     title.add_css_class('heading')
     title.set_ellipsize(Pango.EllipsizeMode.END)
@@ -58,11 +65,13 @@ def build_lyrics_popover(view: LyricsView | None, number: int) -> Gtk.Popover:
     text.set_width_chars(MIN_CHARS)
     text.set_max_width_chars(TEXT_CHARS)
     text.set_selectable(True)
-    text.set_margin_end(12)  # keep the overlay scrollbar off the words
+    text.set_margin_start(12)
+    text.set_margin_end(12)
     text.add_css_class('ready2rip-lyrics-text')
 
     scroller = Gtk.ScrolledWindow()
     scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroller.set_overlay_scrolling(True)
     scroller.set_propagate_natural_width(True)
     scroller.set_max_content_height(MAX_HEIGHT)
     scroller.set_propagate_natural_height(True)

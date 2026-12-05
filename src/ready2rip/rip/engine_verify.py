@@ -19,8 +19,10 @@ class VerifyMixin:
         ar_verifier: AccurateRipVerifier | None,
         ar_results: list[AccurateRipResult],
         rip_log: RipLog | None,
+        crc_verified: bool | None = None,
     ) -> None:
         """Append per-track ERROR results when Copy Image PCM cannot be loaded."""
+        from ready2rip.verify_mark import attach_crc_verified
         mode_label = f'{extract_mode} (copy image)'
         for track in disc.tracks:
             entry = None
@@ -38,6 +40,7 @@ class VerifyMixin:
                     AccurateRipConfidence.ERROR,
                     message=message,
                 )
+                attach_crc_verified(ar, crc_verified)
                 ar_results.append(ar)
                 if entry is not None:
                     entry.accuraterip = ar
@@ -55,8 +58,10 @@ class VerifyMixin:
         notes: list[str],
         rip_log: RipLog | None,
         report: Callable[[RipState, float, str], None],
+        crc_verified: bool | None = None,
     ) -> None:
         """TOC-split a continuous image WAV; AccurateRip and/or local Verify icons."""
+        from ready2rip.verify_mark import attach_crc_verified
         if not disc.tracks:
             return
         # AccurateRip off: still emit local OK per track once the image is readable.
@@ -66,6 +71,7 @@ class VerifyMixin:
                 if self._cancelled:
                     break
                 ar = local_verify_ok(track.number, message='Image track ripped OK')
+                attach_crc_verified(ar, crc_verified)
                 report(
                     RipState.VERIFYING,
                     0.75,
@@ -91,6 +97,7 @@ class VerifyMixin:
                 ar_verifier=ar_verifier,
                 ar_results=ar_results,
                 rip_log=rip_log,
+                crc_verified=crc_verified,
             )
             for track in disc.tracks:
                 ar = AccurateRipResult(
@@ -98,6 +105,7 @@ class VerifyMixin:
                     AccurateRipConfidence.ERROR,
                     message=msg,
                 )
+                attach_crc_verified(ar, crc_verified)
                 report(
                     RipState.VERIFYING,
                     0.72,
@@ -161,6 +169,7 @@ class VerifyMixin:
                         AccurateRipConfidence.ERROR,
                         message=msg,
                     )
+                    attach_crc_verified(ar, crc_verified)
                     ar_results.append(ar)
                     if log_entry is not None:
                         log_entry.accuraterip = ar
@@ -190,6 +199,9 @@ class VerifyMixin:
                         log_entry.copy_crc = _crc
 
                 ar = ar_verifier.verify_pcm(pcm, track.number)
+                attach_crc_verified(ar, crc_verified)
+                if log_entry is not None:
+                    log_entry.crc_verified = crc_verified
                 ar_results.append(ar)
                 notes.append(f'Track {track.number} AR: {ar.message}')
                 if log_entry is not None:
@@ -298,18 +310,14 @@ class VerifyMixin:
                 return dest.is_file() and dest.stat().st_size > 1000
             except OSError:
                 return False
-        if suffix == '.flac':
-            flac = shutil.which('flac')
-            if not flac:
-                return False
-            cmd = [flac, '-d', '-f', '-o', str(dest), str(src)]
-        elif suffix in {'.aiff', '.aif', '.wv'}:
+        if suffix in {'.flac', '.aiff', '.aif', '.wv'}:
             ffmpeg = shutil.which('ffmpeg')
             if not ffmpeg:
                 return False
             cmd = [
                 ffmpeg,
                 '-y',
+                '-nostdin',
                 '-i',
                 str(src),
                 '-acodec',
@@ -330,6 +338,7 @@ class VerifyMixin:
             cmd = [
                 ffmpeg,
                 '-y',
+                '-nostdin',
                 '-i',
                 str(src),
                 '-acodec',
@@ -341,7 +350,7 @@ class VerifyMixin:
                 str(dest),
             ]
         else:
-            # Lossy companions (mp3/opus/aac) — cannot re-verify for archival.
+            # Lossy companions (mp3/opus/vorbis/aac) — cannot re-verify for archival.
             return False
         try:
             completed = subprocess.run(
@@ -349,6 +358,7 @@ class VerifyMixin:
                 check=False,
                 capture_output=True,
                 text=True,
+                stdin=subprocess.DEVNULL,
                 timeout=600,
                 env=subprocess_env_for(cmd),
             )
@@ -407,6 +417,9 @@ class VerifyMixin:
             ar_results.append(ar)
             if log_entry is not None:
                 log_entry.accuraterip = ar
+            from ready2rip.verify_mark import attach_crc_verified
+
+            attach_crc_verified(ar, log_entry.crc_verified if log_entry is not None else None)
             report(
                 track_no,
                 RipState.VERIFYING,

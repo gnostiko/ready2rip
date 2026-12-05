@@ -711,6 +711,46 @@ def test_cover_rerenders_crisp_once_after_resize(app, monkeypatch):
     win.destroy()
 
 
+def test_tall_cover_is_centered_in_the_artwork_column(app):
+    from gi.repository import GdkPixbuf
+
+    from ready2rip.artwork.fetch import ArtworkImage
+
+    win = _make_window(app)
+    _load(win)
+    win._art_stacked = False
+
+    def _art(w: int, h: int) -> ArtworkImage:
+        pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, w, h)
+        pixbuf.fill(0x3060C0FF)
+        _ok, data = pixbuf.save_to_bufferv('png', [], [])
+        return ArtworkImage(bytes(data), 'image/png', w, h, 'test')
+
+    win._artwork = _art(900, 1400)
+    win._show_artwork(win._artwork)
+    _iterate(50)
+    assert win.cover_frame.get_halign() == Gtk.Align.CENTER
+    assert win.cover_frame.get_valign() == Gtk.Align.START
+    fw, fh = win._cover_frame_size(win._cover_display_size)
+    assert fw < win._cover_display_size
+    assert fh == win._cover_display_size
+    # Column stays slot-wide; the Artwork heading is unchanged.
+    assert win.art_group.get_size_request()[0] == win._cover_display_size
+    assert win.art_group.get_halign() == Gtk.Align.START
+
+    win._artwork = _art(1676, 1480)
+    win._show_artwork(win._artwork)
+    _iterate(50)
+    assert win.cover_frame.get_halign() == Gtk.Align.START
+    assert win.cover_frame.get_valign() == Gtk.Align.START
+
+    win._artwork = _art(300, 300)
+    win._show_artwork(win._artwork)
+    _iterate(50)
+    assert win.cover_frame.get_halign() == Gtk.Align.START
+    win.destroy()
+
+
 def test_additional_format_subtitle_comes_back_when_copy_image_is_turned_off(app):
     win = _make_window(app)
     row = win._also_encode_row
@@ -954,6 +994,44 @@ def test_quality_row_title_follows_codec_and_hides_for_pcm(app):
     win.destroy()
 
 
+def test_additional_format_quality_lists_cover_common_levels(app):
+    win = _make_window(app)
+    win.store.update(also_encode=True, also_encode_format='mp3')
+    win.sync_options_from_store()
+    win._also_encode_row.set_expanded(True)
+
+    def labels() -> list[str]:
+        model = win._also_quality_row.get_model()
+        return [model.get_string(i) for i in range(model.get_n_items())]
+
+    mp3 = labels()
+    assert [label.split()[0] for label in mp3[:10]] == [f'V{n}' for n in range(9, -1, -1)]
+    assert {'128 kbps CBR', '160 kbps CBR', '192 kbps CBR', '256 kbps CBR', '320 kbps CBR'} <= set(
+        mp3
+    )
+
+    win.store.update(also_encode_format='aac')
+    win.sync_options_from_store()
+    aac = labels()
+    assert 'VBR 1' in aac and 'VBR 5 (highest)' in aac and '160 kbps CBR' in aac
+
+    win.store.update(also_encode_format='opus')
+    win.sync_options_from_store()
+    assert labels() == [f'{n} kbps VBR' for n in (64, 96, 128, 160, 192, 256, 320)]
+
+    win.store.update(also_encode_format='vorbis', vorbis_quality='q7')
+    win.sync_options_from_store()
+    assert win._also_quality_row.get_title() == 'Quality'
+    assert labels() == [
+        f'Q{n} (~{k} kbps)'
+        for n, k in zip(range(3, 11), (112, 128, 160, 192, 224, 256, 320, 500), strict=True)
+    ]
+    assert win._also_quality_row.get_selected() == 4  # Q7
+    win._also_quality_row.set_selected(6)
+    assert win.store.get().vorbis_quality == 'q9'
+    win.destroy()
+
+
 def test_additional_format_folder_only_visible_for_custom_location(app):
     win = _make_window(app)
     win.store.update(also_encode=True, also_encode_folder='format_subdir')
@@ -1085,6 +1163,17 @@ def test_long_lyrics_scroll_within_a_capped_popover(app):
     )
     assert scroller.get_height() <= scroller.get_max_content_height()
     assert scroller.get_vadjustment().get_upper() > scroller.get_vadjustment().get_page_size()
+    assert scroller.get_overlay_scrolling()
+    box = button.get_popover().get_child()
+    text = next(
+        w
+        for w in _descendants(button.get_popover())
+        if isinstance(w, Gtk.Label) and 'ready2rip-lyrics-text' in w.get_css_classes()
+    )
+    header = box.get_first_child()
+    assert box.get_margin_start() == box.get_margin_end() == 0
+    assert text.get_margin_start() == text.get_margin_end() == 12
+    assert header.get_margin_start() == header.get_margin_end() == 12
     button.popdown()
     win.destroy()
 

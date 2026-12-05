@@ -67,32 +67,6 @@ def read_cd_text(device: str) -> CdTextInfo | None:
     return info
 
 
-def read_mcn(device: str) -> str:
-    """Return the disc media catalog number (UPC/EAN), or ``''``."""
-    from ready2rip.disc.mmc import MmcDevice
-
-    try:
-        with MmcDevice(device, nonblock=False) as mmc:
-            raw = mmc.read_mcn_raw()
-    except OSError as exc:
-        log.debug('MCN open failed on %s: %s', device, exc)
-        return ''
-    return parse_mcn_response(raw) if raw else ''
-
-
-def read_isrc(device: str, track: int) -> str:
-    """Return the ISRC for *track*, or ``''``."""
-    from ready2rip.disc.mmc import MmcDevice
-
-    try:
-        with MmcDevice(device, nonblock=False) as mmc:
-            raw = mmc.read_isrc_raw(track)
-    except OSError as exc:
-        log.debug('ISRC open failed on %s track %s: %s', device, track, exc)
-        return ''
-    return parse_isrc_response(raw) if raw else ''
-
-
 def read_disc_codes(device: str, track_numbers: list[int]) -> DiscCodes:
     """Read MCN once and ISRCs for each track in *track_numbers*."""
     from ready2rip.disc.mmc import MmcDevice

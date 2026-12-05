@@ -16,7 +16,6 @@ gi.require_version('Adw', '1')
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ready2rip import config
-from ready2rip.accuraterip import AccurateRipConfidence
 from ready2rip.artwork.fetch import (
     ArtworkImage,
     apply_artwork_to_picture,
@@ -48,6 +47,7 @@ from ready2rip.settings import (
     FLAC_LEVELS,
     MP3_QUALITIES,
     OPUS_BITRATES,
+    VORBIS_QUALITIES,
     WAVPACK_LEVELS,
     SettingsStore,
     also_encode_directory_subtitle,
@@ -56,6 +56,7 @@ from ready2rip.settings import (
     normalize_aac_quality,
     normalize_also_encode_format,
     normalize_mp3_quality,
+    normalize_vorbis_quality,
     normalize_wavpack_level,
     opus_bitrate_label,
     quality_row_title,
@@ -70,7 +71,9 @@ from ready2rip.ui.adaptive import (
 )
 from ready2rip.ui.cover_layout import (
     cover_edge,
+    cover_frame_halign,
     distribute_extra_height,
+    fitted_cover_size,
     matched_cover_edge,
 )
 from ready2rip.ui.cover_menu import cover_menu_model
@@ -277,7 +280,6 @@ class Ready2RipWindow(
         self._banner_shown = 0.0
         self._banner_target = 0.0
         self._banner_css_frac = -1.0
-        self._banner_css_key = None
         self._banner_tick_id: int | None = None
         self._banner_last_us = 0
         self._banner_hold = False
@@ -312,6 +314,7 @@ class Ready2RipWindow(
         self._mp3_qualities = [qid for qid, _label in MP3_QUALITIES]
         self._aac_qualities = [qid for qid, _label in AAC_QUALITIES]
         self._opus_values = list(OPUS_BITRATES)
+        self._vorbis_qualities = [qid for qid, _label in VORBIS_QUALITIES]
         self._also_formats = [fid for fid, _label in ALSO_ENCODERS]
         self._also_folders = [fid for fid, _label in ALSO_FOLDER_LAYOUTS]
         self._quality_kind: str | None = None
@@ -347,7 +350,7 @@ class Ready2RipWindow(
         try:
             self._rebuild_drive_rows(device, allow_optical=False)
         except Exception:
-            pass
+            log.debug('Drive rows not filled at startup', exc_info=True)
         # Album EntryRows must not open in edit mode on launch.
         self._clear_window_focus()
         self._start_async_probe(device, reason='startup')
@@ -469,14 +472,15 @@ class Ready2RipWindow(
         self._settings_dialog.present(self)
 
     def _setup_cover_widget(self) -> None:
-        """Square cover beside Album; actions on hover."""
+        """Cover beside Album; the frame follows the image aspect ratio."""
         self._cover_display_size = self._COVER_SIZE
         for widget in (self.cover_overlay, self.cover_picture):
             widget.set_hexpand(True)
             widget.set_vexpand(True)
         self.cover_frame.set_hexpand(False)
         self.cover_frame.set_vexpand(False)
-        self.cover_frame.set_halign(Gtk.Align.CENTER)
+        self.cover_frame.set_valign(Gtk.Align.START)
+        self._sync_cover_frame_align()
         # Rounded .card corners must clip the artwork too (GTK clips children to
         # the rounded border box when overflow is hidden).
         self.cover_frame.set_overflow(Gtk.Overflow.HIDDEN)
@@ -626,6 +630,7 @@ class Ready2RipWindow(
         self._art_stacked = view.get_layout_name() == LAYOUT_NARROW
         # Centered above Album when stacked; flush with Album when side by side.
         self.art_group.set_halign(Gtk.Align.CENTER if self._art_stacked else Gtk.Align.START)
+        self._sync_cover_frame_align()
         self._on_art_album_geometry(force=True)
 
     def _on_size_class_changed(self, _bp, applied: bool, name: str) -> None:
@@ -723,12 +728,15 @@ class Ready2RipWindow(
         prev = getattr(self, '_cover_display_size', None)
         if size == prev and not force and (not crisp or self._cover_crisp_size == size):
             return
+        width, height = self._cover_frame_size(size)
         self._apply_cover_display_size(size)
-        if not crisp and rescale_cover_paintable(self.cover_picture, size):
+        if not crisp and rescale_cover_paintable(self.cover_picture, width, height):
+            self._sync_cover_widgets_to_paintable()
             self._cover_crisp_size = None
             return
         if self._artwork is not None:
             apply_artwork_to_picture(self.cover_picture, self._artwork, edge=size)
+            self._sync_cover_widgets_to_paintable()
         else:
             self._apply_blank_cover_paintable(size)
         self._cover_crisp_size = size
@@ -752,18 +760,58 @@ class Ready2RipWindow(
         except Exception:
             log.debug('Could not save window state', exc_info=True)
 
+    def _cover_frame_size(self, edge: int) -> tuple[int, int]:
+        """Widget size of the cover frame inside an *edge*×*edge* slot."""
+        art = getattr(self, '_artwork', None)
+        if art is None:
+            return edge, edge
+        return fitted_cover_size(art.width, art.height, edge)
+
+    def _sync_cover_frame_align(self) -> None:
+        """Top-align always; center tall covers in the column.
+
+        The Artwork and Album headings already share a top edge, so the
+        frame hangs from that edge rather than floating. Tall covers are
+        narrower than the slot and are centered horizontally so they do
+        not hug the leading edge; the Artwork heading stays start-aligned
+        and the column stays *edge* wide. Wide and square covers fill the
+        width. When the groups are stacked, the frame is centered like
+        the Artwork column itself.
+        """
+        stacked = bool(getattr(self, '_art_stacked', False))
+        edge = int(getattr(self, '_cover_display_size', self._COVER_SIZE) or self._COVER_SIZE)
+        requested = self.cover_frame.get_size_request()
+        width = requested[0] if requested[0] > 0 else self._cover_frame_size(edge)[0]
+        name = cover_frame_halign(stacked=stacked, frame_width=width, edge=edge)
+        self.cover_frame.set_halign(Gtk.Align.CENTER if name == 'center' else Gtk.Align.START)
+        self.cover_frame.set_valign(Gtk.Align.START)
+
+    def _sync_cover_widgets_to_paintable(self) -> None:
+        """Size the frame to the paintable so ContentFit.FILL is not stretched."""
+        paintable = self.cover_picture.get_paintable()
+        if paintable is None:
+            return
+        try:
+            width = max(1, int(paintable.get_intrinsic_width()))
+            height = max(1, int(paintable.get_intrinsic_height()))
+        except Exception:
+            return
+        for widget in (self.cover_overlay, self.cover_picture, self.cover_frame):
+            widget.set_size_request(width, height)
+        self._sync_cover_frame_align()
+
     def _apply_cover_display_size(self, size: int) -> None:
         self._cover_display_size = size
-        for widget in (
-            self.cover_overlay,
-            self.cover_picture,
-            self.cover_frame,
-            self.art_cover_row,
-        ):
-            widget.set_size_request(size, size)
-        # Keep the Artwork column as wide as the square (title chrome matches Album).
+        width, height = self._cover_frame_size(size)
+        for widget in (self.cover_overlay, self.cover_picture, self.cover_frame):
+            widget.set_size_request(width, height)
+        # Column stays the slot width so the Album list does not jump when the
+        # frame is narrower than the square (tall covers). The row hugs the
+        # frame, so a shorter (wide) cover does not leave an empty card.
+        self.art_cover_row.set_size_request(size, -1)
         self.art_group.set_size_request(size, -1)
-        icon_px = max(32, min(self._COVER_PLACEHOLDER_ICON_SIZE, size // 4))
+        self._sync_cover_frame_align()
+        icon_px = max(32, min(self._COVER_PLACEHOLDER_ICON_SIZE, min(width, height) // 4))
         self.cover_placeholder.set_pixel_size(icon_px)
 
     def _apply_blank_cover_paintable(self, size: int) -> None:
@@ -802,7 +850,6 @@ class Ready2RipWindow(
 
     def _on_color_scheme_changed(self, *_args) -> None:
         self._refresh_banner_art_color()
-        self._banner_css_key = None
         self._banner_css_frac = -1.0
         self._apply_banner_fill()
 
@@ -1172,7 +1219,7 @@ class Ready2RipWindow(
 
                 probe_and_persist_overread(store, device=device)
             except Exception:
-                pass
+                log.warning('Overread probe failed on %s', device, exc_info=True)
 
             def done() -> bool:
                 self._update_overread_row()
@@ -1261,6 +1308,12 @@ class Ready2RipWindow(
                 )
                 selected = self._opus_values.index(nearest)
             return labels, selected
+        if fmt == 'vorbis':
+            labels = [label for _qid, label in VORBIS_QUALITIES]
+            selected = self._vorbis_qualities.index(
+                normalize_vorbis_quality(settings.vorbis_quality)
+            )
+            return labels, selected
         return [], 0
 
     def _fill_quality_combo(
@@ -1343,6 +1396,8 @@ class Ready2RipWindow(
             self.store.update(aac_quality=self._aac_qualities[index])
         elif fmt == 'opus' and 0 <= index < len(self._opus_values):
             self.store.update(opus_bitrate=self._opus_values[index])
+        elif fmt == 'vorbis' and 0 <= index < len(self._vorbis_qualities):
+            self.store.update(vorbis_quality=self._vorbis_qualities[index])
 
     def _choose_folder(
         self,
@@ -2255,30 +2310,23 @@ class Ready2RipWindow(
         *,
         ar_results=None,
     ) -> None:
-        """Show a compact status icon per track; AccurateRip detail is the tooltip."""
+        """Show a compact status icon per track; the tooltip explains the mark."""
+        from ready2rip.verify_mark import VERIFY_STATUS_CSS, verify_mark
+
         ar_by = {r.track_number: r for r in (ar_results or [])}
         display = self.get_display()
         for num, icon in self._track_status_labels.items():
-            ar = ar_by.get(num)
-            for css in (
-                'ready2rip-track-status-ok',
-                'ready2rip-track-status-error',
-            ):
+            mark = verify_mark(ar_by.get(num))
+            for css in VERIFY_STATUS_CSS:
                 icon.remove_css_class(css)
-            if ar is None:
+            if not mark.visible:
                 icon.set_tooltip_text('')
                 icon.set_visible(False)
                 continue
-            tip = (ar.message or '').strip() or 'AccurateRip result'
-            if ar.confidence == AccurateRipConfidence.MATCH:
-                name = 'emblem-ok-symbolic'
-                icon.add_css_class('ready2rip-track-status-ok')
-            else:
-                # Mismatch / not-in-DB / error → compact red X.
-                name = 'window-close-symbolic'
-                icon.add_css_class('ready2rip-track-status-error')
-            apply_icon(icon, name, display=display)
-            icon.set_tooltip_text(tip)
+            if mark.css_class:
+                icon.add_css_class(mark.css_class)
+            apply_icon(icon, mark.icon_name, display=display)
+            icon.set_tooltip_text(mark.tooltip)
             icon.set_visible(True)
 
     # —— Metadata lookup ——

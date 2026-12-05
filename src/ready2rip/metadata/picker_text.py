@@ -21,16 +21,6 @@ def disc_label(album: AlbumMetadata) -> str | None:
     return None
 
 
-def track_count_mismatch(album: AlbumMetadata, disc_track_count: int) -> str | None:
-    """Short badge when medium track count ≠ inserted disc, else ``None``."""
-    if disc_track_count <= 0 or not album.tracks:
-        return None
-    n = len(album.tracks)
-    if n == disc_track_count:
-        return None
-    return f'{n} ≠ {disc_track_count}'
-
-
 def subtitle(album: AlbumMetadata, *, disc_track_count: int = 0) -> str:
     """One-line subtitle for a picker row (artist, year, disc, tracks, …)."""
     bits = [album.artist or 'Unknown Artist']
