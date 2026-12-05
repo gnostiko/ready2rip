@@ -72,6 +72,12 @@ sudo apt install ./ready2rip_…_amd64.deb   # or _arm64.deb
 ```bash
 sudo dnf install ./ready2rip-….x86_64.rpm   # or .aarch64.rpm
 ```
+Fedora and MP3: Fedora's stock ffmpeg (ffmpeg-free) has no libmp3lame encoder, so MP3 encoding will not work. Enable RPM Fusion (the free repository is enough) and swap to the full build:
+
+```bash
+sudo dnf swap ffmpeg-free ffmpeg --allowerasing
+```
+That is the command from RPM Fusion's multimedia howto.
 
 ## From source
 
