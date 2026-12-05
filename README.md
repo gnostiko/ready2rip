@@ -72,42 +72,37 @@ sudo apt install ./ready2rip_…_amd64.deb   # or _arm64.deb
 ```bash
 sudo dnf install ./ready2rip-….x86_64.rpm   # or .aarch64.rpm
 ```
-Fedora and MP3: Fedora's stock ffmpeg (ffmpeg-free) has no libmp3lame encoder, so MP3 encoding will not work. Enable RPM Fusion (the free repository is enough) and swap to the full build:
+Fedora's stock ffmpeg (ffmpeg-free) has no libmp3lame encoder, so MP3 encoding will not work. Enable RPM Fusion (the free repository is enough) and swap to the full build:
 
 ```bash
 sudo dnf swap ffmpeg-free ffmpeg --allowerasing
 ```
-That is the command from RPM Fusion's multimedia howto.
+That is the command from RPM Fusion's [multimedia howto](https://rpmfusion.org/Howto/Multimedia).
 
 ## From source
 
-You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, and Pillow. For the disc, ready2rip requires libcdio-paranoia (`cd-paranoia`); Encoding uses `flac`, `lame`, `ffmpeg`, and `opusenc`. ffmpeg can also handle Opus, WavPack, ALAC, and AIFF if the dedicated tools are missing. WAV is written directly and does not need an encoder. Meson, Ninja, and a C compiler are only required if you want to install or package it.
+You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, and Pillow. For the disc, ready2rip requires libcdio-paranoia (`cd-paranoia`); classic Xiph `cdparanoia` is not used. Encoding uses `ffmpeg` only; it must include the `flac`, `libmp3lame`, `libopus`, `libvorbis`, `wavpack`, and `alac` encoders (a standard build does). `libfdk_aac` is optional and used for AAC when present. ffmpeg is also used for ReplayGain. WAV is written directly and does not need an encoder. `cdrdao` is optional (INDEX 00 pregap detection). Meson, Ninja, and a C compiler are only required if you want to install or package it.
 
 ```bash
 # Fedora
 sudo dnf install python3-gobject gtk4 libadwaita python3-mutagen python3-pillow \
-  libcdio-paranoia flac lame ffmpeg opus-tools
+  libcdio-paranoia ffmpeg
 
 # Debian / Ubuntu
 sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
-  python3-mutagen python3-pil cd-paranoia flac lame ffmpeg opus-tools
+  python3-mutagen python3-pil cd-paranoia ffmpeg
 ```
 
-Add `meson`, `ninja`, and a C compiler if you plan to install with Meson. `wavpack` is optional; ffmpeg can encode WavPack without it.
+On Fedora, install the full `ffmpeg` from RPM Fusion as shown above; `ffmpeg-free` cannot encode MP3.
 
+Add `meson`, `ninja`, and a C compiler if you plan to install with Meson.
 From the repo root:
 
 ```bash
 ./run
 ```
 
-That starts the GTK app from the source tree. No Meson build is required. To run the tests:
-
-```bash
-pip install --user 'mutagen>=1.47' 'pillow>=10' ruff pytest
-ruff check src tests
-PYTHONPATH=src pytest -q
-```
+That starts the GTK app from the source tree. No Meson build is required.
 
 To install system-wide, or to build packages:
 
@@ -122,6 +117,7 @@ sudo meson install -C build
 ```
 
 After a system install the command is `ready2rip`. There are no extra CLI flags; this is a desktop app.
+
 
 ## Notes
 
