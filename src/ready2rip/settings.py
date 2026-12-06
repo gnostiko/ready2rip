@@ -31,10 +31,16 @@ from ready2rip.settings_defs import (
     ARTWORK_SIZE_LOSSLESS_IDS,
     ARTWORK_SIZES,
     ARTWORK_SIZES_LOSSLESS,
+    DEFAULT_AAC_QUALITY,
     DEFAULT_ARTWORK_MAX_SIZE,
     DEFAULT_EXISTING_FILES_POLICY,
+    DEFAULT_FLAC_COMPRESSION,
     DEFAULT_LYRICS_SAVE_MODE,
+    DEFAULT_MP3_QUALITY,
+    DEFAULT_OPUS_BITRATE,
     DEFAULT_RIP_MODE,
+    DEFAULT_VORBIS_QUALITY,
+    DEFAULT_WAVPACK_LEVEL,
     ENCODER_IDS,
     ENCODERS,
     EXISTING_FILE_POLICIES,
@@ -65,8 +71,10 @@ from ready2rip.settings_defs import (
     normalize_artwork_max_size,
     normalize_artwork_max_size_lossless,
     normalize_existing_files_policy,
+    normalize_flac_compression,
     normalize_lyrics_save_mode,
     normalize_mp3_quality,
+    normalize_opus_bitrate,
     normalize_rip_mode,
     normalize_vorbis_quality,
     normalize_wavpack_level,
@@ -76,6 +84,7 @@ from ready2rip.settings_defs import (
     rip_log_mp3_quality,
     rip_log_vorbis_quality,
     rip_log_wavpack_level,
+    with_default_marker,
 )
 from ready2rip.tags.artists import (
     DEFAULT_ARTIST_STYLE,
@@ -95,10 +104,16 @@ __all__ = [
     'ARTWORK_SIZES_LOSSLESS',
     'ARTWORK_SIZE_IDS',
     'ARTWORK_SIZE_LOSSLESS_IDS',
+    'DEFAULT_AAC_QUALITY',
     'DEFAULT_ARTWORK_MAX_SIZE',
     'DEFAULT_EXISTING_FILES_POLICY',
+    'DEFAULT_FLAC_COMPRESSION',
     'DEFAULT_LYRICS_SAVE_MODE',
+    'DEFAULT_MP3_QUALITY',
+    'DEFAULT_OPUS_BITRATE',
     'DEFAULT_RIP_MODE',
+    'DEFAULT_VORBIS_QUALITY',
+    'DEFAULT_WAVPACK_LEVEL',
     'ENCODERS',
     'ENCODER_IDS',
     'EXISTING_FILE_POLICIES',
@@ -137,8 +152,10 @@ __all__ = [
     'normalize_artwork_max_size_lossless',
     'normalize_encode_format',
     'normalize_existing_files_policy',
+    'normalize_flac_compression',
     'normalize_lyrics_save_mode',
     'normalize_mp3_quality',
+    'normalize_opus_bitrate',
     'normalize_rip_mode',
     'normalize_vorbis_quality',
     'normalize_wavpack_level',
@@ -149,6 +166,7 @@ __all__ = [
     'rip_log_mp3_quality',
     'rip_log_vorbis_quality',
     'rip_log_wavpack_level',
+    'with_default_marker',
 ]
 
 log = logging.getLogger(__name__)
@@ -270,11 +288,9 @@ def _load_mp3_quality(settings: Gio.Settings) -> str:
             return mp3_quality_from_bitrate(int(user_br.get_int32()))
     except Exception:
         pass
-    try:
-        # Older compiled schema without mp3-quality — use bitrate as-is.
-        return mp3_quality_from_bitrate(settings.get_int('mp3-bitrate'))
-    except Exception:
-        return 'v0'
+    # Nothing stored: the schema default (V0). The legacy bitrate key's own
+    # default is 320, so reading it here would turn a fresh install into CBR.
+    return DEFAULT_MP3_QUALITY
 
 
 def _load_aac_quality(settings: Gio.Settings) -> str:
@@ -294,7 +310,7 @@ def _load_aac_quality(settings: Gio.Settings) -> str:
     try:
         return aac_quality_from_bitrate(settings.get_int('aac-bitrate'))
     except Exception:
-        return 'cbr256'
+        return DEFAULT_AAC_QUALITY
 
 
 def default_music_directory() -> Path:
@@ -396,14 +412,14 @@ class AppSettings:
     device: str = '/dev/sr0'
     output_directory: str = ''  # empty → default_output_directory() (Music)
     encode_format: str = 'flac'
-    flac_compression: int = 5
-    wavpack_compression: str = 'high'
-    mp3_quality: str = 'v0'
-    aac_quality: str = 'cbr256'
+    flac_compression: int = DEFAULT_FLAC_COMPRESSION
+    wavpack_compression: str = DEFAULT_WAVPACK_LEVEL
+    mp3_quality: str = DEFAULT_MP3_QUALITY
+    aac_quality: str = DEFAULT_AAC_QUALITY
     # Legacy mirror of CBR aac_quality; prefer aac_quality.
     aac_bitrate: int = 256
-    opus_bitrate: int = 160
-    vorbis_quality: str = 'q5'
+    opus_bitrate: int = DEFAULT_OPUS_BITRATE
+    vorbis_quality: str = DEFAULT_VORBIS_QUALITY
     also_encode: bool = False
     also_encode_format: str = 'mp3'
     also_encode_folder: str = 'format_subdir'
@@ -623,9 +639,9 @@ class SettingsStore:
                 device=s.get_string('device') or '/dev/sr0',
                 output_directory=s.get_string('output-directory') or '',
                 encode_format=normalize_encode_format(_get_string(s, 'encode-format', 'flac')),
-                flac_compression=s.get_int('flac-compression'),
+                flac_compression=normalize_flac_compression(s.get_int('flac-compression')),
                 wavpack_compression=normalize_wavpack_level(
-                    _get_string(s, 'wavpack-compression', 'high')
+                    _get_string(s, 'wavpack-compression', DEFAULT_WAVPACK_LEVEL)
                 ),
                 mp3_quality=_load_mp3_quality(s),
                 aac_quality=(aq := _load_aac_quality(s)),
@@ -634,8 +650,10 @@ class SettingsStore:
                     if aq.startswith('cbr') and aq[3:].isdigit()
                     else _get_int(s, 'aac-bitrate', 256)
                 ),
-                opus_bitrate=s.get_int('opus-bitrate'),
-                vorbis_quality=normalize_vorbis_quality(_get_string(s, 'vorbis-quality', 'q5')),
+                opus_bitrate=normalize_opus_bitrate(s.get_int('opus-bitrate')),
+                vorbis_quality=normalize_vorbis_quality(
+                    _get_string(s, 'vorbis-quality', DEFAULT_VORBIS_QUALITY)
+                ),
                 also_encode=_get_bool(s, 'also-encode', False),
                 also_encode_format=normalize_also_encode_format(
                     _get_string(s, 'also-encode-format', 'mp3')
@@ -876,6 +894,11 @@ class SettingsStore:
             elif legacy_tac is True:
                 clean['rip_mode'] = 'archival'
         current = replace(self.get(), **clean)
+        current = replace(
+            current,
+            flac_compression=normalize_flac_compression(current.flac_compression),
+            opus_bitrate=normalize_opus_bitrate(current.opus_bitrate),
+        )
         mode, burst, tac = derive_extract_flags(current.rip_mode)
         current = replace(current, rip_mode=mode, burst_mode=burst, test_and_copy=tac)
         # Always persist the triad together when any extract setting changes.

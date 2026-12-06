@@ -16,6 +16,14 @@ import pytest
 from ready2rip.rip import encode as encode_mod
 from ready2rip.rip.encode import missing_encoder_message
 from ready2rip.rip.engine import RipEngine, RipJob
+from ready2rip.settings_defs import (
+    AAC_QUALITIES,
+    FLAC_LEVELS,
+    MP3_QUALITIES,
+    OPUS_BITRATES,
+    VORBIS_QUALITIES,
+    WAVPACK_LEVELS,
+)
 
 _FORMATS = {
     'flac': '.flac',
@@ -89,8 +97,8 @@ def test_lossless_outputs_decode_to_identical_pcm(
     assert eng._pcm_md5(out, what='t') == eng._pcm_md5(source_wav, what='t')
 
 
-@pytest.mark.parametrize('level', [0, 5, 8])
-def test_flac_levels_are_lossless_and_ordered(level: int, source_wav: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize('level', [level for level, _label in FLAC_LEVELS])
+def test_flac_levels_are_lossless(level: int, source_wav: Path, tmp_path: Path) -> None:
     _needs('flac')
     out = tmp_path / 'l.flac'
     eng = RipEngine()
@@ -98,7 +106,7 @@ def test_flac_levels_are_lossless_and_ordered(level: int, source_wav: Path, tmp_
     assert eng._pcm_md5(out, what='t') == eng._pcm_md5(source_wav, what='t')
 
 
-@pytest.mark.parametrize('preset', ['v0', 'v2', 'v6', 'v9', 'cbr128', 'cbr160', 'cbr320'])
+@pytest.mark.parametrize('preset', [qid for qid, _label in MP3_QUALITIES])
 def test_mp3_presets_encode(preset: str, source_wav: Path, tmp_path: Path) -> None:
     _needs('mp3')
     out = tmp_path / 'p.mp3'
@@ -109,12 +117,12 @@ def test_mp3_presets_encode(preset: str, source_wav: Path, tmp_path: Path) -> No
 def test_vorbis_qualities_encode_and_get_bigger(source_wav: Path, tmp_path: Path) -> None:
     _needs('vorbis')
     sizes = {}
-    for q in ('q3', 'q5', 'q10'):
+    for q in ('q4', 'q5', 'q10'):
         out = tmp_path / f'{q}.ogg'
         RipEngine()._encode('vorbis', source_wav, out, _job(tmp_path, vorbis_quality=q))
         assert _decodes(out)
         sizes[q] = out.stat().st_size
-    assert sizes['q3'] < sizes['q5'] < sizes['q10']
+    assert sizes['q4'] < sizes['q5'] < sizes['q10']
 
 
 def test_flac_verify_passes_for_good_file(source_wav: Path, tmp_path: Path) -> None:
@@ -265,3 +273,86 @@ def test_run_capture_text_closes_stdin(monkeypatch) -> None:
     code, stdout, stderr = eng._run_capture_text(['true'], what='true')
     assert code == 0 and stdout == '' and stderr == ''
     assert seen.get('stdin') is subprocess.DEVNULL
+
+
+@pytest.mark.parametrize('level', [level for level, _label in WAVPACK_LEVELS])
+def test_wavpack_presets_are_lossless(level: str, source_wav: Path, tmp_path: Path) -> None:
+    _needs('wavpack')
+    out = tmp_path / 'p.wv'
+    eng = RipEngine()
+    eng._encode('wavpack', source_wav, out, _job(tmp_path, wavpack_compression=level))
+    assert eng._pcm_md5(out, what='t') == eng._pcm_md5(source_wav, what='t')
+
+
+@pytest.mark.parametrize('qid', [qid for qid, _label in AAC_QUALITIES])
+def test_aac_presets_encode(qid: str, source_wav: Path, tmp_path: Path) -> None:
+    _needs('aac')
+    out = tmp_path / 'p.m4a'
+    RipEngine()._encode('aac', source_wav, out, _job(tmp_path, aac_quality=qid))
+    assert _decodes(out)
+
+
+@pytest.mark.parametrize('kbps', OPUS_BITRATES)
+def test_opus_presets_encode(kbps: int, source_wav: Path, tmp_path: Path) -> None:
+    _needs('opus')
+    out = tmp_path / 'p.opus'
+    RipEngine()._encode('opus', source_wav, out, _job(tmp_path, opus_bitrate=kbps))
+    assert _decodes(out)
+
+
+@pytest.mark.parametrize('qid', [qid for qid, _label in VORBIS_QUALITIES])
+def test_vorbis_presets_encode(qid: str, source_wav: Path, tmp_path: Path) -> None:
+    _needs('vorbis')
+    out = tmp_path / 'p.ogg'
+    RipEngine()._encode('vorbis', source_wav, out, _job(tmp_path, vorbis_quality=qid))
+    assert _decodes(out)
+
+
+def _stream_info(path: Path) -> dict[str, str]:
+    proc = subprocess.run(
+        [
+            'ffprobe',
+            '-v',
+            'error',
+            '-select_streams',
+            'a:0',
+            '-show_entries',
+            'stream=codec_name,sample_rate,channels,bits_per_raw_sample',
+            '-of',
+            'default=nw=1',
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return dict(line.split('=', 1) for line in proc.stdout.splitlines() if '=' in line)
+
+
+@pytest.mark.skipif(shutil.which('ffprobe') is None, reason='ffprobe not installed')
+@pytest.mark.parametrize('fmt', ['flac', 'wavpack', 'alac'])
+def test_lossless_encodes_keep_16_bit_44k1_stereo(
+    fmt: str, source_wav: Path, tmp_path: Path
+) -> None:
+    """CDDA stays 16-bit / 44.1 kHz / stereo: no promotion to 24-bit or float."""
+    _needs(fmt)
+    out = tmp_path / f'o{_FORMATS[fmt]}'
+    RipEngine()._encode(fmt, source_wav, out, _job(tmp_path))
+    info = _stream_info(out)
+    assert info['bits_per_raw_sample'] == '16'
+    assert (info['sample_rate'], info['channels']) == ('44100', '2')
+
+
+@pytest.mark.skipif(shutil.which('ffprobe') is None, reason='ffprobe not installed')
+@pytest.mark.parametrize(
+    ('fmt', 'rate'), [('mp3', '44100'), ('aac', '44100'), ('vorbis', '44100'), ('opus', '48000')]
+)
+def test_lossy_encodes_are_not_resampled_except_opus(
+    fmt: str, rate: str, source_wav: Path, tmp_path: Path
+) -> None:
+    """Only Opus changes the rate: libopus accepts 8/12/16/24/48 kHz, so ffmpeg feeds it 48 kHz."""
+    _needs(fmt)
+    out = tmp_path / f'o{_FORMATS[fmt]}'
+    RipEngine()._encode(fmt, source_wav, out, _job(tmp_path))
+    info = _stream_info(out)
+    assert (info['sample_rate'], info['channels']) == (rate, '2')

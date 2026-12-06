@@ -13,7 +13,7 @@ Compression uses stock quality presets only.
     AAC-LC only; no HE-AAC, no custom filters.
   * Opus — ``libopus`` VBR, audio application. (Opus packets are always
     48 kHz internally; that is the codec, not a Ready2Rip pre-process.)
-  * Vorbis — ``libvorbis`` ``-q:a 3..10`` in an ``.ogg`` container.
+  * Vorbis — ``libvorbis`` ``-q:a 4..10`` in an ``.ogg`` container.
   * AIFF — ``pcm_s16be`` classic AIFF (bit-identical CDDA PCM).
   * WavPack — ``wavpack`` with ``-compression_level`` presets (lossless).
   * ALAC — ``alac`` in an ``.m4a`` container (bit-identical PCM).
@@ -41,23 +41,39 @@ from ready2rip.settings_defs import (
 )
 from ready2rip.util import subprocess_env_for
 
-# WavPack preset → ffmpeg ``-compression_level``.
+# WavPack preset → ffmpeg ``-compression_level``. ffmpeg's levels line up with
+# the wavpack CLI as 0 = -f, 1 = default, 2 = -h, 3 = -hh and 4-8 = -hh plus
+# -x extra processing. Measured on 40 s of stereo music, level 3 is 0.85 %
+# smaller than 2 at ~0.04x real time, while each step past 4 costs several
+# times more encode time for under 0.1 % — 'high' is level 3, 'veryhigh' 4.
 _WAVPACK_LEVELS: dict[str, int] = {
     'fast': 0,
     'normal': 1,
-    'high': 4,
-    'veryhigh': 6,
-    'extra': 8,
+    'high': 3,
+    'veryhigh': 4,
 }
 
-# Encoding-panel VBR 1–5 → ffmpeg native ``aac`` VBR quality scale (``-q:a``).
-# Higher values ≈ higher bitrate / quality for the native encoder.
+# Encoding-panel VBR 1–5 → ffmpeg native ``aac`` ``-q:a`` (pre-9.1 twoloop/fast).
+# Higher values ≈ higher bitrate / quality on that older scale.
 _AAC_VBR_TO_NATIVE_Q = {
     1: 0.5,
     2: 0.9,
     3: 1.3,
     4: 1.7,
     5: 2.0,
+}
+
+# FFmpeg 9.1+ NMR coder (doc/encoders.texi, release/9.1): ``-q:a 1`` lands near
+# 128 kbps for typical stereo music; each doubling raises the rate by roughly
+# a third; values above about 6 make no further difference. VBR 1–5 span that
+# documented useful range so the same panel labels stay meaningful. Pre-9.1
+# builds keep the table above.
+_AAC_VBR_TO_NMR_Q = {
+    1: 1.0,
+    2: 2.0,
+    3: 3.0,
+    4: 4.0,
+    5: 6.0,
 }
 
 # Format id → (ffmpeg encoder that must exist, name shown in errors).
@@ -121,6 +137,10 @@ def wavpack_codec_flags(level: str = 'high') -> list[str]:
     return ['-c:a', 'wavpack', '-compression_level', str(compression)]
 
 
+def alac_codec_flags() -> list[str]:
+    return ['-c:a', 'alac', '-compression_level', '2']
+
+
 def flac_encode_argv(wav_path: Path, out_path: Path, compression: int) -> list[str]:
     """ffmpeg ``flac`` ``-compression_level 0..8`` — bit-identical PCM.
 
@@ -146,7 +166,7 @@ def mp3_encode_argv(wav_path: Path, out_path: Path, quality: str) -> list[str]:
 
 
 def vorbis_encode_argv(wav_path: Path, out_path: Path, quality: str) -> list[str]:
-    """Ogg Vorbis via ffmpeg ``libvorbis`` VBR quality (``-q:a 3..10``)."""
+    """Ogg Vorbis via ffmpeg ``libvorbis`` VBR quality (``-q:a 4..10``)."""
     return [
         *_ffmpeg_prefix(wav_path),
         *vorbis_codec_flags(quality),
@@ -201,11 +221,50 @@ def missing_encoder_message(fmt: str) -> str | None:
     return None
 
 
+@lru_cache(maxsize=1)
+def native_aac_uses_nmr_vbr() -> bool:
+    """True when ffmpeg's native ``aac`` encoder uses the 9.1+ NMR VBR scale.
+
+    Detected by the presence of ``aac_rc`` (added with the NMR coder), not by
+    parsing a version string, so custom or backported builds are handled.
+    Older ffmpeg (and a missing binary) keep the pre-9.1 quality map.
+    """
+    ffmpeg = shutil.which('ffmpeg')
+    if ffmpeg is None:
+        return False
+    help_cmd = [ffmpeg, '-hide_banner', '-nostdin', '-h', 'encoder=aac']
+    try:
+        proc = subprocess.run(
+            help_cmd,
+            check=False,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=15,
+            env=subprocess_env_for(help_cmd),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    text = f'{proc.stdout or ""}\n{proc.stderr or ""}'
+    return 'aac_rc' in text
+
+
+def aac_vbr_qscale(mode: int, *, nmr: bool | None = None) -> str:
+    """``-q:a`` value for Encoding-panel VBR *mode* (1–5)."""
+    mode = max(1, min(5, int(mode)))
+    if nmr is None:
+        nmr = native_aac_uses_nmr_vbr()
+    table = _AAC_VBR_TO_NMR_Q if nmr else _AAC_VBR_TO_NATIVE_Q
+    return str(table.get(mode, table[3]))
+
+
 def aac_encode_argv(wav_path: Path, out_path: Path, quality: str) -> list[str]:
     """Stock AAC-LC → ``.m4a`` via ffmpeg's native ``aac`` encoder.
 
     Presets match the Encoding panel (VBR 1–5 / CBR). No resample, profile
-    override, or psychoacoustic tweaks beyond encoder defaults.
+    override, or psychoacoustic tweaks beyond encoder defaults. VBR ``-q:a``
+    values follow the 9.1 NMR scale when that encoder is present, otherwise
+    the pre-9.1 map.
     """
     q = normalize_aac_quality(quality)
     cmd = [*_ffmpeg_prefix(wav_path), '-c:a', 'aac']
@@ -213,8 +272,7 @@ def aac_encode_argv(wav_path: Path, out_path: Path, quality: str) -> list[str]:
     if q.startswith('vbr') and q[3:].isdigit():
         mode = max(1, min(5, int(q[3:])))
         # Native aac VBR via quality scale (not a CBR bitrate stand-in).
-        qscale = _AAC_VBR_TO_NATIVE_Q.get(mode, 1.3)
-        cmd.extend(['-q:a', str(qscale)])
+        cmd.extend(['-q:a', aac_vbr_qscale(mode)])
     elif q.startswith('cbr') and q[3:].isdigit():
         cmd.extend(['-b:a', f'{int(q[3:])}k'])
     else:
@@ -261,11 +319,14 @@ def wavpack_ffmpeg_argv(
 
 
 def alac_encode_argv(wav_path: Path, out_path: Path) -> list[str]:
-    """Apple Lossless in ``.m4a`` via ffmpeg — no resample/dither."""
+    """Apple Lossless in ``.m4a`` via ffmpeg — no resample/dither.
+
+    ``-compression_level 2`` is the encoder's best (and default) level; it is
+    spelled out so the rip log and a future ffmpeg default change agree.
+    """
     return [
         *_ffmpeg_prefix(wav_path),
-        '-c:a',
-        'alac',
+        *alac_codec_flags(),
         '-movflags',
         '+faststart',
         str(out_path),
@@ -327,7 +388,7 @@ def encode_command_summary(
         flags = ' '.join(wavpack_codec_flags(wavpack_compression))
         return f'{ff} {flags} ({label}; lossless; {verified})'
     if fmt == 'alac':
-        return f'{ff} -c:a alac (Apple Lossless .m4a; {verified})'
+        return f'{ff} {" ".join(alac_codec_flags())} (Apple Lossless .m4a; {verified})'
     if fmt == 'mp3':
         return f'{ff} {" ".join(mp3_codec_flags(mp3_quality))} (stock LAME; no resample/scale)'
     if fmt == 'aac':

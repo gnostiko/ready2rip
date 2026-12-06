@@ -1005,30 +1005,53 @@ def test_additional_format_quality_lists_cover_common_levels(app):
         return [model.get_string(i) for i in range(model.get_n_items())]
 
     mp3 = labels()
-    assert [label.split()[0] for label in mp3[:10]] == [f'V{n}' for n in range(9, -1, -1)]
-    assert {'128 kbps CBR', '160 kbps CBR', '192 kbps CBR', '256 kbps CBR', '320 kbps CBR'} <= set(
-        mp3
-    )
+    assert mp3 == [
+        'V6 (~115 kbps)',
+        'V4 (~165 kbps)',
+        'V2 (~190 kbps)',
+        'V0 (~245 kbps, Default)',
+        '128 kbps CBR',
+        '192 kbps CBR',
+        '256 kbps CBR',
+        '320 kbps CBR',
+    ]
+    assert win._also_quality_row.get_selected() == 3  # V0, the default
 
     win.store.update(also_encode_format='aac')
     win.sync_options_from_store()
-    aac = labels()
-    assert 'VBR 1' in aac and 'VBR 5 (highest)' in aac and '160 kbps CBR' in aac
+    assert labels() == [
+        '128 kbps CBR',
+        '192 kbps CBR',
+        '256 kbps CBR (Default)',
+        '320 kbps CBR',
+        'VBR 3',
+        'VBR 5 (Highest)',
+    ]
 
     win.store.update(also_encode_format='opus')
     win.sync_options_from_store()
-    assert labels() == [f'{n} kbps VBR' for n in (64, 96, 128, 160, 192, 256, 320)]
+    assert labels() == [
+        '64 kbps VBR',
+        '96 kbps VBR',
+        '128 kbps VBR',
+        '160 kbps VBR (Default)',
+        '192 kbps VBR',
+        '256 kbps VBR',
+    ]
 
-    win.store.update(also_encode_format='vorbis', vorbis_quality='q7')
+    win.store.update(also_encode_format='vorbis', vorbis_quality='q8')
     win.sync_options_from_store()
     assert win._also_quality_row.get_title() == 'Quality'
     assert labels() == [
-        f'Q{n} (~{k} kbps)'
-        for n, k in zip(range(3, 11), (112, 128, 160, 192, 224, 256, 320, 500), strict=True)
+        'Q4 (~128 kbps)',
+        'Q5 (~160 kbps, Default)',
+        'Q6 (~192 kbps)',
+        'Q8 (~256 kbps)',
+        'Q10 (~500 kbps)',
     ]
-    assert win._also_quality_row.get_selected() == 4  # Q7
-    win._also_quality_row.set_selected(6)
-    assert win.store.get().vorbis_quality == 'q9'
+    assert win._also_quality_row.get_selected() == 3  # Q8
+    win._also_quality_row.set_selected(4)
+    assert win.store.get().vorbis_quality == 'q10'
     win.destroy()
 
 

@@ -42,7 +42,11 @@ from ready2rip.settings import (
     ALSO_ENCODERS,
     ALSO_FOLDER_LAYOUTS,
     ARTWORK_SIZES,
+    DEFAULT_AAC_QUALITY,
     DEFAULT_ARTWORK_MAX_SIZE,
+    DEFAULT_MP3_QUALITY,
+    DEFAULT_OPUS_BITRATE,
+    DEFAULT_VORBIS_QUALITY,
     ENCODERS,
     FLAC_LEVELS,
     MP3_QUALITIES,
@@ -55,11 +59,14 @@ from ready2rip.settings import (
     display_output_directory,
     normalize_aac_quality,
     normalize_also_encode_format,
+    normalize_flac_compression,
     normalize_mp3_quality,
+    normalize_opus_bitrate,
     normalize_vorbis_quality,
     normalize_wavpack_level,
     opus_bitrate_label,
     quality_row_title,
+    with_default_marker,
 )
 from ready2rip.tags.artists import ARTIST_STYLES, normalize_artists
 from ready2rip.ui.adaptive import (
@@ -1267,10 +1274,9 @@ class Ready2RipWindow(
         settings = self.store.get()
         if fmt == 'flac':
             labels = [label for _level, label in FLAC_LEVELS]
-            try:
-                selected = self._flac_levels.index(settings.flac_compression)
-            except ValueError:
-                selected = self._flac_levels.index(5) if 5 in self._flac_levels else 0
+            selected = self._flac_levels.index(
+                normalize_flac_compression(settings.flac_compression)
+            )
             return labels, selected
         if fmt == 'wavpack':
             labels = [label for _level, label in WAVPACK_LEVELS]
@@ -1284,32 +1290,31 @@ class Ready2RipWindow(
                 )
             return labels, selected
         if fmt == 'mp3':
-            labels = [label for _qid, label in MP3_QUALITIES]
-            try:
-                selected = self._mp3_qualities.index(normalize_mp3_quality(settings.mp3_quality))
-            except ValueError:
-                selected = 0
+            labels = [
+                with_default_marker(label, qid == DEFAULT_MP3_QUALITY)
+                for qid, label in MP3_QUALITIES
+            ]
+            selected = self._mp3_qualities.index(normalize_mp3_quality(settings.mp3_quality))
             return labels, selected
         if fmt == 'aac':
-            labels = [label for _qid, label in AAC_QUALITIES]
-            try:
-                selected = self._aac_qualities.index(normalize_aac_quality(settings.aac_quality))
-            except ValueError:
-                selected = self._aac_qualities.index('cbr256')
+            labels = [
+                with_default_marker(label, qid == DEFAULT_AAC_QUALITY)
+                for qid, label in AAC_QUALITIES
+            ]
+            selected = self._aac_qualities.index(normalize_aac_quality(settings.aac_quality))
             return labels, selected
         if fmt == 'opus':
-            labels = [opus_bitrate_label(r) for r in self._opus_values]
-            try:
-                selected = self._opus_values.index(settings.opus_bitrate)
-            except ValueError:
-                nearest = min(
-                    self._opus_values,
-                    key=lambda r: abs(r - settings.opus_bitrate),
-                )
-                selected = self._opus_values.index(nearest)
+            labels = [
+                with_default_marker(opus_bitrate_label(r), r == DEFAULT_OPUS_BITRATE)
+                for r in self._opus_values
+            ]
+            selected = self._opus_values.index(normalize_opus_bitrate(settings.opus_bitrate))
             return labels, selected
         if fmt == 'vorbis':
-            labels = [label for _qid, label in VORBIS_QUALITIES]
+            labels = [
+                with_default_marker(label, qid == DEFAULT_VORBIS_QUALITY)
+                for qid, label in VORBIS_QUALITIES
+            ]
             selected = self._vorbis_qualities.index(
                 normalize_vorbis_quality(settings.vorbis_quality)
             )

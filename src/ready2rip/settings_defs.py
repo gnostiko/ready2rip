@@ -86,33 +86,68 @@ def normalize_also_encode_folder(value: str | None) -> str:
     return 'format_subdir'
 
 
-# FLAC compression levels shown in the Encoding panel.
+def _nearest(value: int, choices: tuple[int, ...]) -> int:
+    """Closest of *choices* to *value*; a tie goes to the higher one."""
+    return min(choices, key=lambda c: (abs(c - value), -c))
+
+
+def _as_int(value: object, default: int) -> int:
+    try:
+        return int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return default
+
+
+def with_default_marker(label: str, is_default: bool) -> str:
+    """Append "Default" to a dropdown label, inside its parentheses if it has any."""
+    if not is_default:
+        return label
+    if label.endswith(')'):
+        return f'{label[:-1]}, Default)'
+    return f'{label} (Default)'
+
+
+# FLAC compression levels shown in the Encoding panel (ffmpeg ``flac``
+# ``-compression_level``). ffmpeg's levels 0-2 share one fixed-predictor
+# setup, 4/6/7 differ from 5 only in search method, and 9-12 add little (11
+# and 12 use LPC order 32, which breaks the FLAC "subset" hardware players
+# expect), so only the four distinct steps up to 8 are offered.
+DEFAULT_FLAC_COMPRESSION = 5
 FLAC_LEVELS = (
     (0, '0 (Fastest)'),
-    (1, '1'),
-    (2, '2'),
-    (3, '3'),
-    (4, '4'),
+    (3, '3 (Fast)'),
     (5, '5 (Default)'),
-    (6, '6'),
-    (7, '7'),
     (8, '8 (Smallest)'),
 )
+FLAC_LEVEL_IDS = frozenset(level for level, _label in FLAC_LEVELS)
 
-# WavPack encode presets (CLI flags / ffmpeg compression_level).
+
+def normalize_flac_compression(value: object) -> int:
+    """Map any stored FLAC level (the schema allows 0-8) to the nearest preset."""
+    level = _as_int(value, DEFAULT_FLAC_COMPRESSION)
+    return _nearest(level, tuple(sorted(FLAC_LEVEL_IDS)))
+
+
+# WavPack presets. ffmpeg's ``wavpack`` ``-compression_level`` maps to the
+# wavpack CLI as 0 = -f, 1 = default, 2 = -h, 3 = -hh, 4-8 = -hh plus -x
+# extra processing (libavcodec/wavpackenc.c). The extra levels cost a lot of
+# time for very little size (level 8 is ~14x slower than 3 for ~0.3 %
+# smaller), so the presets stop at level 4.
 WAVPACK_LEVELS = (
     ('fast', 'Fast'),
     ('normal', 'Normal'),
     ('high', 'High (Default)'),
     ('veryhigh', 'Very High'),
-    ('extra', 'High + Extra'),
 )
 WAVPACK_LEVEL_IDS = frozenset(level for level, _label in WAVPACK_LEVELS)
 DEFAULT_WAVPACK_LEVEL = 'high'
+# Ids that older versions stored and no longer exist as presets.
+_LEGACY_WAVPACK_LEVELS = {'extra': 'veryhigh'}
 
 
 def normalize_wavpack_level(value: str | None) -> str:
     raw = (value or '').strip().lower()
+    raw = _LEGACY_WAVPACK_LEVELS.get(raw, raw)
     if raw in WAVPACK_LEVEL_IDS:
         return raw
     return DEFAULT_WAVPACK_LEVEL
@@ -122,25 +157,21 @@ def rip_log_wavpack_level(level: str) -> str:
     key = normalize_wavpack_level(level)
     for lid, label in WAVPACK_LEVELS:
         if lid == key:
-            return label
+            return label.removesuffix(' (Default)')
     return key
 
 
-# MP3 presets: VBR (LAME -V n) and CBR — lowest quality → highest.
-# The kbps in a VBR label is LAME's documented average for 44.1 kHz stereo.
+# MP3 presets: LAME's three named VBR presets (-V0 "extreme", -V2 "standard",
+# -V4 "medium"), a compact -V6, and the usual CBR steps for players that need
+# a fixed rate — lowest quality → highest. The kbps in a VBR label is LAME's
+# documented average for 44.1 kHz stereo.
+DEFAULT_MP3_QUALITY = 'v0'
 MP3_QUALITIES = (
-    ('v9', 'V9 (~65 kbps)'),
-    ('v8', 'V8 (~85 kbps)'),
-    ('v7', 'V7 (~100 kbps)'),
     ('v6', 'V6 (~115 kbps)'),
-    ('v5', 'V5 (~130 kbps)'),
     ('v4', 'V4 (~165 kbps)'),
-    ('v3', 'V3 (~175 kbps)'),
     ('v2', 'V2 (~190 kbps)'),
-    ('v1', 'V1 (~225 kbps)'),
     ('v0', 'V0 (~245 kbps)'),
     ('cbr128', '128 kbps CBR'),
-    ('cbr160', '160 kbps CBR'),
     ('cbr192', '192 kbps CBR'),
     ('cbr256', '256 kbps CBR'),
     ('cbr320', '320 kbps CBR'),
@@ -148,64 +179,94 @@ MP3_QUALITIES = (
 
 MP3_QUALITY_IDS = frozenset(q[0] for q in MP3_QUALITIES)
 
-# Opus VBR target bitrates (kbps) — lowest → highest.
-OPUS_BITRATES = (64, 96, 128, 160, 192, 256, 320)
+# Ids older versions offered (and the schema still allows) → nearest preset by
+# LAME's average bitrate; CBR 160 rounds up so nothing silently drops in rate.
+_LEGACY_MP3_QUALITIES = {
+    'v9': 'v6',
+    'v8': 'v6',
+    'v7': 'v6',
+    'v5': 'v6',
+    'v3': 'v4',
+    'v1': 'v0',
+    'cbr160': 'cbr192',
+}
 
-# AAC presets (VBR 1–5) + CBR — lowest quality → highest.
+# Opus VBR target bitrates (kbps) — lowest → highest. Xiph's recommended
+# settings call 96-128 kbps stereo good for music storage and 128 "pretty much
+# transparent"; 320 sat past anything libopus can use.
+DEFAULT_OPUS_BITRATE = 160
+OPUS_BITRATES = (64, 96, 128, 160, 192, 256)
+
+
+def normalize_opus_bitrate(value: object) -> int:
+    """Map any stored Opus bitrate (the schema allows 48-512) to the nearest preset."""
+    kbps = _as_int(value, DEFAULT_OPUS_BITRATE)
+    return _nearest(kbps, OPUS_BITRATES)
+
+
+# AAC presets: CBR steps plus two VBR levels — lowest quality → highest. On
+# ffmpeg 9.1+ VBR is a real constant-noise-to-mask mode (about 200 kbps at
+# VBR 3, up to about 270 kbps at VBR 5 for typical music); on older builds it
+# is the experimental twoloop quality scale.
+DEFAULT_AAC_QUALITY = 'cbr256'
 AAC_QUALITIES = (
-    ('vbr1', 'VBR 1'),
-    ('vbr2', 'VBR 2'),
-    ('vbr3', 'VBR 3'),
-    ('vbr4', 'VBR 4'),
-    ('vbr5', 'VBR 5 (highest)'),
     ('cbr128', '128 kbps CBR'),
-    ('cbr160', '160 kbps CBR'),
     ('cbr192', '192 kbps CBR'),
     ('cbr256', '256 kbps CBR'),
     ('cbr320', '320 kbps CBR'),
+    ('vbr3', 'VBR 3'),
+    ('vbr5', 'VBR 5 (Highest)'),
 )
 
 AAC_QUALITY_IDS = frozenset(q[0] for q in AAC_QUALITIES)
 
+# VBR 1/2 round up to VBR 3 and VBR 4 to VBR 5, CBR 160 up to 192.
+_LEGACY_AAC_QUALITIES = {
+    'vbr1': 'vbr3',
+    'vbr2': 'vbr3',
+    'vbr4': 'vbr5',
+    'cbr160': 'cbr192',
+}
+
 # Ogg Vorbis (libvorbis ``-q:a``) — lowest quality → highest. The kbps is the
 # usual average for 44.1 kHz stereo; actual VBR rates vary with the music.
+DEFAULT_VORBIS_QUALITY = 'q5'
 VORBIS_QUALITIES = (
-    ('q3', 'Q3 (~112 kbps)'),
     ('q4', 'Q4 (~128 kbps)'),
     ('q5', 'Q5 (~160 kbps)'),
     ('q6', 'Q6 (~192 kbps)'),
-    ('q7', 'Q7 (~224 kbps)'),
     ('q8', 'Q8 (~256 kbps)'),
-    ('q9', 'Q9 (~320 kbps)'),
     ('q10', 'Q10 (~500 kbps)'),
 )
 
 VORBIS_QUALITY_IDS = frozenset(q[0] for q in VORBIS_QUALITIES)
-DEFAULT_VORBIS_QUALITY = 'q5'
+
+# Q3 rounds up to Q4, Q7 up to Q8; Q9 (~320) is nearer Q8 than Q10 (~500).
+_LEGACY_VORBIS_QUALITIES = {'q3': 'q4', 'q7': 'q8', 'q9': 'q8'}
 
 
 def normalize_mp3_quality(value: str | None) -> str:
     raw = (value or '').strip().lower()
+    raw = _LEGACY_MP3_QUALITIES.get(raw, raw)
     if raw in MP3_QUALITY_IDS:
         return raw
-    return 'v0'
+    return DEFAULT_MP3_QUALITY
 
 
 def mp3_quality_from_bitrate(bitrate: int) -> str:
     """Map a legacy CBR bitrate setting to an mp3-quality id."""
-    mapping = {
-        320: 'cbr320',
-        256: 'cbr256',
-        192: 'cbr192',
-        128: 'cbr128',
-    }
-    return mapping.get(int(bitrate), 'cbr320')
+    steps = (128, 192, 256, 320)
+    return f'cbr{_nearest(_as_int(bitrate, 320), steps)}'
 
 
 def ffmpeg_args_for_mp3_quality(quality: str) -> list[str]:
     """ffmpeg ``libmp3lame`` flags for a stored mp3-quality id.
 
-    ``-q:a n`` is LAME's ``-V n``; CBR presets use ``-b:a``.
+    ``-q:a n`` is LAME's ``-V n``. CBR presets use ``-b:a`` plus
+    ``-compression_level 2`` (LAME's ``-q 2``, i.e. ``-h``, "recommended"):
+    ffmpeg otherwise leaves LAME's library default of 3, which skips substep
+    shaping. VBR needs no such flag, as LAME's VBR mode always uses its best
+    algorithm (the output is byte-identical with or without it).
     """
     q = normalize_mp3_quality(quality)
     if q.startswith('v') and q[1:].isdigit():
@@ -213,7 +274,7 @@ def ffmpeg_args_for_mp3_quality(quality: str) -> list[str]:
     if q.startswith('cbr'):
         br = q[3:]
         if br.isdigit():
-            return ['-b:a', f'{br}k']
+            return ['-b:a', f'{br}k', '-compression_level', '2']
     return ['-q:a', '0']
 
 
@@ -229,9 +290,10 @@ def rip_log_mp3_quality(quality: str) -> str:
 
 def normalize_aac_quality(value: str | None) -> str:
     raw = (value or '').strip().lower()
+    raw = _LEGACY_AAC_QUALITIES.get(raw, raw)
     if raw in AAC_QUALITY_IDS:
         return raw
-    return 'cbr256'
+    return DEFAULT_AAC_QUALITY
 
 
 def aac_quality_from_bitrate(bitrate: int) -> str:
@@ -263,6 +325,7 @@ def opus_bitrate_label(bitrate: int) -> str:
 
 def normalize_vorbis_quality(value: str | None) -> str:
     raw = (value or '').strip().lower()
+    raw = _LEGACY_VORBIS_QUALITIES.get(raw, raw)
     if raw in VORBIS_QUALITY_IDS:
         return raw
     return DEFAULT_VORBIS_QUALITY

@@ -33,6 +33,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="@APPLICATION_VERSION@" date="2026-12-06">
+      <description>
+        <p>
+          0.5.10; Minimized the amount of codec presets listed, and optimized the AAC encoder for ffmpeg 9.1.
+        </p>
+      </description>
+    </release>
     <release version="0.5.9" date="2026-12-05">
       <description>
         <p>Implemented ffmpeg instead of dependencies for codecs, added Ogg Vorbis, made some fixes to album art presentation in UI, other bug fixes and improvements.</p>
