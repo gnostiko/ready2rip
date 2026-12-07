@@ -2,12 +2,17 @@
 # GPG-sign them, and attach to the GitHub Release for the matching tag.
 #
 # Why 26.04: matches current GitHub Actions GA runners and ships a current
-# toolchain / system Python with a current ffmpeg. Hosts need glibc ≥ 2.43 (Ubuntu
-# 26.04+ / recent rolling). Older hosts should use deb/rpm or an older
+# toolchain / system Python. Hosts need glibc ≥ 2.43 (Ubuntu 26.04+ / recent
+# rolling). Older hosts should use deb/rpm or an older
 # AppImage release built on 24.04.
 #
 # Modern GTK 4 / libadwaita are built into a cached GNOME_PREFIX via
 # appimage/build-gnome-prefix.sh so the AppImage stack stays pinned.
+#
+# ffmpeg is a pinned prebuilt FFmpeg 9.1 (LGPL build; version, URL and sha256
+# per arch live in appimage/fetch-ffmpeg.sh), not the distro package: 9.1's
+# native AAC VBR is what ready2rip's AAC presets are tuned for. deb/rpm
+# packages keep the distro ffmpeg.
 #
 # Secrets (required for signed publish builds):
 #   APPIMAGE_GPG_PRIVATE_KEY  — armored private key
@@ -115,7 +120,6 @@ jobs:
             gnupg \
             zsync \
             cd-paranoia \
-            ffmpeg \
             libffi-dev \
             libpcre2-dev \
             zlib1g-dev \
@@ -174,6 +178,14 @@ jobs:
             'PyGObject>=3.42'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Install pinned FFmpeg 9.1
+        run: |
+          set -euo pipefail
+          # Downloads the per-arch tarball, checks its sha256 and the binary
+          # (9.1, encoders, aac_rc), and prints the bin dir.
+          ffmpeg_bin_dir="$(./appimage/fetch-ffmpeg.sh "${RUNNER_TEMP}/ffmpeg-pinned")"
+          echo "$ffmpeg_bin_dir" >> "$GITHUB_PATH"
+
       - name: Verify encoder / extract tools on PATH
         run: |
           set -euo pipefail
@@ -183,12 +195,18 @@ jobs:
             command -v "$t"
           done
           python3 --version
+          command -v ffmpeg
           ffmpeg -version | head -1
+          # The pinned build must win over any distro ffmpeg on PATH.
+          ffmpeg -version | head -1 | grep -Eq 'ffmpeg version n?9\.1([.-]|[[:space:]])' \
+            || { echo "ffmpeg on PATH is not 9.1"; exit 1; }
           encoders="$(ffmpeg -hide_banner -encoders)"
-          for enc in libmp3lame libopus libvorbis flac wavpack alac; do
+          for enc in libmp3lame libopus libvorbis flac wavpack alac aac; do
             grep -Eq "^ A[.A-Z]{5} ${enc} " <<<"$encoders" \
               || { echo "ffmpeg lacks the ${enc} encoder"; exit 1; }
           done
+          ffmpeg -hide_banner -h encoder=aac 2>&1 | grep -q aac_rc \
+            || { echo "ffmpeg's native aac lacks aac_rc (not 9.1)"; exit 1; }
           meson --version
           ldd --version | head -1
 

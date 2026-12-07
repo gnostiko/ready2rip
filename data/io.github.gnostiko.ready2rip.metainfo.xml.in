@@ -35,6 +35,11 @@
   <releases>
     <release version="@APPLICATION_VERSION@" date="2026-12-06">
       <description>
+        <p>bundled ffmpeg 9.1 into this appimage; .deb and .rpm versions will use the distros bundled ffmpeg.</p>
+      </description>
+    </release>
+    <release version="0.5.10" date="2026-12-06">
+      <description>
         <p>
           0.5.10; Minimized the amount of codec presets listed, and optimized the AAC encoder for ffmpeg 9.1.
         </p>

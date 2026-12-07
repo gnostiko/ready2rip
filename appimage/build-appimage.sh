@@ -364,6 +364,11 @@ is_host_provided_lib() {
     libresolv.so*|libnsl.so*|libnss_*.so*)
       return 0
       ;;
+    # glibc's vector math library (x86_64 FFmpeg builds link it); it must
+    # match the host libc/libm, never the build host's copy.
+    libmvec.so*)
+      return 0
+      ;;
     # Session / device (portals, eject, udev)
     libsystemd.so*|libudev.so*|libdbus-1.so*)
       return 0
@@ -468,7 +473,9 @@ ensure_soname_links() {
 bundle_ldd_deps() {
   local real
   real="$(readlink -f "$1")"
-  ldd "$real" 2>/dev/null | awk '
+  # ldd exits non-zero for a fully static binary ("not a dynamic executable");
+  # that just means there is nothing to bundle, so it must not trip pipefail.
+  { ldd "$real" 2>/dev/null || true; } | awk '
     /=> \// { print $3 }
     /^\t\// { print $1 }
   ' | while read -r lib; do
@@ -727,9 +734,19 @@ else
 fi
 
 # ffmpeg encodes every output format (libmp3lame, libopus, libvorbis, flac,
-# wavpack, alac), so the build host must have it with those encoders.
+# wavpack, alac, aac), so the build host must have it with those encoders. CI
+# puts the pinned FFmpeg 9.1 build (appimage/fetch-ffmpeg.sh) first on PATH;
+# it links its codec libraries statically, so only glibc is left to resolve.
 if command -v ffmpeg >/dev/null 2>&1; then
-  copy_bin_with_libs "$(command -v ffmpeg)" ffmpeg
+  ffmpeg_bin="$(readlink -f "$(command -v ffmpeg)")"
+  echo "    $("$ffmpeg_bin" -version | head -1)"
+  copy_bin_with_libs "$ffmpeg_bin" ffmpeg
+  # Ship the license text that comes with a prebuilt tarball (<root>/bin/ffmpeg
+  # next to <root>/LICENSE.txt).
+  ffmpeg_license="$(dirname "$(dirname "$ffmpeg_bin")")/LICENSE.txt"
+  if [ -f "$ffmpeg_license" ]; then
+    install -D -m644 "$ffmpeg_license" "${APPDIR}/usr/share/licenses/ffmpeg/LICENSE.txt"
+  fi
   host_encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null || true)"
   for enc in libmp3lame libopus libvorbis flac wavpack alac; do
     if ! grep -Eq "^ A[.A-Z]{5} ${enc} " <<<"$host_encoders"; then
@@ -1083,11 +1100,18 @@ os.environ.setdefault("SSL_CERT_FILE", str(ca))
 import ssl
 import urllib.request
 ctx = ssl.create_default_context()
-with urllib.request.urlopen(
-    "https://musicbrainz.org/ws/2/", timeout=20, context=ctx
-) as resp:
-    assert resp.status == 200, resp.status
-print("ok: TLS CA + MusicBrainz HTTPS", ca, file=sys.stderr)
+# Any HTTP response proves the TLS handshake + certificate verification worked;
+# the endpoint's own status (MusicBrainz now redirects /ws/2/ to a doc page that
+# can return 5xx) is not what this check is about.
+import urllib.error
+try:
+    with urllib.request.urlopen(
+        "https://musicbrainz.org/ws/2/", timeout=20, context=ctx
+    ) as resp:
+        status = resp.status
+except urllib.error.HTTPError as exc:
+    status = exc.code
+print("ok: TLS CA + MusicBrainz HTTPS (HTTP %s)" % status, ca, file=sys.stderr)
 PY
 )
 SMOKE=$?
