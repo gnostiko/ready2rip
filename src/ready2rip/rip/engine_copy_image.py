@@ -392,15 +392,7 @@ class CopyImageMixin:
                         )
                         trim_wav_to_expected(path, expected_bytes)
 
-                    def _test_crc_tick() -> None:
-                        report(
-                            RipState.RIPPING,
-                            last_overall,
-                            'Checking image CRC…',
-                            nudge=True,
-                        )
-
-                    def _copy_crc_tick() -> None:
+                    def _crc_tick() -> None:
                         report(
                             RipState.RIPPING,
                             last_overall,
@@ -451,8 +443,8 @@ class CopyImageMixin:
                         after_test=_after_test,
                         after_copy=_after_copy,
                         after_burst=_after_burst,
-                        test_crc_tick=_test_crc_tick,
-                        copy_crc_tick=_copy_crc_tick,
+                        test_crc_tick=_crc_tick,
+                        copy_crc_tick=_crc_tick,
                         on_mismatch=_on_mismatch,
                         on_before_burst=_on_before_burst,
                         unlink_test_after_crc=False,

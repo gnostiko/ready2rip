@@ -33,7 +33,16 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="@APPLICATION_VERSION@" date="2026-12-06">
+  <release version="@APPLICATION_VERSION@" date="2026-12-08">
+      <description>
+        <p>
+        fixed gapless issues with AAC; every other codec is fine.
+        corrected encoder tag to just show ffmpeg version.
+        cleaned up code. 
+        </p>
+      </description>
+    </release>
+    <release version="0.5.11" date="2026-12-06">
       <description>
         <p>bundled ffmpeg 9.1 into this appimage; .deb and .rpm versions will use the distros bundled ffmpeg.</p>
       </description>

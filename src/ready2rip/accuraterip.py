@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 
+from ready2rip.disc.discid_util import freedb_id_from_offsets
 from ready2rip.disc.probe import DiscInfo
 from ready2rip.metadata.providers import USER_AGENT
 
@@ -184,22 +185,8 @@ def disc_ids_from_info(info: DiscInfo) -> AccurateRipDiscIds | None:
 
 
 def _freedb_from_lba(offsets_lba: list[int], leadout_lba: int) -> str | None:
-    if not offsets_lba:
-        return None
-
-    def sum_digits(n: int) -> int:
-        total = 0
-        while n > 0:
-            total += n % 10
-            n //= 10
-        return total
-
-    n = 0
-    for off in offsets_lba:
-        n += sum_digits(off // 75)
-    t = (leadout_lba // 75) - (offsets_lba[0] // 75)
-    disc_id = ((n % 0xFF) << 24) | (t << 8) | len(offsets_lba)
-    return f'{disc_id:08x}'
+    # Same CDDB formula as the MusicBrainz-offset path: (leadout, *track starts).
+    return freedb_id_from_offsets((leadout_lba, *offsets_lba), len(offsets_lba))
 
 
 @dataclass

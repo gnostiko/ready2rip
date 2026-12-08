@@ -23,6 +23,7 @@ class VerifyMixin:
     ) -> None:
         """Append per-track ERROR results when Copy Image PCM cannot be loaded."""
         from ready2rip.verify_mark import attach_crc_verified
+
         mode_label = f'{extract_mode} (copy image)'
         for track in disc.tracks:
             entry = None
@@ -62,6 +63,7 @@ class VerifyMixin:
     ) -> None:
         """TOC-split a continuous image WAV; AccurateRip and/or local Verify icons."""
         from ready2rip.verify_mark import attach_crc_verified
+
         if not disc.tracks:
             return
         # AccurateRip off: still emit local OK per track once the image is readable.

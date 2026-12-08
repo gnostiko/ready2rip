@@ -1,0 +1,5 @@
+# GitHub-hosted Ubuntu 26.04 runners are newer than actionlint's built-in list.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+    - ubuntu-26.04-arm

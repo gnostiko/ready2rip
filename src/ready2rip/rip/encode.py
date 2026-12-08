@@ -98,6 +98,16 @@ def _ffmpeg_prefix(wav_path: Path) -> list[str]:
     return ['ffmpeg', '-y', '-loglevel', 'error', '-nostdin', '-i', str(wav_path)]
 
 
+# MP4/M4A edit list (elst) precision. ffmpeg < 9.1 defaults to a movie
+# timescale of 1000, so the edit-list segment duration is rounded to whole
+# milliseconds. At 44.1 kHz one millisecond is 44.1 samples, so an AAC track
+# whose length is not a whole number of milliseconds loses up to 44 samples at
+# its end when a player honours the edit list (gap between consecutive tracks).
+# A movie timescale equal to the sample rate makes the edit list sample-exact.
+# FFmpeg 9.1+ already picks the sample rate for audio-only MP4; setting it
+# explicitly keeps older ffmpeg (e.g. distro 7.x/8.x) gapless too.
+_MP4_GAPLESS_TIMESCALE = ['-movie_timescale', '44100']
+
 # Drop the container's own "Lavf" encoder tag: tags are written after encode.
 _CLEAN_METADATA = ['-map_metadata', '-1', '-fflags', '+bitexact']
 
@@ -279,7 +289,7 @@ def aac_encode_argv(wav_path: Path, out_path: Path, quality: str) -> list[str]:
         cmd.extend(['-b:a', '256k'])
 
     # Container hint only (moov at start); does not alter audio samples.
-    cmd.extend(['-movflags', '+faststart', str(out_path)])
+    cmd.extend(['-movflags', '+faststart', *_MP4_GAPLESS_TIMESCALE, str(out_path)])
     return cmd
 
 
@@ -329,6 +339,7 @@ def alac_encode_argv(wav_path: Path, out_path: Path) -> list[str]:
         *alac_codec_flags(),
         '-movflags',
         '+faststart',
+        *_MP4_GAPLESS_TIMESCALE,
         str(out_path),
     ]
 
@@ -439,7 +450,8 @@ def _ffmpeg_version_label() -> str:
         return 'ffmpeg'
     parts = _first_nonempty_line(_run_version_text([ffmpeg, '-nostdin', '-version'])).split()
     if len(parts) >= 3 and parts[0].lower() == 'ffmpeg' and parts[1] == 'version':
-        ver = parts[2].split('-', 1)[0]
+        # Static builds report ``n9.1-7-g…``; drop the git ``n`` prefix.
+        ver = parts[2].split('-', 1)[0].lstrip('nN')
         return f'ffmpeg {ver}' if ver else 'ffmpeg'
     return 'ffmpeg'
 

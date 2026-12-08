@@ -1,9 +1,21 @@
-# Build portable AppImages (x86_64 + aarch64) on Ubuntu 26.04 (glibc 2.43),
-# GPG-sign them, and attach to the GitHub Release for the matching tag.
+# Build every release artifact: AppImage + deb/rpm, x86_64 + aarch64.
+# This workflow NEVER creates, edits or uploads to a GitHub Release (it only has
+# read access to the repo); results are Actions artifacts. release.yml calls it
+# on a `v*` tag and then attaches the artifacts to the release.
 #
-# Why 26.04: matches current GitHub Actions GA runners and ships a current
-# toolchain / system Python. Hosts need glibc ≥ 2.43 (Ubuntu 26.04+ / recent
-# rolling). Older hosts should use deb/rpm or an older
+# Triggers:
+#   workflow_call      from release.yml (tag builds, all arches)
+#   workflow_dispatch  manual test build: Actions -> Build -> Run workflow
+#   pull_request       x86_64 only, when build inputs change
+#   schedule           daily 06:00 UTC artifact smoke test
+#
+# Artifacts (names are part of release.yml's contract):
+#   ready2rip-appimage-<arch>   ready2rip-VERSION-<arch>.AppImage (+ .zsync)
+#   ready2rip-deb-rpm-<arch>    ready2rip_VERSION_<deb arch>.deb, ready2rip-VERSION-1.<arch>.rpm
+#
+# Why Ubuntu 26.04 (glibc 2.43): matches current GitHub Actions GA runners and
+# ships a current toolchain / system Python. AppImage hosts need glibc >= 2.43
+# (Ubuntu 26.04+ / recent rolling). Older hosts should use deb/rpm or an older
 # AppImage release built on 24.04.
 #
 # Modern GTK 4 / libadwaita are built into a cached GNOME_PREFIX via
@@ -14,62 +26,88 @@
 # native AAC VBR is what ready2rip's AAC presets are tuned for. deb/rpm
 # packages keep the distro ffmpeg.
 #
-# Secrets (required for signed publish builds):
-#   APPIMAGE_GPG_PRIVATE_KEY  — armored private key
-#   APPIMAGE_GPG_PASSPHRASE   — key passphrase
-#   APPIMAGE_GPG_KEY_ID       — fingerprint / key id
+# Secrets (AppImages are signed when present, built unsigned otherwise; none
+# are available to pull requests from forks):
+#   APPIMAGE_GPG_PRIVATE_KEY  - armored private key
+#   APPIMAGE_GPG_PASSPHRASE   - key passphrase
+#   APPIMAGE_GPG_KEY_ID       - fingerprint / key id
+# Callers must pass them with `secrets: inherit`.
 #
 # Public key for verification: packaging/ready2rip-signing-key.asc
 #
-# Usage:
-#   1. Bump version in meson.build (and friends) on main.
-#   2. git tag vX.Y.Z && git push origin vX.Y.Z
-#   3. Uploads:
-#        ready2rip-VERSION-x86_64.AppImage (+ .zsync)
-#        ready2rip-VERSION-aarch64.AppImage (+ .zsync)
-#
-# Manual dry-run (artifact only unless publish_release is on):
-#   Actions → Release AppImage → Run workflow
-# Nightly builds upload artifacts only (still signed when secrets exist).
+# On a tag build the tag must equal "v" + the meson.build version
+# (see .github/scripts/check_versions.py).
 
-name: Release AppImage
+name: Build
 
 on:
-  push:
-    tags: ['v*']
+  workflow_call:
+    inputs:
+      x86_64_only:
+        description: 'Build x86_64 only (skip aarch64)'
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      x86_64_only:
+        description: 'Build x86_64 only (skip aarch64)'
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'appimage/**'
+      - 'packaging/**'
       - 'src/**'
       - 'data/**'
       - 'meson.build'
       - 'subprojects/**'
-      - '.github/workflows/release-appimage.yml'
+      - '.github/scripts/**'
+      - '.github/workflows/build.yml'
+      - '.github/workflows/release.yml'
   schedule:
-    # Daily 06:00 UTC — AppImage artifact smoke; does not publish a release.
+    # Daily 06:00 UTC - artifact smoke test; does not publish anything.
     - cron: '0 6 * * *'
-  workflow_dispatch:
-    inputs:
-      publish_release:
-        description: 'Upload AppImage to the GitHub Release for this meson version'
-        type: boolean
-        default: true
 
 permissions:
-  contents: write
+  contents: read
 
+# When called from release.yml, github.workflow is the caller's name, so this
+# group never collides with release.yml's own group. Only PR builds are
+# cancelled by a newer push; tag builds are never cancelled.
 concurrency:
-  group: appimage-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Plan build matrix
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Choose architectures
+        id: matrix
+        env:
+          # PRs: x86_64 smoke only. Tags / schedule / manual: both arches.
+          X86_ONLY: ${{ github.event_name == 'pull_request' || inputs.x86_64_only == true }}
+        run: |
+          set -euo pipefail
+          x86='{"arch":"x86_64","runner":"ubuntu-26.04"}'
+          arm='{"arch":"aarch64","runner":"ubuntu-26.04-arm"}'
+          if [ "$X86_ONLY" = "true" ]; then
+            matrix="[${x86}]"
+          else
+            matrix="[${x86},${arm}]"
+          fi
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+          echo "matrix=${matrix}"
+
   appimage:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        # PRs: x86_64 smoke only. Tags/schedule/manual also build aarch64.
-        # (Job-level ``if`` cannot use the matrix context.)
-        include: ${{ github.event_name == 'pull_request' && fromJSON('[{"arch":"x86_64","runner":"ubuntu-26.04"}]') || fromJSON('[{"arch":"x86_64","runner":"ubuntu-26.04"},{"arch":"aarch64","runner":"ubuntu-26.04-arm"}]') }}
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
     name: AppImage ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -233,15 +271,7 @@ jobs:
 
       - name: Check tag matches meson version
         if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          set -euo pipefail
-          VERSION="$(grep -E "version: '" meson.build | head -1 | sed -E "s/.*version: '([^']+)'.*/\1/")"
-          TAG="${GITHUB_REF_NAME#v}"
-          echo "meson version=${VERSION} tag=${TAG}"
-          if [ "$VERSION" != "$TAG" ]; then
-            echo "error: meson.build version (${VERSION}) must match tag (${TAG})" >&2
-            exit 1
-          fi
+        run: python3 .github/scripts/check_versions.py --tag "${GITHUB_REF_NAME}"
 
       - name: Import AppImage signing key
         id: gpg
@@ -283,7 +313,8 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             xvfb xdotool x11-utils
           chmod +x appimage/smoke-appimage.sh
-          img="$(ls -1 dist/ready2rip-*-"${{ matrix.arch }}".AppImage | head -1)"
+          img="$(find dist -maxdepth 1 -name "ready2rip-*-${{ matrix.arch }}.AppImage" | sort | head -1)"
+          test -n "$img"
           ./appimage/smoke-appimage.sh "$img"
 
       - name: Upload workflow artifacts
@@ -295,38 +326,49 @@ jobs:
             dist/ready2rip-*-${{ matrix.arch }}.AppImage.zsync
           if-no-files-found: error
 
-      - name: Publish to GitHub Release
-        if: >-
-          startsWith(github.ref, 'refs/tags/v') ||
-          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  deb-rpm:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+
+    name: deb/rpm ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          arch="${{ matrix.arch }}"
-          assets=(dist/ready2rip-*-"${arch}".AppImage dist/ready2rip-*-"${arch}".AppImage.zsync)
-          if [ "${#assets[@]}" -lt 1 ]; then
-            echo "error: no AppImage assets in dist/ for ${arch}" >&2
-            exit 1
-          fi
-          VERSION="$(grep -E "version: '" meson.build | head -1 | sed -E "s/.*version: '([^']+)'.*/\1/")"
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            tag="${GITHUB_REF_NAME}"
-          else
-            tag="v${VERSION}"
-          fi
-          title="Ready2Rip ${tag#v}"
-          notes_file="$(mktemp)"
-          python3 .github/scripts/release-notes-from-metainfo.py >"$notes_file"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "${assets[@]}" --clobber
-          else
-            gh release create "$tag" "${assets[@]}" \
-              --title "$title" \
-              --notes-file "$notes_file" \
-              --target "${GITHUB_SHA}" \
-              || gh release upload "$tag" "${assets[@]}" --clobber
-          fi
-          rm -f "$notes_file"
-          gh release view "$tag"
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential \
+            curl \
+            ninja-build \
+            libglib2.0-dev-bin \
+            python3 \
+            python3-pip \
+            gettext-base \
+            rpm \
+            file
+          python3 -m pip install --user 'meson>=1.3,<2'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Check tag matches meson version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 .github/scripts/check_versions.py --tag "${GITHUB_REF_NAME}"
+
+      - name: Build deb + rpm
+        run: |
+          chmod +x packaging/build-deb-rpm.sh packaging/postinst.sh packaging/postrm.sh
+          ./packaging/build-deb-rpm.sh
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ready2rip-deb-rpm-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error

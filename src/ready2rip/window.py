@@ -631,14 +631,14 @@ class Ready2RipWindow(
             grid.attach(album, 0, 1, 1, 1)
         else:
             grid.attach(album, 1, 0, 1, 1)
-        self._on_art_album_geometry(force=True)
+        self._on_art_album_geometry()
 
     def _on_art_layout_changed(self, view, *_args) -> None:
         self._art_stacked = view.get_layout_name() == LAYOUT_NARROW
         # Centered above Album when stacked; flush with Album when side by side.
         self.art_group.set_halign(Gtk.Align.CENTER if self._art_stacked else Gtk.Align.START)
         self._sync_cover_frame_align()
-        self._on_art_album_geometry(force=True)
+        self._on_art_album_geometry()
 
     def _on_size_class_changed(self, _bp, applied: bool, name: str) -> None:
         # Keyed by breakpoint, so the result does not depend on whether the old
@@ -665,9 +665,9 @@ class Ready2RipWindow(
 
     def _on_stack_visible_child(self, *_args) -> None:
         if self.stack.get_visible_child_name() == 'disc':
-            self._on_art_album_geometry(force=True)
+            self._on_art_album_geometry()
 
-    def _on_art_album_geometry(self, *_args, force: bool = False) -> None:
+    def _on_art_album_geometry(self, *_args) -> None:
         """Coalesce re-fits; run after GTK has allocated the new size.
 
         While the window is being dragged this fires for every size change, so
@@ -1164,12 +1164,11 @@ class Ready2RipWindow(
     def _build_options_rows(self) -> None:
         """Build Ripping / Output / Drive preference rows."""
         settings = self.store.get()
-        default_out = default_output_directory()
         ids = [e[0] for e in ENCODERS]
 
         self._build_drive_settings(settings)
         self._build_encoding_settings(settings, ids)
-        self._build_files_naming_settings(settings, default_out)
+        self._build_files_naming_settings(settings)
         self._build_ripping_settings(settings)
 
     def _build_drive_settings(self, settings) -> None:
@@ -1241,10 +1240,10 @@ class Ready2RipWindow(
 
         build_encoding_settings(self, settings, ids)
 
-    def _build_files_naming_settings(self, settings, default_out: str) -> None:
+    def _build_files_naming_settings(self, settings) -> None:
         from ready2rip.ui.prefs_files import build_files_naming_settings
 
-        build_files_naming_settings(self, settings, default_out)
+        build_files_naming_settings(self, settings)
 
     def _build_ripping_settings(self, settings) -> None:
         from ready2rip.ui.prefs_ripping import build_ripping_settings

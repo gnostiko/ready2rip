@@ -101,9 +101,7 @@ def verify_mark(result: AccurateRipResult | None) -> VerifyMark:
 
     if conf is AccurateRipConfidence.MISMATCH:
         if crc is True:
-            return VerifyMark(
-                ICON_WARNING, CSS_WARNING, TOOLTIP_CRC_MATCH_MISMATCH, True
-            )
+            return VerifyMark(ICON_WARNING, CSS_WARNING, TOOLTIP_CRC_MATCH_MISMATCH, True)
         if crc is False:
             return VerifyMark(ICON_ERROR, CSS_ERROR, TOOLTIP_CRC_MISMATCH, True)
         return VerifyMark(ICON_ERROR, CSS_ERROR, TOOLTIP_AR_MISMATCH, True)

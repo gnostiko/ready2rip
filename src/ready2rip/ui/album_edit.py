@@ -67,7 +67,7 @@ def build_album_edit_rows(window: Ready2RipWindow) -> None:
     window._set_album_fields_editable(not window._ripping)
     window._defer_clear_window_focus()
     window._cover_display_size = None
-    window._on_art_album_geometry(force=True)
+    window._on_art_album_geometry()
 
 
 def _attach_edit_escape(window: Ready2RipWindow, group: Adw.PreferencesGroup) -> None:

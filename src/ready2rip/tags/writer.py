@@ -20,6 +20,7 @@ from ready2rip.tags.artists import (
     normalize_artists,
     split_artists,
 )
+from ready2rip.tags.mp4_gapless import write_aac_itunsmpb
 from ready2rip.util import normalize_release_date
 
 log = logging.getLogger(__name__)
@@ -825,6 +826,8 @@ class TagWriter:
         elif '\xa9lyr' in audio:
             del audio['\xa9lyr']
         audio.save()
+        # iTunes-style gapless tag for AAC, derived from the file's own edit list.
+        write_aac_itunsmpb(path)
 
     def _tag_mp3(
         self,

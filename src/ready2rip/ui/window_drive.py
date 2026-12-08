@@ -395,7 +395,7 @@ class DriveMonitorMixin:
         self._rebuild_track_list(info)
         self._update_album_header(info, self._album)
         # Disc page was unmapped at launch — force Artwork to match Album now.
-        self._on_art_album_geometry(force=True)
+        self._on_art_album_geometry()
 
         # Restore Verify icons when AR was saved with the same drive offset.
         self._accuraterip_results = []

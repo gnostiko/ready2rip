@@ -1,0 +1,111 @@
+# Publish a GitHub Release when a `v*` tag is pushed.
+#
+#   draft    check tag == meson version, create the DRAFT release (idempotent)
+#   build    build.yml: AppImage + deb/rpm, x86_64 + aarch64, in parallel
+#   upload   attach every build's files to the draft
+#   publish  only if all of the above succeeded: draft -> public
+#
+# Nothing becomes public until every build has passed, so a failed or
+# half-finished run never leaves a partial release. After a failure, use
+# "Re-run failed jobs": the draft is reused and assets are overwritten.
+# Never move or re-push a tag after it was published (Flathub pins the sha256
+# of the tag archive); ship the next patch version instead.
+#
+# Releasing (meson.build is the single source of the version):
+#   1. edit `version:` in meson.build
+#   2. python3 .github/scripts/check_versions.py --write   (pyproject/config.py)
+#   3. add the release notes to the metainfo, commit and push to main
+#   4. git tag vX.Y.Z && git push origin vX.Y.Z
+#
+# Tag rule: the tag must be exactly "v" + the meson.build version.
+#   stable        meson 0.6.0       tag v0.6.0       published, may be Latest
+#   pre-release   meson 0.6.0-rc1   tag v0.6.0-rc1   published as pre-release,
+#                                                    never marked Latest
+# Any tag containing '-' is a pre-release.
+#
+# Test builds that must NOT create a release: build.yml (manual run / pull
+# request / nightly) uploads Actions artifacts only.
+#
+# Secrets: APPIMAGE_GPG_PRIVATE_KEY, APPIMAGE_GPG_PASSPHRASE,
+# APPIMAGE_GPG_KEY_ID (AppImage signing, passed to build.yml); GITHUB_TOKEN.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+# Only the jobs that talk to the Release API get write access.
+permissions:
+  contents: read
+
+# Never cancel a release in progress; a second push of the same tag waits.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  draft:
+    name: Create draft release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches meson version (and version files agree)
+        run: python3 .github/scripts/check_versions.py --tag "$TAG"
+
+      - name: Create draft release (if missing)
+        run: .github/scripts/release-ctl.sh draft "$TAG"
+
+  build:
+    name: Build
+    needs: draft
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+
+  upload:
+    name: Upload assets to draft
+    needs: [draft, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ready2rip-*
+          merge-multiple: true
+          path: dist
+
+      - name: List files
+        run: ls -l dist
+
+      - name: Attach to draft release
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(dist/*.AppImage dist/*.AppImage.zsync dist/*.deb dist/*.rpm)
+          .github/scripts/release-ctl.sh upload "$TAG" "${assets[@]}"
+
+  publish:
+    name: Publish release
+    needs: [draft, build, upload]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish (pre-release and not Latest when the tag contains '-')
+        run: .github/scripts/release-ctl.sh publish "$TAG"

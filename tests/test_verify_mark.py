@@ -97,7 +97,9 @@ def test_crc_mismatch_is_red() -> None:
     assert mark.visible and mark.icon_name == ICON_ERROR and mark.css_class == CSS_ERROR
     assert mark.tooltip == TOOLTIP_CRC_MISMATCH
 
-    assert verify_mark(_ar(AccurateRipConfidence.MISMATCH, crc=False)).tooltip == TOOLTIP_CRC_MISMATCH
+    assert (
+        verify_mark(_ar(AccurateRipConfidence.MISMATCH, crc=False)).tooltip == TOOLTIP_CRC_MISMATCH
+    )
 
 
 def test_untested_ar_mismatch_and_error_stay_red() -> None:

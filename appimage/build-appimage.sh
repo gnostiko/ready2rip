@@ -894,13 +894,16 @@ fi
 # Desktop entry + icon
 # ---------------------------------------------------------------------------
 echo "==> desktop entry and icon"
-install -D -m644 "${ROOT}/appimage/io.github.gnostiko.ready2rip.desktop" \
-  "${APPDIR}/${APP_ID}.desktop"
-sed -i 's/^Exec=.*/Exec=ready2rip/' "${APPDIR}/${APP_ID}.desktop"
-install -D -m644 "${ROOT}/appimage/io.github.gnostiko.ready2rip.desktop" \
-  "${APPDIR}/usr/share/applications/${APP_ID}.desktop"
-sed -i 's/^Exec=.*/Exec=ready2rip/' \
-  "${APPDIR}/usr/share/applications/${APP_ID}.desktop"
+# The checked-in desktop file carries no version: X-AppImage-Version is stamped
+# here from meson.build's version (VERSION above), the single source of truth.
+install_desktop() {
+  install -D -m644 "${ROOT}/appimage/io.github.gnostiko.ready2rip.desktop" "$1"
+  sed -i 's/^Exec=.*/Exec=ready2rip/' "$1"
+  sed -i '/^X-AppImage-Version=/d' "$1"
+  printf 'X-AppImage-Version=%s\n' "$VERSION" >> "$1"
+}
+install_desktop "${APPDIR}/${APP_ID}.desktop"
+install_desktop "${APPDIR}/usr/share/applications/${APP_ID}.desktop"
 
 install_app_icons
 
@@ -1014,8 +1017,7 @@ fi
 
 # linuxdeploy may overwrite AppRun / desktop and add more libs without SONAME links
 install -D -m755 "${ROOT}/appimage/AppRun.in" "${APPDIR}/AppRun"
-cp -f "${ROOT}/appimage/io.github.gnostiko.ready2rip.desktop" "${APPDIR}/${APP_ID}.desktop"
-sed -i 's/^Exec=.*/Exec=ready2rip/' "${APPDIR}/${APP_ID}.desktop"
+install_desktop "${APPDIR}/${APP_ID}.desktop"
 install_app_icons
 # Re-assert Gio typelib after linuxdeploy (must not regress to host jammy typelib).
 GIO_TL="${APPDIR}/usr/lib/girepository-1.0/Gio-2.0.typelib"

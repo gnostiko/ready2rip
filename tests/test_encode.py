@@ -399,3 +399,26 @@ def test_unrunnable_ffmpeg_counts_as_missing(monkeypatch) -> None:
     _fake_encoders(monkeypatch, 'garbage without encoders')
     assert ffmpeg_encoders() is None
     assert missing_encoder_message('flac') == 'ffmpeg not found (install ffmpeg)'
+
+
+@pytest.mark.parametrize(
+    ('banner', 'label'),
+    [
+        ('ffmpeg version n9.1-7-gb19b76de55-20261130 Copyright (c) 2000-2026', 'ffmpeg 9.1'),
+        ('ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025', 'ffmpeg 8.0.1'),
+        ('ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026', 'ffmpeg 7.1.5'),
+        ('ffmpeg version N-118000-gabcdef Copyright (c) 2000-2026', 'ffmpeg'),
+        ('something else entirely', 'ffmpeg'),
+    ],
+)
+def test_ffmpeg_version_label_strips_git_n_prefix(monkeypatch, banner: str, label: str) -> None:
+    monkeypatch.setattr(encode_mod.shutil, 'which', lambda _name: '/usr/bin/ffmpeg')
+    monkeypatch.setattr(encode_mod, '_run_version_text', lambda *_a, **_k: banner + '\n')
+    encode_mod._ffmpeg_version_label.cache_clear()
+    encode_mod.encoder_tag_for_format.cache_clear()
+    try:
+        assert encode_mod._ffmpeg_version_label() == label
+        assert encoder_tag_for_format('aac') == f'{label} (aac)'
+    finally:
+        encode_mod._ffmpeg_version_label.cache_clear()
+        encode_mod.encoder_tag_for_format.cache_clear()

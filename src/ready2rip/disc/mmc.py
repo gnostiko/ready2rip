@@ -113,14 +113,6 @@ class RawToc:
     last_session_lba: int | None = None
     xa: bool = False
 
-    @property
-    def audio_tracks(self) -> list[RawTocTrack]:
-        return [t for t in self.tracks if not t.is_data]
-
-    @property
-    def data_tracks(self) -> list[RawTocTrack]:
-        return [t for t in self.tracks if t.is_data]
-
 
 class MmcDevice:
     """Open optical device for ioctl / SG_IO; reuse the fd across commands."""

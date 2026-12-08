@@ -28,10 +28,24 @@ jobs:
       - name: Ruff
         run: ruff check src tests
 
+      - name: Version files agree with meson.build
+        run: python3 .github/scripts/check_versions.py
+
       - name: Unit tests
         env:
           PYTHONPATH: src
         run: pytest -q
+
+  # Lint the workflows themselves (shellcheck on run: blocks included).
+  workflows:
+    name: Lint workflows
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -color
 
   # SettingsStore + window mixin export tests need PyGObject / typelibs.
   # Kept separate so the matrix unit job stays gi-free and fast.

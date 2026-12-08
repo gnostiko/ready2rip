@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from ready2rip.window import Ready2RipWindow
 
 
-def build_files_naming_settings(window: Ready2RipWindow, settings: Any, default_out: str) -> None:
+def build_files_naming_settings(window: Ready2RipWindow, settings: Any) -> None:
     """Populate Destination, Naming, and Maintenance groups."""
     # HIG: show the chosen folder as a row subtitle and pick it with the file
     # chooser (portal-aware) instead of a free-text path entry. Empty setting =

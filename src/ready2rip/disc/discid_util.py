@@ -46,7 +46,7 @@ def identifiers_from_disc(info: DiscInfo) -> DiscIdentifiers:
 
     offsets = _toc_to_mb_offsets(info)
     mb_id = _musicbrainz_discid_from_offsets(1, info.track_count, offsets)
-    freedb = info.freedb_id or _freedb_id_from_offsets(offsets, info.track_count)
+    freedb = info.freedb_id or freedb_id_from_offsets(offsets, info.track_count)
     return DiscIdentifiers(
         musicbrainz_discid=mb_id,
         freedb_id=freedb,
@@ -93,22 +93,23 @@ def _musicbrainz_discid_from_offsets(
     return b64.replace('+', '.').replace('/', '_').replace('=', '-')
 
 
-def _freedb_id_from_offsets(offsets: tuple[int, ...], track_count: int) -> str | None:
+def _digit_sum(n: int) -> int:
+    total = 0
+    while n > 0:
+        total += n % 10
+        n //= 10
+    return total
+
+
+def freedb_id_from_offsets(offsets: tuple[int, ...], track_count: int) -> str | None:
     """Compute FreeDB/CDDB disc ID from MB-style offsets."""
     if track_count < 1 or len(offsets) < track_count + 1:
         return None
 
-    def _sum_digits(n: int) -> int:
-        total = 0
-        while n > 0:
-            total += n % 10
-            n //= 10
-        return total
-
     # Track starts in seconds (MB offsets include 150-frame pregap)
     n = 0
     for i in range(1, track_count + 1):
-        n += _sum_digits(offsets[i] // 75)
+        n += _digit_sum(offsets[i] // 75)
 
     leadout = offsets[0]
     first = offsets[1]

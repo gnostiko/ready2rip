@@ -11,7 +11,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from abc import ABC, abstractmethod
 from typing import Any
 
 from ready2rip import config
@@ -51,19 +50,6 @@ _MB_RELEASE_INC = (
     '+release-rels'
 )
 _MB_RELEASE_INC_MEDIA = _MB_RELEASE_INC + '+media'
-# DiscID lookup: do NOT pass +media (MB returns HTTP 400). Request
-# recordings so nested media/tracks are populated; no *-rels here either
-# (those are /release-only). Hydrate credits via get_release afterward.
-_MB_DISCID_INC = 'artists+recordings+release-groups+labels+artist-credits+genres+tags+isrcs'
-
-
-# MusicBrainz release UUID (with optional URL / release: prefix).
-_MB_RELEASE_ID_RE = re.compile(
-    r'(?:https?://(?:www\.)?musicbrainz\.org/release/)?'
-    r'(?:release:)?'
-    r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})',
-    re.IGNORECASE,
-)
 
 # Re-exported for ``from ready2rip.metadata.providers import …``.
 __all__ = [
@@ -71,12 +57,8 @@ __all__ = [
     'USER_AGENT',
     'AlbumMetadata',
     'LookupCancelled',
-    'MetadataProvider',
     'MusicBrainzProvider',
     'TrackMetadata',
-    'fetch_album_from_musicbrainz_link',
-    'lookup_metadata',
-    'parse_musicbrainz_release_id',
 ]
 
 
@@ -84,13 +66,7 @@ class LookupCancelled(Exception):
     """Raised between requests when the caller cancelled the lookup."""
 
 
-class MetadataProvider(ABC):
-    @abstractmethod
-    def lookup_by_discid(self, discid: str) -> list[AlbumMetadata]:
-        """Return zero or more candidate albums for a MusicBrainz DiscID."""
-
-
-class MusicBrainzProvider(MetadataProvider):
+class MusicBrainzProvider:
     """MusicBrainz Web Service v2 (JSON)."""
 
     def __init__(
@@ -106,90 +82,6 @@ class MusicBrainzProvider(MetadataProvider):
         self.last_error: str | None = None
         # Set by ReleaseSearchClient; checked while waiting for the rate limit.
         self.cancel_event: threading.Event | None = None
-
-    def lookup_by_discid(self, discid: str) -> list[AlbumMetadata]:
-        if not discid:
-            return []
-        self.last_error = None
-        # DiscID rejects +media and *-rels (HTTP 400). recordings fills tracks;
-        # get_release then loads composer/work relations.
-        params = {'fmt': 'json', 'inc': _MB_DISCID_INC}
-        url = f'{MB_BASE}/discid/{urllib.parse.quote(discid)}?{urllib.parse.urlencode(params)}'
-        data = self._get_json(url)
-        if not data:
-            return []
-
-        releases = data.get('releases') or []
-        # When the discid is not in MB, API may return an empty list or error object.
-        albums: list[AlbumMetadata] = []
-        for release in releases:
-            rid = release.get('id') if isinstance(release, dict) else None
-            track_hint = 0
-            if isinstance(release, dict):
-                for medium in release.get('media') or []:
-                    discs = medium.get('discs') or []
-                    if any(d.get('id') == discid for d in discs if isinstance(d, dict)):
-                        track_hint = len(medium.get('tracks') or [])
-                        break
-            if rid:
-                full = self.get_release(
-                    rid,
-                    discid=discid,
-                    preferred_track_count=track_hint,
-                )
-                if full is not None:
-                    albums.append(full)
-                    continue
-            album = self._release_to_album(release, discid)
-            if album is not None:
-                albums.append(album)
-        self._fill_missing_genres(albums)
-        return albums
-
-    def _fill_missing_genres(self, albums: list[AlbumMetadata]) -> None:
-        """One release-group genres fetch per unique RG when nested data omitted it."""
-        cache: dict[str, tuple[str, str]] = {}
-        for album in albums:
-            need_genre = not album.genre
-            need_style = self.rich_credits and not album.style
-            if (not need_genre and not need_style) or not album.musicbrainz_release_group_id:
-                continue
-            rg_id = album.musicbrainz_release_group_id
-            if rg_id not in cache:
-                cache[rg_id] = self.get_release_group_genres(rg_id)
-            genre, style = cache[rg_id]
-            if need_genre:
-                album.genre = genre
-            if need_style:
-                album.style = style
-
-    def search(self, artist: str, album_title: str, limit: int = 10) -> list[AlbumMetadata]:
-        query_parts = []
-        if artist:
-            query_parts.append(f'artist:"{artist}"')
-        if album_title:
-            query_parts.append(f'release:"{album_title}"')
-        if not query_parts:
-            return []
-        params = {
-            'query': ' AND '.join(query_parts),
-            'fmt': 'json',
-            'limit': str(limit),
-        }
-        url = f'{MB_BASE}/release?{urllib.parse.urlencode(params)}'
-        data = self._get_json(url)
-        if not data:
-            return []
-        albums: list[AlbumMetadata] = []
-        for release in data.get('releases') or []:
-            # Search hits are shallow (no media/tracks). Only keep full fetches.
-            rid = release.get('id')
-            if not rid:
-                continue
-            full = self.get_release(rid)
-            if full is not None:
-                albums.append(full)
-        return albums
 
     def get_release(
         self,
@@ -581,98 +473,3 @@ def _is_connection_refused(exc: Exception | None) -> bool:
         return True
     text = str(exc).casefold()
     return 'connection refused' in text or 'errno 111' in text
-
-
-def parse_musicbrainz_release_id(text: str) -> str | None:
-    """Extract a MusicBrainz *release* UUID from a URL or bare id.
-
-    Accepts forms such as::
-
-        https://musicbrainz.org/release/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-        musicbrainz.org/release/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx/…
-        xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-
-    Returns ``None`` for empty input, release-group links without a release
-    UUID, or unrecognised text.
-    """
-    if not text or not str(text).strip():
-        return None
-    raw = str(text).strip()
-    # Refuse release-group-only links (different entity).
-    if re.search(r'musicbrainz\.org/release-group/', raw, re.I) and not re.search(
-        r'musicbrainz\.org/release/[0-9a-f-]{36}', raw, re.I
-    ):
-        return None
-    match = _MB_RELEASE_ID_RE.search(raw)
-    if not match:
-        return None
-    return match.group(1).lower()
-
-
-def fetch_album_from_musicbrainz_link(
-    text: str,
-    *,
-    discid: str = '',
-    preferred_track_count: int = 0,
-    rich_credits: bool = True,
-) -> AlbumMetadata | None:
-    """Load one album from a MusicBrainz release URL or UUID.
-
-    Raises:
-        ValueError: when the text is not a valid release link/id.
-    """
-    release_id = parse_musicbrainz_release_id(text)
-    if not release_id:
-        raise ValueError(
-            'Not a MusicBrainz release link. Use musicbrainz.org/release/… (not release-group).'
-        )
-    provider = MusicBrainzProvider(rich_credits=rich_credits)
-    album = provider.get_release(
-        release_id,
-        discid=discid,
-        preferred_track_count=preferred_track_count,
-    )
-    if album is None:
-        raise ValueError(provider.last_error or 'Could not load that MusicBrainz release')
-    if discid and not album.discid:
-        album.discid = discid
-    return album
-
-
-def lookup_metadata(
-    musicbrainz_discid: str | None,
-    *,
-    use_musicbrainz: bool = True,
-    rich_credits: bool = True,
-) -> tuple[list[AlbumMetadata], list[str]]:
-    """Query MusicBrainz; return ``(candidates, provider_errors)``.
-
-    Provider failures are collected so the UI can distinguish “no match”
-    from “service busy / unreachable”.
-    """
-    results: list[AlbumMetadata] = []
-    errors: list[str] = []
-    seen_keys: set[str] = set()
-
-    def _add(items: list[AlbumMetadata]) -> None:
-        for album in items:
-            key = (
-                album.musicbrainz_release_id
-                or f'{album.source}:{album.artist}:{album.title}:{len(album.tracks)}'
-            )
-            if key in seen_keys:
-                continue
-            seen_keys.add(key)
-            results.append(album)
-
-    if use_musicbrainz and musicbrainz_discid:
-        try:
-            mb = MusicBrainzProvider(rich_credits=rich_credits)
-            _add(mb.lookup_by_discid(musicbrainz_discid))
-            if not results and mb.last_error:
-                errors.append(mb.last_error)
-        except Exception as exc:
-            log.exception('MusicBrainz lookup failed')
-            errors.append(f'MusicBrainz: {exc}')
-
-    return results, errors
