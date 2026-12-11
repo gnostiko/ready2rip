@@ -33,7 +33,6 @@
     </screenshot>
   </screenshots>
   <releases>
-  </release>
   <release version="@APPLICATION_VERSION@" date="2026-12-10">
       <description>
         <p>
@@ -41,8 +40,7 @@
         </p>
       </description>
     </release>
-    </release>
-    <release version="0.5.12" date="2026-12-18">
+    <release version="0.5.12" date="2026-12-08">
           <description>
         <p>
         fixed gapless issues with AAC; every other codec is fine.
