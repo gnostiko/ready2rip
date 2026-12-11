@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ready2rip.artwork.fetch import ArtworkImage
 from ready2rip.disc.probe import DiscInfo, TrackInfo
-from ready2rip.metadata.cache import MetadataCache
+from ready2rip.metadata.cache import _CACHE_VERSION, MetadataCache
 from ready2rip.metadata.models import AlbumMetadata
 from ready2rip.util import MAX_DOWNLOAD_BYTES
 
@@ -243,3 +243,44 @@ def test_explicit_none_artwork_clears_cover(tmp_path: Path) -> None:
     assert loaded.album.title == 'Cleared'
     assert loaded.artwork is None
     assert not list((tmp_path / 'covers').iterdir())
+
+
+def _write_entry(cache_dir: Path, cache: MetadataCache, info: DiscInfo, version) -> Path:
+    """Save an entry, then rewrite its version (an older app wrote it)."""
+    cache.save(info, AlbumMetadata(title='Old Album', artist='Old Artist'))
+    path = next(cache_dir.glob('*.json'))
+    payload = json.loads(path.read_text(encoding='utf-8'))
+    payload['version'] = version
+    path.write_text(json.dumps(payload), encoding='utf-8')
+    return path
+
+
+def test_entries_saved_before_the_new_tags_are_not_used(tmp_path: Path) -> None:
+    assert _CACHE_VERSION >= 2
+    cache = MetadataCache(tmp_path, prune_on_init=False)
+    info = _disc('old00001')
+    _write_entry(tmp_path, cache, info, 1)
+    loaded = cache.load(info)
+    assert loaded.album is None and loaded.artwork is None and not loaded.accuraterip
+
+
+def test_an_unreadable_version_is_a_cache_miss_not_a_crash(tmp_path: Path) -> None:
+    cache = MetadataCache(tmp_path, prune_on_init=False)
+    info = _disc('old00002')
+    for version in (None, 'two', [2], 0, 99):
+        _write_entry(tmp_path, cache, info, version)
+        assert cache.load(info).album is None, version
+    path = next(tmp_path.glob('*.json'))
+    path.write_text('[1, 2]', encoding='utf-8')
+    assert cache.load(info).album is None
+
+
+def test_an_old_entry_is_replaced_by_the_next_save(tmp_path: Path) -> None:
+    cache = MetadataCache(tmp_path, prune_on_init=False)
+    info = _disc('old00003')
+    path = _write_entry(tmp_path, cache, info, 1)
+    cache.save(info, AlbumMetadata(title='Fresh', artist='New Artist', artist_sort='New, A'))
+    assert json.loads(path.read_text(encoding='utf-8'))['version'] == _CACHE_VERSION
+    loaded = cache.load(info)
+    assert loaded.album is not None
+    assert (loaded.album.title, loaded.album.artist_sort) == ('Fresh', 'New, A')

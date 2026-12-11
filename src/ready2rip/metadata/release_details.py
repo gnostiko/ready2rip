@@ -211,58 +211,23 @@ def compilation_note(album: AlbumMetadata | None) -> str:
     return _REASON_TEXT.get(compilation_reason(album), '')
 
 
-# —— Tag values (Picard / MusicBrainz tag mapping) ——
-# https://picard-docs.musicbrainz.org/en/latest/appendices/tag_mapping.html
-# Edition has no Picard tag; beets/mediafile's "albumdisambig" mapping is used.
+# —— Tag values (the tag names are in tags.tag_table) ——
 
 
-@dataclass(frozen=True)
-class ReleaseTag:
-    vorbis: str
-    id3_txxx: str
-    mp4: str
-
-
-RELEASE_TAGS: dict[str, ReleaseTag] = {
-    'country': ReleaseTag(
-        'RELEASECOUNTRY',
-        'MusicBrainz Album Release Country',
-        'MusicBrainz Album Release Country',
-    ),
-    'status': ReleaseTag('RELEASESTATUS', 'MusicBrainz Album Status', 'MusicBrainz Album Status'),
-    'release_group_primary_type': ReleaseTag(
-        'RELEASETYPE', 'MusicBrainz Album Type', 'MusicBrainz Album Type'
-    ),
-    'disambiguation': ReleaseTag(
-        'MUSICBRAINZ_ALBUMCOMMENT', 'MusicBrainz Album Comment', 'MusicBrainz Album Comment'
-    ),
-    'musicbrainz_release_id': ReleaseTag(
-        'MUSICBRAINZ_ALBUMID', 'MusicBrainz Album Id', 'MusicBrainz Album Id'
-    ),
-    'musicbrainz_release_group_id': ReleaseTag(
-        'MUSICBRAINZ_RELEASEGROUPID',
-        'MusicBrainz Release Group Id',
-        'MusicBrainz Release Group Id',
-    ),
-}
-
-
-def release_tag_values(album: AlbumMetadata | None) -> dict[str, str]:
+def release_tag_values(album: AlbumMetadata) -> dict[str, str]:
     """Attribute → tag value for the release-level tags (empty = remove).
 
     Status and type are written lowercase, as Picard does ("official", "album").
     """
-    out = dict.fromkeys(RELEASE_TAGS, '')
-    if album is None:
-        return out
-    out['country'] = normalize_country(album.country)
-    out['status'] = normalize_status(album.status).lower()
-    out['release_group_primary_type'] = normalize_release_type(
-        album.release_group_primary_type
-    ).lower()
-    out['disambiguation'] = (album.disambiguation or '').strip()
     rid = (album.musicbrainz_release_id or '').strip()
     gid = (album.musicbrainz_release_group_id or '').strip()
-    out['musicbrainz_release_id'] = rid if is_mbid(rid) else ''
-    out['musicbrainz_release_group_id'] = gid if is_mbid(gid) else ''
-    return out
+    return {
+        'country': normalize_country(album.country),
+        'status': normalize_status(album.status).lower(),
+        'release_group_primary_type': normalize_release_type(
+            album.release_group_primary_type
+        ).lower(),
+        'disambiguation': (album.disambiguation or '').strip(),
+        'musicbrainz_release_id': rid if is_mbid(rid) else '',
+        'musicbrainz_release_group_id': gid if is_mbid(gid) else '',
+    }

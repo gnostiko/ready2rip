@@ -74,8 +74,16 @@ def embed_lyrics_text(track: TrackMetadata | None) -> str:
         return plain
     synced = (track.lyrics_synced or '').strip()
     if synced:
-        return plain_from_lrc(synced)
+        # strip_lrc_timestamps handles multi-stamp and <mm:ss> word stamps;
+        # plain_from_lrc only peels one leading [mm:ss] per line.
+        return strip_lrc_timestamps(synced)
     return ''
+
+
+def synced_lyrics_text(track: TrackMetadata | None) -> str:
+    """The LRC text, or ``''`` when it has no words (only timestamps or tags)."""
+    synced = ((track.lyrics_synced if track else '') or '').strip()
+    return synced if strip_lrc_timestamps(synced) else ''
 
 
 LYRICS_SYNCED = 'synced'
@@ -99,7 +107,7 @@ def lyrics_kind(track: TrackMetadata | None) -> str | None:
     """
     if track is None:
         return None
-    if (track.lyrics_synced or '').strip():
+    if synced_lyrics_text(track):
         return LYRICS_SYNCED
     if (track.lyrics or '').strip():
         return LYRICS_PLAIN
@@ -174,7 +182,7 @@ def write_lyrics_sidecar(out_path: Path, track: TrackMetadata | None) -> Path | 
     """Write ``.lrc`` (synced) or ``.txt`` (plain) next to a lossless track file."""
     if track is None or out_path is None:
         return None
-    synced = (track.lyrics_synced or '').strip()
+    synced = synced_lyrics_text(track)
     plain = embed_lyrics_text(track)
     if not synced and not plain:
         return None

@@ -9,10 +9,12 @@ from ready2rip.tags.writer import (
     TagWriter,
     _album_barcode,
     _album_date,
-    _apply_id3_compilation,
     _artist_names_for_tags,
     _is_compilation,
     _people_tag_values,
+    _write_id3,
+    _write_vorbis,
+    tag_values,
 )
 
 
@@ -48,49 +50,34 @@ def test_is_compilation_various_artists() -> None:
     assert _is_compilation(AlbumMetadata(artist='Some Artist', compilation=True))
 
 
-def test_apply_id3_compilation_writes_tcmp_for_va() -> None:
+def test_id3_compilation_writes_tcmp_for_va() -> None:
     import pytest
 
     pytest.importorskip('mutagen')
-    from mutagen.id3 import TCMP
+    from mutagen.id3 import ID3, TCMP, TXXX
 
-    class _Tags:
-        def __init__(self) -> None:
-            self.frames: dict[str, object] = {}
+    tags = ID3()
+    tags.add(TXXX(encoding=3, desc='COMPILATION', text=['1']))
+    _write_id3(tags, tag_values(AlbumMetadata(artist='Various Artists'), 1))
+    assert isinstance(tags['TCMP'], TCMP)
+    assert list(tags['TCMP'].text) == ['1']
+    # The old TXXX stand-in is not kept next to TCMP.
+    assert not tags.getall('TXXX:COMPILATION')
 
-        def delall(self, key: str) -> None:
-            self.frames.pop(key, None)
-            # Also drop TXXX:COMPILATION-style keys used by the helper.
-            for existing in list(self.frames):
-                if existing == key or existing.startswith(f'{key}:'):
-                    self.frames.pop(existing, None)
-
-        def add(self, frame) -> None:
-            self.frames[getattr(frame, 'FrameID', type(frame).__name__)] = frame
-
-    tags = _Tags()
-    _apply_id3_compilation(tags, AlbumMetadata(artist='Various Artists'))
-    assert 'TCMP' in tags.frames
-    assert list(tags.frames['TCMP'].text) == ['1']  # type: ignore[attr-defined]
-    assert isinstance(tags.frames['TCMP'], TCMP)
-
-    _apply_id3_compilation(tags, AlbumMetadata(artist='Radiohead'))
-    assert 'TCMP' not in tags.frames
+    _write_id3(tags, tag_values(AlbumMetadata(artist='Radiohead'), 1))
+    assert not tags.getall('TCMP')
 
 
 def test_id3_pcm_container_writes_compilation() -> None:
     """WAV/AIFF share MP3's VA compilation flag (regression)."""
     import inspect
 
-    from ready2rip.tags import writer
-
-    # MP3, WAV and AIFF all go through the one ID3 helper that writes the flag.
-    assert '_apply_id3_compilation' in inspect.getsource(writer._fill_id3_tags)
-    assert '_fill_id3_tags' in inspect.getsource(TagWriter._tag_id3_pcm_container)
-    assert '_fill_id3_tags' in inspect.getsource(TagWriter._tag_mp3)
+    # MP3, WAV and AIFF all go through the one ID3 writer.
+    assert '_write_id3' in inspect.getsource(TagWriter._tag_id3_pcm_container)
+    assert '_write_id3' in inspect.getsource(TagWriter._tag_mp3)
 
 
-def test_apply_vorbis_writes_date_barcode_isrc() -> None:
+def test_vorbis_writes_date_barcode_isrc() -> None:
     audio: dict[str, list[str]] = {}
     album = AlbumMetadata(
         title='Album',
@@ -116,16 +103,7 @@ def test_apply_vorbis_writes_date_barcode_isrc() -> None:
             )
         ],
     )
-    TagWriter()._apply_vorbis(
-        audio,
-        title='Song',
-        artists=['A', 'B'],
-        album='Album',
-        album_artists=['A', 'B'],
-        track_number=1,
-        total_tracks=10,
-        album_meta=album,
-    )
+    _write_vorbis(audio, tag_values(album, 1, total_tracks=10))
     assert audio['TITLE'] == ['Song']
     assert audio['ARTIST'] == ['A', 'B']
     assert audio['ALBUM'] == ['Album']
@@ -149,7 +127,7 @@ def test_apply_vorbis_writes_date_barcode_isrc() -> None:
     assert 'MUSICBRAINZ_DISCID' not in audio
 
 
-def test_apply_vorbis_writes_credits_and_classical() -> None:
+def test_vorbis_writes_credits_and_classical() -> None:
     audio: dict[str, list[str]] = {}
     album = AlbumMetadata(
         title='Album',
@@ -174,27 +152,7 @@ def test_apply_vorbis_writes_credits_and_classical() -> None:
             )
         ],
     )
-    TagWriter()._apply_vorbis(
-        audio,
-        title='I. Allegro',
-        artists=['Orchestra'],
-        album='Album',
-        album_artists=['Orchestra'],
-        track_number=1,
-        total_tracks=4,
-        album_meta=album,
-        composer='Beethoven; Someone',
-        conductor='Karajan',
-        work='Symphony no. 5',
-        movement='I. Allegro',
-        movementnumber=1,
-        movementtotal=4,
-        showmovement=True,
-        producer='Walter Legge',
-        performer='Anne-Sophie Mutter (violin)',
-        style='Chamber Music; Romantic',
-        rich_credits=True,
-    )
+    _write_vorbis(audio, tag_values(album, 1, total_tracks=4))
     assert audio['COMPOSER'] == ['Beethoven', 'Someone']
     assert audio['CONDUCTOR'] == ['Karajan']
     assert audio['WORK'] == ['Symphony no. 5']
@@ -209,7 +167,7 @@ def test_apply_vorbis_writes_credits_and_classical() -> None:
     assert 'COPYRIGHT' not in audio
 
 
-def test_apply_vorbis_rich_credits_off_clears_extras() -> None:
+def test_vorbis_rich_credits_off_clears_extras() -> None:
     audio: dict[str, list[str]] = {
         'WORK': ['W'],
         'PRODUCER': ['P'],
@@ -218,22 +176,21 @@ def test_apply_vorbis_rich_credits_off_clears_extras() -> None:
         'SHOWMOVEMENT': ['1'],
         'COMPOSER': ['Bach'],
     }
-    TagWriter()._apply_vorbis(
-        audio,
-        title='Song',
-        artists=['A'],
-        album='Album',
-        album_artists=['A'],
-        track_number=1,
-        total_tracks=1,
-        album_meta=AlbumMetadata(title='Album', artist='A'),
-        composer='Bach',
-        work='Should not write',
-        producer='Should not write',
-        performer='Should not write',
+    album = AlbumMetadata(
+        title='Album',
+        artist='A',
         style='Should not write',
-        rich_credits=False,
+        tracks=[
+            TrackMetadata(
+                number=1,
+                composer='Bach',
+                work='Should not write',
+                producer='Should not write',
+                performer='Should not write',
+            )
+        ],
     )
+    _write_vorbis(audio, tag_values(album, 1, rich_credits=False))
     assert audio['COMPOSER'] == ['Bach']
     assert 'WORK' not in audio
     assert 'PRODUCER' not in audio
@@ -243,36 +200,15 @@ def test_apply_vorbis_rich_credits_off_clears_extras() -> None:
     assert 'SHOWMOVEMENT' not in audio
 
 
-def test_apply_vorbis_encoder_and_encoded_by() -> None:
+def test_vorbis_encoder_and_encoded_by() -> None:
     audio: dict[str, list[str]] = {}
-    TagWriter()._apply_vorbis(
-        audio,
-        title='Song',
-        artists=['A'],
-        album='Album',
-        album_artists=['A'],
-        track_number=1,
-        total_tracks=1,
-        album_meta=AlbumMetadata(title='Album', artist='A'),
-        encoder='flac 1.4.3',
-        encoded_by='ready2rip 0.4.65',
-    )
+    album = AlbumMetadata(title='Album', artist='A')
+    _write_vorbis(audio, tag_values(album, 1, encoder='flac 1.4.3', encoded_by='ready2rip 0.4.65'))
     assert audio['ENCODER'] == ['flac 1.4.3']
     assert audio['ENCODED-BY'] == ['ready2rip 0.4.65']
     assert 'COMMENT' not in audio
 
-    TagWriter()._apply_vorbis(
-        audio,
-        title='Song',
-        artists=['A'],
-        album='Album',
-        album_artists=['A'],
-        track_number=1,
-        total_tracks=1,
-        album_meta=AlbumMetadata(title='Album', artist='A'),
-        encoder='LAME 3.100',
-        encoded_by=None,
-    )
+    _write_vorbis(audio, tag_values(album, 1, encoder='LAME 3.100', encoded_by=None))
     assert audio['ENCODER'] == ['LAME 3.100']
     assert 'ENCODED-BY' not in audio
     assert 'COMMENT' not in audio
@@ -291,7 +227,7 @@ def test_date_barcode_isrc_helpers() -> None:
     assert track_isrc(AlbumMetadata(tracks=[]), 1) == ''
 
 
-def test_apply_vorbis_clears_empty_album_fields_and_credits() -> None:
+def test_vorbis_clears_empty_album_fields_and_credits() -> None:
     audio: dict[str, list[str]] = {
         'GENRE': ['Rock'],
         'LABEL': ['Old'],
@@ -306,23 +242,7 @@ def test_apply_vorbis_clears_empty_album_fields_and_credits() -> None:
         'MOVEMENTTOTAL': ['4'],
         'SHOWMOVEMENT': ['1'],
     }
-    TagWriter()._apply_vorbis(
-        audio,
-        title='Song',
-        artists=['A'],
-        album='Album',
-        album_artists=['A'],
-        track_number=1,
-        total_tracks=1,
-        album_meta=AlbumMetadata(title='Album', artist='A'),
-        composer='',
-        work='',
-        movement='',
-        movementnumber=0,
-        movementtotal=0,
-        showmovement=False,
-        rich_credits=True,
-    )
+    _write_vorbis(audio, tag_values(AlbumMetadata(title='Album', artist='A'), 1))
     assert 'GENRE' not in audio
     assert 'LABEL' not in audio
     assert 'DATE' not in audio
@@ -343,7 +263,7 @@ def test_is_compilation_va_not_sticky_without_flag() -> None:
     assert _is_compilation(AlbumMetadata(artist='Radiohead', compilation=True))
 
 
-def test_apply_vorbis_image_mode_omits_track_and_isrc() -> None:
+def test_vorbis_image_mode_omits_track_and_isrc() -> None:
     audio: dict[str, list[str]] = {
         'TRACKNUMBER': ['1'],
         'ISRC': ['USRC17607839'],
@@ -355,18 +275,20 @@ def test_apply_vorbis_image_mode_omits_track_and_isrc() -> None:
         barcode='0123456789012',
         tracks=[TrackMetadata(number=1, title='Song One', artist='Band', isrc='USRC17607839')],
     )
-    TagWriter()._apply_vorbis(
-        audio,
-        title='Whole Album',
-        artists=['Band'],
-        album='Whole Album',
-        album_artists=['Band'],
-        track_number=0,
-        total_tracks=None,
-        album_meta=album,
-    )
+    _write_vorbis(audio, tag_values(album, 1, image=True))
     assert audio['TITLE'] == ['Whole Album']
     assert audio['DATE'] == ['2001']
     assert audio['BARCODE'] == ['0123456789012']
     assert 'TRACKNUMBER' not in audio
     assert 'ISRC' not in audio
+
+
+def test_wav_and_aiff_tagging_errors_are_raised_like_other_formats(tmp_path) -> None:
+    import pytest
+
+    album = AlbumMetadata(title='Album', artist='A')
+    for suffix in ('.wav', '.aiff'):
+        broken = tmp_path / f'broken{suffix}'
+        broken.write_bytes(b'this is not an audio file')
+        with pytest.raises(Exception):  # noqa: B017 - whatever mutagen reports
+            TagWriter().write_album_tags(broken, album, 1)

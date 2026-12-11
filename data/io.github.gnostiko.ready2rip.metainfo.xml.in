@@ -33,7 +33,12 @@
     </screenshot>
   </screenshots>
   <releases>
-  <release version="@APPLICATION_VERSION@" date="2026-12-10">
+    <release version="@APPLICATION_VERSION@" date="2026-12-10">
+      <description>
+        <p>refined MusicBrainz metadata, code refactor and bug fixes.</p>
+      </description>
+    </release>
+    <release version="0.5.13" date="2026-12-10">
       <description>
         <p>
         extended pull of MusicBrainz tags for sorting, original year, and MusicBrainz ID's for tracks.

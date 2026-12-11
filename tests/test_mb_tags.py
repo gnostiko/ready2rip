@@ -93,6 +93,62 @@ def test_track_by_another_artist_gets_no_borrowed_sort_name_or_ids() -> None:
     assert got.album_artist_ids == (BEATLES, CLAPTON)
 
 
+def _track_with_ids_only(artist: str) -> AlbumMetadata:
+    return _album(
+        artist='Radiohead',
+        artist_sort='Radiohead',
+        musicbrainz_album_artist_ids=BEATLES,
+        tracks=[TrackMetadata(number=1, artist=artist, musicbrainz_artist_ids=BEATLES)],
+    )
+
+
+def test_track_ids_without_a_sort_name_use_the_album_sort_for_the_same_artist() -> None:
+    for artist in ('Radiohead', 'radiohead', ''):
+        got = musicbrainz_tags(_track_with_ids_only(artist), 1)
+        assert got.artist_sort == ('Radiohead',), artist
+        assert got.artist_ids == (BEATLES,)
+
+
+def test_track_ids_without_a_sort_name_leave_it_empty_for_another_artist() -> None:
+    got = musicbrainz_tags(_track_with_ids_only('Thom Yorke'), 1)
+    assert got.artist_sort == ()
+    assert got.artist_ids == (BEATLES,)
+
+
+def test_a_track_sort_name_is_never_replaced_by_the_album_one() -> None:
+    album = _track_with_ids_only('Radiohead')
+    album.tracks[0].artist_sort = 'Radiohead, The'
+    assert musicbrainz_tags(album, 1).artist_sort == ('Radiohead, The',)
+
+
+def test_track_sort_without_ids_keeps_album_ids_for_the_same_artist() -> None:
+    album = _album(
+        artist='Radiohead',
+        artist_sort='Radiohead',
+        musicbrainz_album_artist_ids=BEATLES,
+        tracks=[
+            TrackMetadata(number=1, artist='radiohead', artist_sort='Radiohead, The'),
+            TrackMetadata(number=2, artist='', artist_sort='Radiohead, The'),
+        ],
+    )
+    for number in (1, 2):
+        got = musicbrainz_tags(album, number)
+        assert got.artist_sort == ('Radiohead, The',), number
+        assert got.artist_ids == (BEATLES,), number
+
+
+def test_track_sort_without_ids_clears_ids_for_another_artist() -> None:
+    album = _album(
+        artist='Radiohead',
+        artist_sort='Radiohead',
+        musicbrainz_album_artist_ids=BEATLES,
+        tracks=[TrackMetadata(number=1, artist='Thom Yorke', artist_sort='Yorke, Thom')],
+    )
+    got = musicbrainz_tags(album, 1)
+    assert got.artist_sort == ('Yorke, Thom',)
+    assert got.artist_ids == ()
+
+
 def test_feat_style_writes_one_sort_string_like_the_names() -> None:
     got = musicbrainz_tags(_album(), 0, style='feat')
     assert got.album_artist_sort == ('Beatles, The feat. Clapton, Eric',)

@@ -136,6 +136,7 @@ from ready2rip.rip.secure import (
     secure_paranoia_flags,
     wav_size_minimum,
 )
+from ready2rip.rip.status_text import OverlapStatus
 from ready2rip.rip.test_copy import SecureTestCopyResult, run_secure_test_and_copy
 from ready2rip.rip.tmpdir import rip_scratch_dir
 from ready2rip.rip.wav_trim import trim_wav_to_expected

@@ -17,7 +17,6 @@ from ready2rip.metadata.release_details import (
     ALL_TEXT_FIELDS,
     NOT_SET,
     RELEASE_STATUSES,
-    RELEASE_TAGS,
     VARIOUS_ARTISTS_MBID,
     choice_list,
     compilation_effective,
@@ -30,6 +29,7 @@ from ready2rip.metadata.release_details import (
     release_url,
     tracks_by_different_artists,
 )
+from ready2rip.tags.tag_table import TAG_TABLE, freeform
 from ready2rip.tags.writer import TagWriter
 
 RID = '3f1d2b8e-6c0a-4b55-9a51-0d6c8e2f7a10'
@@ -128,9 +128,10 @@ def test_release_tag_values_follow_picard() -> None:
         'musicbrainz_release_id': RID,
         'musicbrainz_release_group_id': GID,
     }
-    assert RELEASE_TAGS['country'].vorbis == 'RELEASECOUNTRY'
-    assert RELEASE_TAGS['status'].id3_txxx == 'MusicBrainz Album Status'
-    assert RELEASE_TAGS['musicbrainz_release_group_id'].mp4 == 'MusicBrainz Release Group Id'
+    rows = {row.name: row for row in TAG_TABLE}
+    assert rows['country'].vorbis == 'RELEASECOUNTRY'
+    assert rows['status'].id3 == 'TXXX:MusicBrainz Album Status'
+    assert rows['musicbrainz_release_group_id'].mp4 == freeform('MusicBrainz Release Group Id')
 
 
 # —— Persistence: metadata cache and Find Release undo ——

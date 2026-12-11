@@ -486,6 +486,10 @@ class ExtractMixin:
         """
         skipped_unverified = skipped_unverified if skipped_unverified is not None else []
         pending: _PendingEncode | None = None
+        # Encode of track N runs while track N+1 is extracted; merge both
+        # stages into one status line instead of letting them alternate.
+        status = OverlapStatus(report)
+        report = status
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix='r2r-enc') as pool:
 
             def finish_pending(*, abandon: bool = False) -> Path | None:
@@ -829,21 +833,22 @@ class ExtractMixin:
 
                 self._ensure_destination_dirs(dests)
                 n_targets = max(1, len(dests))
+                pending_label = (
+                    f'Encoding track {track_no}'
+                    + (f' ({n_targets} formats)' if n_targets > 1 else '')
+                    + '…'
+                )
                 report(
                     track_no,
                     RipState.ENCODING,
                     index=idx,
                     sub=0.90,
-                    message=(
-                        f'Encoding track {track_no}'
-                        + (f' ({n_targets} formats)' if n_targets > 1 else '')
-                        + '…'
-                    ),
+                    message=pending_label,
                     total_units=total_units,
                 )
 
                 def _encode_activity(msg: str, *, _tn=track_no, _idx=idx) -> None:
-                    report(
+                    status.background(
                         _tn,
                         RipState.ENCODING,
                         index=_idx,
@@ -876,6 +881,8 @@ class ExtractMixin:
                     log_entry=log_entry,
                 )
                 self._encode_pending = pending
+                status.encode_started(track_no, pending_label)
+                future.add_done_callback(lambda _f, _tn=track_no: status.encode_finished(_tn))
 
             finish_pending(abandon=self._cancelled)
 

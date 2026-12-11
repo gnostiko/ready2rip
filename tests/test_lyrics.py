@@ -14,9 +14,11 @@ from ready2rip.metadata.lyrics import (
     embed_lyrics_text,
     plain_from_lrc,
     sectors_to_duration_seconds,
+    synced_lyrics_text,
+    write_lyrics_sidecar,
 )
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
-from ready2rip.tags.writer import TagWriter
+from ready2rip.tags.writer import _write_vorbis, tag_values
 
 
 def test_plain_from_lrc_strips_timestamps() -> None:
@@ -119,8 +121,6 @@ def test_fetch_album_fills_tracks() -> None:
 
 
 def test_write_lyrics_sidecar_lrc_and_txt(tmp_path: Path) -> None:
-    from ready2rip.metadata.lyrics import write_lyrics_sidecar
-
     audio = tmp_path / '01 - Song.flac'
     audio.write_bytes(b'')
     synced = TrackMetadata(
@@ -138,19 +138,10 @@ def test_write_lyrics_sidecar_lrc_and_txt(tmp_path: Path) -> None:
     assert txt.read_text(encoding='utf-8').startswith('Just text')
 
 
-def test_apply_vorbis_writes_lyrics() -> None:
+def test_vorbis_writes_lyrics() -> None:
     audio: dict[str, list[str]] = {}
-    TagWriter()._apply_vorbis(
-        audio,
-        title='Song',
-        artists=['A'],
-        album='Album',
-        album_artists=['A'],
-        track_number=1,
-        total_tracks=1,
-        lyrics='Hello\nWorld',
-        synced_lyrics='[00:01.00]Hello',
-    )
+    track = TrackMetadata(number=1, lyrics='Hello\nWorld', lyrics_synced='[00:01.00]Hello')
+    _write_vorbis(audio, tag_values(AlbumMetadata(tracks=[track]), 1))
     assert audio['LYRICS'] == ['Hello\nWorld']
     assert audio['UNSYNCEDLYRICS'] == ['Hello\nWorld']
     assert audio['SYNCEDLYRICS'] == ['[00:01.00]Hello']
@@ -168,3 +159,45 @@ def test_lyrics_save_mode_helpers() -> None:
     assert lyrics_mode_writes_tags('embed') and not lyrics_mode_writes_sidecar('embed')
     assert lyrics_mode_writes_sidecar('sidecar') and not lyrics_mode_writes_tags('sidecar')
     assert lyrics_mode_writes_tags('both') and lyrics_mode_writes_sidecar('both')
+
+
+def test_timestamp_only_synced_lyrics_count_as_no_lyrics(tmp_path: Path) -> None:
+    from ready2rip.metadata.lyrics import LYRICS_SYNCED, lyrics_kind
+
+    stamps = TrackMetadata(number=1, lyrics_synced='[00:01.00]\n[00:02.00]')
+    assert synced_lyrics_text(stamps) == ''
+    assert embed_lyrics_text(stamps) == ''
+    assert lyrics_kind(stamps) is None
+    assert write_lyrics_sidecar(tmp_path / 'one.flac', stamps) is None
+    assert not list(tmp_path.iterdir())
+
+    # Multi-stamp lines with no words are also empty (not leftover stamps).
+    doubles = TrackMetadata(number=1, lyrics_synced='[00:01.00][00:02.00]\n[00:03.00][00:04.00]')
+    assert synced_lyrics_text(doubles) == ''
+    assert embed_lyrics_text(doubles) == ''
+    assert lyrics_kind(doubles) is None
+
+    words = TrackMetadata(number=1, lyrics_synced='[00:01.00]Hello')
+    assert synced_lyrics_text(words) == '[00:01.00]Hello'
+    assert lyrics_kind(words) == LYRICS_SYNCED
+    assert synced_lyrics_text(None) == ''
+
+
+def test_embed_and_synced_gate_handle_multi_stamp_and_word_stamps() -> None:
+    from ready2rip.metadata.lyrics import LYRICS_SYNCED, lyrics_kind
+
+    track = TrackMetadata(
+        number=1,
+        lyrics_synced='[00:05.00][00:30.20]Chorus\n[00:09.00]Hello <00:09.40>world',
+    )
+    assert embed_lyrics_text(track) == 'Chorus\nHello world'
+    assert synced_lyrics_text(track) == track.lyrics_synced
+    assert lyrics_kind(track) == LYRICS_SYNCED
+    # No leftover stamp fragments in the plain embed.
+    assert '[' not in embed_lyrics_text(track) and '<' not in embed_lyrics_text(track)
+
+
+def test_plain_lyrics_are_kept_next_to_timestamp_only_synced_lyrics(tmp_path: Path) -> None:
+    track = TrackMetadata(number=1, lyrics='Hello', lyrics_synced='[00:01.00]')
+    sidecar = write_lyrics_sidecar(tmp_path / 'one.flac', track)
+    assert sidecar is not None and sidecar.suffix == '.txt'

@@ -23,7 +23,9 @@ from ready2rip.util import ensure_path_under
 
 log = logging.getLogger(__name__)
 
-_CACHE_VERSION = 1
+# Version 2: albums saved before the sort names, original date and media were
+# kept lack those fields, so older entries are looked up again.
+_CACHE_VERSION = 2
 _SAFE_KEY = re.compile(r'[^A-Za-z0-9._-]+')
 
 # Total on-disk budget for metadata JSON + covers under the cache root.
@@ -243,7 +245,7 @@ class MetadataCache:
             log.warning('Failed to read metadata cache %s: %s', path, exc)
             return MetadataCacheLoad()
 
-        if int(payload.get('version', 0)) != _CACHE_VERSION:
+        if not isinstance(payload, dict) or payload.get('version') != _CACHE_VERSION:
             log.info('Ignoring outdated metadata cache %s', path)
             return MetadataCacheLoad()
 
@@ -288,7 +290,7 @@ class MetadataCache:
         ar_offset: int | None = None
         if 'accuraterip_offset' in payload:
             try:
-                ar_offset = int(payload.get('accuraterip_offset'))
+                ar_offset = int(payload['accuraterip_offset'])
             except (TypeError, ValueError):
                 ar_offset = None
 

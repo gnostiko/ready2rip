@@ -9,8 +9,10 @@ from ready2rip.rip.encode import encoder_tag_for_format
 from ready2rip.settings_defs import ALSO_ENCODER_IDS, ENCODER_IDS
 from ready2rip.tags.writer import (
     TagWriter,
-    _apply_id3_encoder_tags,
+    _write_id3,
+    _write_vorbis,
     ripper_tag_value,
+    tag_values,
 )
 
 
@@ -28,18 +30,8 @@ def test_encoder_tag_covers_every_encode_format() -> None:
 
 def test_vorbis_writes_encoded_by() -> None:
     audio: dict[str, list[str]] = {}
-    TagWriter()._apply_vorbis(
-        audio,
-        title='Song',
-        artists=['A'],
-        album='Album',
-        album_artists=['A'],
-        track_number=1,
-        total_tracks=1,
-        album_meta=AlbumMetadata(title='Album', artist='A'),
-        encoder='flac 1.4.3',
-        encoded_by=ripper_tag_value(),
-    )
+    album = AlbumMetadata(title='Album', artist='A')
+    _write_vorbis(audio, tag_values(album, 1, encoder='flac 1.4.3', encoded_by=ripper_tag_value()))
     assert audio['ENCODER'] == ['flac 1.4.3']
     assert audio['ENCODED-BY'] == [ripper_tag_value()]
 
@@ -48,28 +40,15 @@ def test_id3_writes_encoded_by() -> None:
     import pytest
 
     pytest.importorskip('mutagen')
-    from mutagen.id3 import TENC, TSSE
+    from mutagen.id3 import ID3, TENC, TSSE
 
-    class _Tags:
-        def __init__(self) -> None:
-            self.frames: dict[str, object] = {}
-
-        def delall(self, key: str) -> None:
-            self.frames.pop(key, None)
-
-        def add(self, frame) -> None:
-            self.frames[frame.FrameID] = frame
-
-    tags = _Tags()
-    _apply_id3_encoder_tags(
-        tags,
-        encoder='LAME 3.100',
-        encoded_by=ripper_tag_value(),
-    )
-    assert isinstance(tags.frames['TSSE'], TSSE)
-    assert list(tags.frames['TSSE'].text) == ['LAME 3.100']
-    assert isinstance(tags.frames['TENC'], TENC)
-    assert list(tags.frames['TENC'].text) == [ripper_tag_value()]
+    tags = ID3()
+    album = AlbumMetadata(title='Album', artist='A')
+    _write_id3(tags, tag_values(album, 1, encoder='LAME 3.100', encoded_by=ripper_tag_value()))
+    assert isinstance(tags['TSSE'], TSSE)
+    assert list(tags['TSSE'].text) == ['LAME 3.100']
+    assert isinstance(tags['TENC'], TENC)
+    assert list(tags['TENC'].text) == [ripper_tag_value()]
 
 
 def test_write_album_tags_dispatch_covers_all_suffixes() -> None:
