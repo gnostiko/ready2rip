@@ -122,6 +122,7 @@ def test_every_row_has_a_key_or_unsupported_for_every_format() -> None:
 
 
 def test_id3_and_mp4_keys_are_real() -> None:
+    pytest.importorskip('mutagen')
     from mutagen import id3
 
     for row in TAG_TABLE:
@@ -282,6 +283,8 @@ _FORMAT_OF_SUFFIX = {
 
 
 def _encode(name: str, tmp_path: Path) -> Path:
+    # CI's light unit job installs neither mutagen nor ffmpeg; skip there.
+    pytest.importorskip('mutagen')
     if shutil.which('ffmpeg') is None:
         pytest.skip('ffmpeg not installed')
     suffix, encoder, argv = FORMATS[name]
@@ -305,6 +308,7 @@ def _encode(name: str, tmp_path: Path) -> Path:
 
 
 def _cover() -> bytes:
+    pytest.importorskip('PIL')
     from PIL import Image
 
     buf = io.BytesIO()
@@ -314,6 +318,7 @@ def _cover() -> bytes:
 
 def _pipeline(path: Path, album: AlbumMetadata, **kwargs) -> None:
     """Tag, embed artwork, ReplayGain, then tag again (as a re-tag does)."""
+    pytest.importorskip('mutagen')
     writer = TagWriter()
     kwargs.update(total_tracks=12, encoder='ffmpeg (test)', encoded_by='Ready2Rip test')
     writer.write_album_tags(path, album, 1, **kwargs)
@@ -364,7 +369,7 @@ def _expected(fmt: Format, row: TagRow, key: str, values) -> object:
 @pytest.mark.parametrize('style', ['semicolon', 'feat'])
 @pytest.mark.parametrize('name', list(FORMATS))
 def test_every_supported_row_survives_the_pipeline(name: str, style: str, tmp_path) -> None:
-    import mutagen
+    mutagen = pytest.importorskip('mutagen')
 
     path = _encode(name, tmp_path)
     album = _album()
@@ -381,7 +386,7 @@ def test_every_supported_row_survives_the_pipeline(name: str, style: str, tmp_pa
 
 @pytest.mark.parametrize('name', list(FORMATS))
 def test_detailed_credits_off_leaves_credit_rows_out(name: str, tmp_path) -> None:
-    import mutagen
+    mutagen = pytest.importorskip('mutagen')
 
     path = _encode(name, tmp_path)
     _pipeline(path, _album(), rich_credits=False)
@@ -421,6 +426,7 @@ def _check_ffprobe(path: Path, album: AlbumMetadata, values) -> None:
 
 
 def _tag_twice(path: Path, second: AlbumMetadata, **kwargs) -> None:
+    pytest.importorskip('mutagen')
     writer = TagWriter()
     writer.write_album_tags(path, _album(), 1, total_tracks=12)
     writer.write_album_tags(path, second, 1, **kwargs)
@@ -428,7 +434,7 @@ def _tag_twice(path: Path, second: AlbumMetadata, **kwargs) -> None:
 
 @pytest.mark.parametrize('name', list(FORMATS))
 def test_unknown_track_count_removes_an_old_total(name: str, tmp_path) -> None:
-    import mutagen
+    mutagen = pytest.importorskip('mutagen')
 
     path = _encode(name, tmp_path)
     audio = mutagen.File(path)
@@ -473,7 +479,7 @@ def test_synced_lyrics_without_plain_ones_give_plain_text_without_timestamps() -
 
 @pytest.mark.parametrize('name', list(FORMATS))
 def test_lyrics_with_only_timestamps_leave_no_lyrics_tags(name: str, tmp_path) -> None:
-    import mutagen
+    mutagen = pytest.importorskip('mutagen')
 
     path = _encode(name, tmp_path)
     _pipeline_with(path, _synced('[00:01.00]\n[00:02.00]'))
@@ -486,7 +492,7 @@ def test_lyrics_with_only_timestamps_leave_no_lyrics_tags(name: str, tmp_path) -
 
 @pytest.mark.parametrize('name', list(FORMATS))
 def test_synced_only_lyrics_are_written_as_plain_text(name: str, tmp_path) -> None:
-    import mutagen
+    mutagen = pytest.importorskip('mutagen')
 
     path = _encode(name, tmp_path)
     _pipeline_with(path, _synced('[00:01.00]Here comes\n[00:03.50]the sun'))
@@ -500,4 +506,5 @@ def test_synced_only_lyrics_are_written_as_plain_text(name: str, tmp_path) -> No
 
 
 def _pipeline_with(path: Path, album: AlbumMetadata) -> None:
+    pytest.importorskip('mutagen')
     TagWriter().write_album_tags(path, album, 1, total_tracks=1)
