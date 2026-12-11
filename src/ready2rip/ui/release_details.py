@@ -28,13 +28,16 @@ from ready2rip.metadata.release_details import (
     REASON_VARIOUS,
     RELEASE_STATUSES,
     RELEASE_TYPES,
+    TEXT_FIELDS_ARTIST,
     TEXT_FIELDS_EDITION,
     TEXT_FIELDS_TOP,
     TextField,
+    album_artist_ids,
     choice_list,
     compilation_effective,
     compilation_note,
     compilation_reason,
+    is_discid,
     is_mbid,
     normalize_country,
     normalize_release_type,
@@ -80,7 +83,7 @@ class ReleaseDetails:
         self._type_row, self._type_items = self._add_combo(
             'Release Type', 'release_group_primary_type', RELEASE_TYPES
         )
-        for spec in TEXT_FIELDS_EDITION:
+        for spec in TEXT_FIELDS_EDITION + TEXT_FIELDS_ARTIST:
             self._add_entry(spec)
 
         self._compilation = Adw.SwitchRow(title='Compilation')
@@ -90,6 +93,8 @@ class ReleaseDetails:
 
         self._release_id_row = self._add_id_row('MusicBrainz Release ID')
         self._group_id_row = self._add_id_row('MusicBrainz Release Group ID')
+        self._artist_id_row = self._add_id_row('MusicBrainz Album Artist ID')
+        self._disc_id_row = self._add_id_row('MusicBrainz Disc ID')
 
         self._open_row = Adw.ActionRow(title='Open in MusicBrainz', activatable=True)
         self._open_row.add_suffix(
@@ -132,7 +137,7 @@ class ReleaseDetails:
         self._views[attr] = self._add_view(title)
         items = Gtk.StringList.new(choice_list(choices, ''))
         row = Adw.ComboRow(title=title, model=items)
-        row.connect('notify::selected', self._on_combo_changed, attr, choices)
+        row.connect('notify::selected', self._on_combo_changed, attr)
         self.expander.add_row(row)
         return row, items
 
@@ -176,6 +181,9 @@ class ReleaseDetails:
             gid = album.musicbrainz_release_group_id if album else ''
             self._release_id_row.set_subtitle(rid if is_mbid(rid) else '')
             self._group_id_row.set_subtitle(gid if is_mbid(gid) else '')
+            self._artist_id_row.set_subtitle('; '.join(album_artist_ids(album)))
+            disc = (album.discid if album else '') or ''
+            self._disc_id_row.set_subtitle(disc.strip() if is_discid(disc) else '')
         finally:
             self._suppress = False
         self.sync()
@@ -192,8 +200,8 @@ class ReleaseDetails:
         album = window._album
         editing = self._editing
         # Read-only identifiers: hidden when empty (nothing to copy or open).
-        self._release_id_row.set_visible(bool(self._release_id_row.get_subtitle()))
-        self._group_id_row.set_visible(bool(self._group_id_row.get_subtitle()))
+        for row in self._id_rows():
+            row.set_visible(bool(row.get_subtitle()))
         self._open_row.set_visible(bool(release_url(album)))
         active, forced = compilation_effective(album)
         self._suppress = True
@@ -229,9 +237,12 @@ class ReleaseDetails:
                 REASON_ARTISTS: 'Yes · tracks by different artists',
             }.get(reason, 'Yes')
         shown += self._show_view('compilation', comp_text, editing)
-        ids = bool(self._release_id_row.get_subtitle()) or bool(self._group_id_row.get_subtitle())
+        ids = any(row.get_subtitle() for row in self._id_rows())
         self._empty_row.set_visible(not editing and not shown and not ids)
         self._sync_edit_button()
+
+    def _id_rows(self) -> tuple[Adw.ActionRow, ...]:
+        return (self._release_id_row, self._group_id_row, self._artist_id_row, self._disc_id_row)
 
     def _show_view(self, attr: str, value: str, editing: bool) -> int:
         """Fill the read-only row; return 1 when it is shown (has a value)."""
@@ -309,7 +320,7 @@ class ReleaseDetails:
         setattr(album, attr, row.get_text().strip())
         self._commit(album)
 
-    def _on_combo_changed(self, row: Adw.ComboRow, _pspec, attr: str, choices) -> None:
+    def _on_combo_changed(self, row: Adw.ComboRow, _pspec, attr: str) -> None:
         album = self._album_for_edit()
         if album is None:
             return

@@ -10,7 +10,7 @@
     <p>Ready2Rip is a simple yet versatile CD ripper. It offers three different extraction modes (Secure, Normal and Burst) to fit your ripping needs.</p>
     <p>Some features include:</p>
     <ul>
-      <li>FLAC, WAV, AIFF, WavPack or ALAC rips with an optional MP3, AAC or Opus copy</li>
+      <li>FLAC, WAV, AIFF, WavPack or ALAC rips with an optional MP3, AAC, Ogg or Opus copy</li>
       <li>Simple or extensive music tags, high-quality album art, lyric fetching and ReplayGain calculation</li>
       <li>‘Test &amp; Copy’ and ‘Copy Image’ features with optional AccurateRip verification</li>
       <li>Flexible file and folder naming schemes</li>
@@ -33,15 +33,24 @@
     </screenshot>
   </screenshots>
   <releases>
-  <release version="@APPLICATION_VERSION@" date="2026-12-08">
+  </release>
+  <release version="@APPLICATION_VERSION@" date="2026-12-10">
       <description>
         <p>
-        fixed gapless issues with AAC; every other codec is fine.
-        corrected encoder tag to just show ffmpeg version.
-        cleaned up code. 
+        extended pull of MusicBrainz tags for sorting, original year, and MusicBrainz ID's for tracks.
         </p>
       </description>
     </release>
+    </release>
+    <release version="0.5.12" date="2026-12-18">
+          <description>
+        <p>
+        fixed gapless issues with AAC; every other codec is fine.
+        corrected encoder tag to just show ffmpeg version.
+        cleaned up code.
+        </p>
+      </description>
+      </release>
     <release version="0.5.11" date="2026-12-06">
       <description>
         <p>bundled ffmpeg 9.1 into this appimage; .deb and .rpm versions will use the distros bundled ffmpeg.</p>

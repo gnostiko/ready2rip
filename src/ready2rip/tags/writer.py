@@ -10,7 +10,7 @@ from pathlib import Path
 from ready2rip.config import APPLICATION_NAME, APPLICATION_VERSION
 from ready2rip.metadata.lyrics import embed_lyrics_text
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
-from ready2rip.paths import track_meta_for
+from ready2rip.paths import track_isrc, track_meta_for
 from ready2rip.tags.artists import (
     ARTIST_STYLE_FEAT,
     DEFAULT_ARTIST_STYLE,
@@ -19,6 +19,13 @@ from ready2rip.tags.artists import (
     normalize_artist_style,
     normalize_artists,
     split_artists,
+)
+from ready2rip.tags.mb_tags import (
+    MusicBrainzTags,
+    apply_id3,
+    apply_mp4,
+    apply_vorbis,
+    musicbrainz_tags,
 )
 from ready2rip.tags.mp4_gapless import write_aac_itunsmpb
 from ready2rip.util import normalize_release_date
@@ -192,7 +199,8 @@ class TagWriter:
         When *rich_credits* is False, Work/movement/production/performer/
         ensemble tags are cleared rather than written. STYLE and the Release
         Details tags (country, status, type, edition, MusicBrainz IDs) are
-        always written when set.
+        always written when set, and so are the sort names, MusicBrainz IDs,
+        original date and media (see ``tags.mb_tags``).
         *m4a_feat_artists* is ignored (Multiple artists applies to all formats).
         """
         del m4a_feat_artists
@@ -247,6 +255,7 @@ class TagWriter:
             lyrics=lyrics,
             synced_lyrics=synced_lyrics,
             rich_credits=bool(rich_credits),
+            musicbrainz=musicbrainz_tags(album, track_number, style=style),
             **credits,
         )
 
@@ -614,6 +623,7 @@ class TagWriter:
         orchestra: str = '',
         style: str = '',
         rich_credits: bool = True,
+        musicbrainz: MusicBrainzTags | None = None,
     ) -> None:
         audio['TITLE'] = [title]
         # Vorbis comments: one ARTIST=/ALBUMARTIST= field per name.
@@ -656,7 +666,7 @@ class TagWriter:
         else:
             audio.pop('BARCODE', None)
         if track_number > 0:
-            isrc = _track_isrc(album_meta, track_number)
+            isrc = track_isrc(album_meta, track_number)
             if isrc:
                 audio['ISRC'] = [isrc]
             else:
@@ -668,6 +678,7 @@ class TagWriter:
         else:
             audio.pop('COMPILATION', None)
         _apply_vorbis_release(audio, album_meta)
+        apply_vorbis(audio, musicbrainz or musicbrainz_tags(album_meta, track_number))
         _apply_vorbis_people(audio, 'COMPOSER', composer)
         _apply_vorbis_rich_credits(
             audio,
@@ -728,6 +739,7 @@ class TagWriter:
         orchestra: str = '',
         style: str = '',
         rich_credits: bool = True,
+        musicbrainz: MusicBrainzTags | None = None,
     ) -> None:
         from mutagen.mp4 import MP4, MP4FreeForm
 
@@ -780,7 +792,7 @@ class TagWriter:
             del audio[catalog_key]
         isrc_key = '----:com.apple.iTunes:ISRC'
         if track_number > 0:
-            isrc = _track_isrc(album_meta, track_number)
+            isrc = track_isrc(album_meta, track_number)
             if isrc:
                 audio[isrc_key] = [MP4FreeForm(isrc.encode('utf-8'))]
             elif isrc_key in audio:
@@ -792,6 +804,7 @@ class TagWriter:
         elif 'cpil' in audio:
             del audio['cpil']
         _apply_mp4_release(audio, album_meta)
+        apply_mp4(audio, musicbrainz or musicbrainz_tags(album_meta, track_number))
         _apply_mp4_people(audio, '\xa9wrt', composer)
         _apply_mp4_rich_credits(
             audio,
@@ -829,282 +842,27 @@ class TagWriter:
         # iTunes-style gapless tag for AAC, derived from the file's own edit list.
         write_aac_itunsmpb(path)
 
-    def _tag_mp3(
-        self,
-        path: Path,
-        *,
-        title: str,
-        artists: list[str],
-        album: str,
-        album_artists: list[str],
-        track_number: int,
-        total_tracks: int | None,
-        album_meta: AlbumMetadata | None = None,
-        encoder: str | None = None,
-        encoded_by: str | None = None,
-        lyrics: str = '',
-        synced_lyrics: str = '',
-        composer: str = '',
-        lyricist: str = '',
-        conductor: str = '',
-        work: str = '',
-        movement: str = '',
-        movementnumber: int = 0,
-        movementtotal: int = 0,
-        showmovement: bool = False,
-        producer: str = '',
-        engineer: str = '',
-        mixer: str = '',
-        performer: str = '',
-        ensemble: str = '',
-        orchestra: str = '',
-        style: str = '',
-        rich_credits: bool = True,
-    ) -> None:
-        from mutagen.id3 import (
-            ID3,
-            TALB,
-            TCON,
-            TDRC,
-            TIT2,
-            TPE1,
-            TPE2,
-            TPOS,
-            TPUB,
-            TRCK,
-            TSRC,
-            TXXX,
-            USLT,
-        )
+    def _tag_mp3(self, path: Path, **kw) -> None:
+        from mutagen.id3 import ID3
         from mutagen.mp3 import MP3
 
         audio = MP3(path, ID3=ID3)
         if audio.tags is None:
             audio.add_tags()
-        tags = audio.tags
-        assert tags is not None
-        for frame in (
-            'TIT2',
-            'TPE1',
-            'TALB',
-            'TPE2',
-            'TRCK',
-            'TPOS',
-            'TCON',
-            'TPUB',
-            'TCMP',
-            'TDRC',
-            'TSRC',
-            'TCOM',
-            'TEXT',
-            'TPE3',
-            'TIT1',
-            'MVNM',
-            'MVIN',
-        ):
-            tags.delall(frame)
-        tags.delall('TXXX:BARCODE')
-        tags.delall('TXXX:CATALOGNUMBER')
-        _clear_id3_rich_credit_frames(tags)
-        people = _people_tag_values(artists)
-        album_people = _people_tag_values(album_artists)
-        tags.add(TIT2(encoding=3, text=title))
-        # ID3v2.4 null-separated multi-value (one name per value).
-        tags.add(TPE1(encoding=3, text=people))
-        tags.add(TALB(encoding=3, text=album))
-        tags.add(TPE2(encoding=3, text=album_people))
-        if track_number > 0:
-            if total_tracks and total_tracks > 0:
-                tags.add(TRCK(encoding=3, text=f'{track_number}/{total_tracks}'))
-            else:
-                tags.add(TRCK(encoding=3, text=str(track_number)))
-        disc_num, disc_total = _disc_numbers(album_meta)
-        if disc_num is not None:
-            total = disc_total if disc_total and disc_total > 0 else 1
-            tags.add(TPOS(encoding=3, text=f'{disc_num}/{total}'))
-        if album_meta and album_meta.genre:
-            tags.add(TCON(encoding=3, text=album_meta.genre))
-        if album_meta and album_meta.label:
-            tags.add(TPUB(encoding=3, text=album_meta.label))
-        date = _album_date(album_meta)
-        if date:
-            tags.add(TDRC(encoding=3, text=date))
-        barcode = _album_barcode(album_meta)
-        if barcode:
-            tags.add(TXXX(encoding=3, desc='BARCODE', text=[barcode]))
-        catalog = _album_catalog(album_meta)
-        if catalog:
-            tags.add(TXXX(encoding=3, desc='CATALOGNUMBER', text=[catalog]))
-        if track_number > 0:
-            isrc = _track_isrc(album_meta, track_number)
-            if isrc:
-                tags.add(TSRC(encoding=3, text=isrc))
-        _apply_id3_compilation(tags, album_meta)
-        _apply_id3_release(tags, album_meta)
-        _apply_id3_credits_classical(
-            tags,
-            composer=composer,
-            rich_credits=rich_credits,
-            lyricist=lyricist,
-            conductor=conductor,
-            work=work,
-            movement=movement,
-            movementnumber=movementnumber,
-            movementtotal=movementtotal,
-            showmovement=showmovement,
-            producer=producer,
-            engineer=engineer,
-            mixer=mixer,
-            performer=performer,
-            ensemble=ensemble,
-            orchestra=orchestra,
-            style=style,
-        )
-        _apply_id3_encoder_tags(tags, encoder=encoder, encoded_by=encoded_by)
-        tags.delall('USLT')
-        uslt_text = (lyrics or '').strip() or (synced_lyrics or '').strip()
-        if uslt_text:
-            tags.add(USLT(encoding=3, lang='eng', desc='', text=uslt_text))
+        assert audio.tags is not None
+        _fill_id3_tags(audio.tags, **kw)
+        # ID3v2.4 keeps multi-artist TPE1/TPE2 as separate values.
         audio.save(v2_version=4)
 
     def _tag_wav(self, path: Path, **kw) -> None:
         self._tag_id3_pcm_container(path, container='.wav', **kw)
 
-    def _tag_id3_pcm_container(
-        self,
-        path: Path,
-        *,
-        container: str,
-        title: str,
-        artists: list[str],
-        album: str,
-        album_artists: list[str],
-        track_number: int,
-        total_tracks: int | None,
-        album_meta: AlbumMetadata | None = None,
-        encoder: str | None = None,
-        encoded_by: str | None = None,
-        lyrics: str = '',
-        synced_lyrics: str = '',
-        composer: str = '',
-        lyricist: str = '',
-        conductor: str = '',
-        work: str = '',
-        movement: str = '',
-        movementnumber: int = 0,
-        movementtotal: int = 0,
-        showmovement: bool = False,
-        producer: str = '',
-        engineer: str = '',
-        mixer: str = '',
-        performer: str = '',
-        ensemble: str = '',
-        orchestra: str = '',
-        style: str = '',
-        rich_credits: bool = True,
-    ) -> None:
+    def _tag_id3_pcm_container(self, path: Path, *, container: str, **kw) -> None:
         """Shared ID3 tagging for WAV and AIFF."""
         try:
-            from mutagen.id3 import (
-                TALB,
-                TCON,
-                TDRC,
-                TIT2,
-                TPE1,
-                TPE2,
-                TPOS,
-                TPUB,
-                TRCK,
-                TSRC,
-                TXXX,
-                USLT,
-            )
-
             audio = self._open_id3_container(path, container=container)
-            tags = audio.tags
-            assert tags is not None
-            for frame in (
-                'TIT2',
-                'TPE1',
-                'TALB',
-                'TPE2',
-                'TRCK',
-                'TPOS',
-                'TCON',
-                'TPUB',
-                'TCMP',
-                'TDRC',
-                'TSRC',
-                'TCOM',
-                'TEXT',
-                'TPE3',
-                'TIT1',
-                'MVNM',
-                'MVIN',
-            ):
-                tags.delall(frame)
-            tags.delall('TXXX:BARCODE')
-            tags.delall('TXXX:CATALOGNUMBER')
-            _clear_id3_rich_credit_frames(tags)
-            people = _people_tag_values(artists)
-            album_people = _people_tag_values(album_artists)
-            tags.add(TIT2(encoding=3, text=title))
-            tags.add(TPE1(encoding=3, text=people))
-            tags.add(TALB(encoding=3, text=album))
-            tags.add(TPE2(encoding=3, text=album_people))
-            if track_number > 0:
-                if total_tracks and total_tracks > 0:
-                    tags.add(TRCK(encoding=3, text=f'{track_number}/{total_tracks}'))
-                else:
-                    tags.add(TRCK(encoding=3, text=str(track_number)))
-            disc_num, disc_total = _disc_numbers(album_meta)
-            if disc_num is not None:
-                total = disc_total if disc_total and disc_total > 0 else 1
-                tags.add(TPOS(encoding=3, text=f'{disc_num}/{total}'))
-            if album_meta and album_meta.genre:
-                tags.add(TCON(encoding=3, text=album_meta.genre))
-            if album_meta and album_meta.label:
-                tags.add(TPUB(encoding=3, text=album_meta.label))
-            date = _album_date(album_meta)
-            if date:
-                tags.add(TDRC(encoding=3, text=date))
-            barcode = _album_barcode(album_meta)
-            if barcode:
-                tags.add(TXXX(encoding=3, desc='BARCODE', text=[barcode]))
-            catalog = _album_catalog(album_meta)
-            if catalog:
-                tags.add(TXXX(encoding=3, desc='CATALOGNUMBER', text=[catalog]))
-            if track_number > 0:
-                isrc = _track_isrc(album_meta, track_number)
-                if isrc:
-                    tags.add(TSRC(encoding=3, text=isrc))
-            _apply_id3_compilation(tags, album_meta)
-            _apply_id3_release(tags, album_meta)
-            _apply_id3_credits_classical(
-                tags,
-                composer=composer,
-                rich_credits=rich_credits,
-                lyricist=lyricist,
-                conductor=conductor,
-                work=work,
-                movement=movement,
-                movementnumber=movementnumber,
-                movementtotal=movementtotal,
-                showmovement=showmovement,
-                producer=producer,
-                engineer=engineer,
-                mixer=mixer,
-                performer=performer,
-                ensemble=ensemble,
-                orchestra=orchestra,
-                style=style,
-            )
-            _apply_id3_encoder_tags(tags, encoder=encoder, encoded_by=encoded_by)
-            tags.delall('USLT')
-            uslt_text = (lyrics or '').strip() or (synced_lyrics or '').strip()
-            if uslt_text:
-                tags.add(USLT(encoding=3, lang='eng', desc='', text=uslt_text))
-            # ID3v2.4 keeps multi-artist TPE1/TPE2 as separate values.
+            assert audio.tags is not None
+            _fill_id3_tags(audio.tags, **kw)
             audio.save(v2_version=4)
         except Exception:
             log.debug(
@@ -1113,6 +871,139 @@ class TagWriter:
                 path,
                 exc_info=True,
             )
+
+
+def _fill_id3_tags(
+    tags,
+    *,
+    title: str,
+    artists: list[str],
+    album: str,
+    album_artists: list[str],
+    track_number: int,
+    total_tracks: int | None,
+    album_meta: AlbumMetadata | None = None,
+    encoder: str | None = None,
+    encoded_by: str | None = None,
+    lyrics: str = '',
+    synced_lyrics: str = '',
+    composer: str = '',
+    lyricist: str = '',
+    conductor: str = '',
+    work: str = '',
+    movement: str = '',
+    movementnumber: int = 0,
+    movementtotal: int = 0,
+    showmovement: bool = False,
+    producer: str = '',
+    engineer: str = '',
+    mixer: str = '',
+    performer: str = '',
+    ensemble: str = '',
+    orchestra: str = '',
+    style: str = '',
+    rich_credits: bool = True,
+    musicbrainz: MusicBrainzTags | None = None,
+) -> None:
+    """Write the ID3v2.4 tag set shared by MP3, WAV and AIFF."""
+    from mutagen.id3 import (
+        TALB,
+        TCON,
+        TDRC,
+        TIT2,
+        TPE1,
+        TPE2,
+        TPOS,
+        TPUB,
+        TRCK,
+        TSRC,
+        TXXX,
+        USLT,
+    )
+
+    for frame in (
+        'TIT2',
+        'TPE1',
+        'TALB',
+        'TPE2',
+        'TRCK',
+        'TPOS',
+        'TCON',
+        'TPUB',
+        'TCMP',
+        'TDRC',
+        'TSRC',
+        'TCOM',
+        'TEXT',
+        'TPE3',
+        'TIT1',
+        'MVNM',
+        'MVIN',
+    ):
+        tags.delall(frame)
+    tags.delall('TXXX:BARCODE')
+    tags.delall('TXXX:CATALOGNUMBER')
+    _clear_id3_rich_credit_frames(tags)
+    people = _people_tag_values(artists)
+    album_people = _people_tag_values(album_artists)
+    tags.add(TIT2(encoding=3, text=title))
+    # ID3v2.4 null-separated multi-value (one name per value).
+    tags.add(TPE1(encoding=3, text=people))
+    tags.add(TALB(encoding=3, text=album))
+    tags.add(TPE2(encoding=3, text=album_people))
+    if track_number > 0:
+        if total_tracks and total_tracks > 0:
+            tags.add(TRCK(encoding=3, text=f'{track_number}/{total_tracks}'))
+        else:
+            tags.add(TRCK(encoding=3, text=str(track_number)))
+    disc_num, disc_total = _disc_numbers(album_meta)
+    if disc_num is not None:
+        total = disc_total if disc_total and disc_total > 0 else 1
+        tags.add(TPOS(encoding=3, text=f'{disc_num}/{total}'))
+    if album_meta and album_meta.genre:
+        tags.add(TCON(encoding=3, text=album_meta.genre))
+    if album_meta and album_meta.label:
+        tags.add(TPUB(encoding=3, text=album_meta.label))
+    date = _album_date(album_meta)
+    if date:
+        tags.add(TDRC(encoding=3, text=date))
+    barcode = _album_barcode(album_meta)
+    if barcode:
+        tags.add(TXXX(encoding=3, desc='BARCODE', text=[barcode]))
+    catalog = _album_catalog(album_meta)
+    if catalog:
+        tags.add(TXXX(encoding=3, desc='CATALOGNUMBER', text=[catalog]))
+    if track_number > 0:
+        isrc = track_isrc(album_meta, track_number)
+        if isrc:
+            tags.add(TSRC(encoding=3, text=isrc))
+    _apply_id3_compilation(tags, album_meta)
+    _apply_id3_release(tags, album_meta)
+    apply_id3(tags, musicbrainz or musicbrainz_tags(album_meta, track_number))
+    _apply_id3_credits_classical(
+        tags,
+        composer=composer,
+        rich_credits=rich_credits,
+        lyricist=lyricist,
+        conductor=conductor,
+        work=work,
+        movement=movement,
+        movementnumber=movementnumber,
+        movementtotal=movementtotal,
+        showmovement=showmovement,
+        producer=producer,
+        engineer=engineer,
+        mixer=mixer,
+        performer=performer,
+        ensemble=ensemble,
+        orchestra=orchestra,
+        style=style,
+    )
+    _apply_id3_encoder_tags(tags, encoder=encoder, encoded_by=encoded_by)
+    tags.delall('USLT')
+    uslt_text = (lyrics or '').strip() or (synced_lyrics or '').strip()
+    if uslt_text:
+        tags.add(USLT(encoding=3, lang='eng', desc='', text=uslt_text))
 
 
 def _apply_vorbis_lyrics(audio, *, lyrics: str, synced_lyrics: str) -> None:
@@ -1250,9 +1141,7 @@ def _apply_vorbis_style(audio, style: str) -> None:
     if not text:
         audio.pop('STYLE', None)
         return
-    from ready2rip.tags.artists import split_artists
-
-    values = [v.strip() for v in split_artists(text) if v.strip()]
+    values = split_artists(text)
     if values:
         audio['STYLE'] = values
     else:
@@ -1343,9 +1232,7 @@ def _apply_mp4_freeform_style(audio, style: str) -> None:
         if key in audio:
             del audio[key]
         return
-    from ready2rip.tags.artists import split_artists
-
-    values = [v.strip() for v in split_artists(text) if v.strip()]
+    values = split_artists(text)
     if not values:
         if key in audio:
             del audio[key]
@@ -1438,12 +1325,10 @@ def _apply_id3_txxx_people(tags, desc: str, value: str) -> None:
 def _apply_id3_txxx_style(tags, style: str) -> None:
     from mutagen.id3 import TXXX
 
-    from ready2rip.tags.artists import split_artists
-
     text = (style or '').strip()
     if not text:
         return
-    values = [v.strip() for v in split_artists(text) if v.strip()]
+    values = split_artists(text)
     if values:
         tags.add(TXXX(encoding=3, desc='STYLE', text=values))
 
@@ -1584,12 +1469,3 @@ def _album_barcode(album_meta: AlbumMetadata | None) -> str:
         return ''
     digits = ''.join(ch for ch in (album_meta.barcode or '') if ch.isdigit())
     return digits if len(digits) >= 12 else ''
-
-
-def _track_isrc(album_meta: AlbumMetadata | None, track_number: int) -> str:
-    if album_meta is None:
-        return ''
-    meta: TrackMetadata | None = track_meta_for(album_meta, track_number)
-    raw = (meta.isrc if meta is not None else '') or ''
-    cleaned = ''.join(ch for ch in raw.upper() if ch.isalnum())
-    return cleaned if len(cleaned) == 12 else ''

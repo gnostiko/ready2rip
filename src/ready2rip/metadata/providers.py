@@ -22,6 +22,7 @@ from ready2rip.metadata.mb_credits import (
 )
 from ready2rip.metadata.mb_parse import _mb_primary_genre, _mb_style_genres
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
+from ready2rip.tags.artists import join_artists, normalize_artists
 from ready2rip.util import (
     drain_http_error,
     is_safe_http_url,
@@ -247,6 +248,7 @@ class MusicBrainzProvider:
             return None
 
         title = release.get('title') or ''
+        album_credit = _credit_parts(release.get('artist-credit'))
         artist = _artist_credit(release.get('artist-credit'))
         artist_id = _first_artist_id(release.get('artist-credit'))
         barcode = release.get('barcode') or ''
@@ -284,11 +286,13 @@ class MusicBrainzProvider:
         medium_position = 1
         # Prefer medium with this discid, else matching track count, else first.
         chosen = None
+        disc_listed = ''
         for medium in media:
             discs = medium.get('discs') or []
             if any(d.get('id') == discid for d in discs if discid):
                 chosen = medium
                 medium_position = int(medium.get('position') or 1)
+                disc_listed = discid
                 break
         if chosen is None and preferred_track_count > 0 and media:
             for medium in media:
@@ -317,18 +321,22 @@ class MusicBrainzProvider:
                     if len(cleaned) == 12:
                         isrc = cleaned
                 credits = credits_from_recording(recording, rich=self.rich_credits)
+                track_credit = _credit_parts(
+                    track.get('artist-credit') or recording.get('artist-credit')
+                )
                 tracks.append(
                     TrackMetadata(
                         number=number,
                         title=recording.get('title') or track.get('title') or '',
-                        artist=_artist_credit(
-                            track.get('artist-credit') or recording.get('artist-credit')
-                        )
-                        or artist,
+                        artist=_credit_names(track_credit) or artist,
                         musicbrainz_recording_id=recording.get('id') or '',
+                        musicbrainz_track_id=track.get('id') or '',
+                        artist_sort=_credit_sort_names(track_credit),
+                        musicbrainz_artist_ids=_credit_ids(track_credit),
                         isrc=isrc,
                         length_ms=_length_ms(track.get('length') or recording.get('length')),
                         composer=str(credits.get('composer') or ''),
+                        composer_sort=str(credits.get('composersort') or ''),
                         lyricist=str(credits.get('lyricist') or ''),
                         conductor=str(credits.get('conductor') or ''),
                         work=str(credits.get('work') or ''),
@@ -363,7 +371,7 @@ class MusicBrainzProvider:
             catalog_number=catalog,
             musicbrainz_release_id=release_id,
             musicbrainz_release_group_id=rg_id,
-            discid=discid,
+            discid=disc_listed,
             tracks=tracks,
             cover_url='',
             source='musicbrainz',
@@ -374,6 +382,10 @@ class MusicBrainzProvider:
             medium_position=medium_position,
             compilation=compilation,
             musicbrainz_album_artist_id=artist_id,
+            artist_sort=_credit_sort_names(album_credit),
+            musicbrainz_album_artist_ids=_credit_ids(album_credit),
+            original_date=normalize_release_date(rg.get('first-release-date') or ''),
+            media=str((chosen or {}).get('format') or '').strip(),
             release_group_primary_type=release_group_primary_type(rg),
             producer=str(release_credits.get('producer') or ''),
             engineer=str(release_credits.get('engineer') or ''),
@@ -443,8 +455,6 @@ def _artist_credit(credit: Any) -> str:
     Names are joined with ``; `` so tags stay multi-value. Join phrases from
     the credit (for example `` feat. ``) are not kept in the stored string.
     """
-    from ready2rip.tags.artists import join_artists, normalize_artists
-
     if not credit:
         return ''
     if isinstance(credit, str):
@@ -452,16 +462,44 @@ def _artist_credit(credit: Any) -> str:
         if ';' in credit:
             return normalize_artists(credit)
         return credit.strip()
-    names: list[str] = []
+    return _credit_names(_credit_parts(credit))
+
+
+def _credit_parts(credit: Any) -> list[tuple[str, str, str]]:
+    """``(name, sort name, MusicBrainz id)`` for each artist in an artist-credit."""
+    if not credit or isinstance(credit, str):
+        return []
+    parts: list[tuple[str, str, str]] = []
     for item in credit:
         if not isinstance(item, dict):
             continue
-        name = item.get('name')
-        if not name and isinstance(item.get('artist'), dict):
-            name = item['artist'].get('name')
-        if name:
-            names.append(str(name).strip())
-    return join_artists(names)
+        artist = item.get('artist') if isinstance(item.get('artist'), dict) else {}
+        name = str(item.get('name') or artist.get('name') or '').strip()
+        if not name:
+            continue
+        parts.append(
+            (
+                name,
+                str(artist.get('sort-name') or '').strip(),
+                str(artist.get('id') or '').strip(),
+            )
+        )
+    return parts
+
+
+def _credit_names(parts: list[tuple[str, str, str]]) -> str:
+    return join_artists([name for name, _sort, _id in parts])
+
+
+def _credit_sort_names(parts: list[tuple[str, str, str]]) -> str:
+    """Sort names in credit order (the name stands in for a missing sort name)."""
+    if not any(sort for _name, sort, _id in parts):
+        return ''
+    return join_artists([sort or name for name, sort, _id in parts])
+
+
+def _credit_ids(parts: list[tuple[str, str, str]]) -> str:
+    return join_artists([artist_id for _name, _sort, artist_id in parts if artist_id])
 
 
 def _is_connection_refused(exc: Exception | None) -> bool:

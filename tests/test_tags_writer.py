@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
+from ready2rip.paths import track_isrc
 from ready2rip.tags.writer import (
     TagWriter,
     _album_barcode,
@@ -12,7 +13,6 @@ from ready2rip.tags.writer import (
     _artist_names_for_tags,
     _is_compilation,
     _people_tag_values,
-    _track_isrc,
 )
 
 
@@ -82,8 +82,12 @@ def test_id3_pcm_container_writes_compilation() -> None:
     """WAV/AIFF share MP3's VA compilation flag (regression)."""
     import inspect
 
-    src = inspect.getsource(TagWriter._tag_id3_pcm_container)
-    assert '_apply_id3_compilation' in src
+    from ready2rip.tags import writer
+
+    # MP3, WAV and AIFF all go through the one ID3 helper that writes the flag.
+    assert '_apply_id3_compilation' in inspect.getsource(writer._fill_id3_tags)
+    assert '_fill_id3_tags' in inspect.getsource(TagWriter._tag_id3_pcm_container)
+    assert '_fill_id3_tags' in inspect.getsource(TagWriter._tag_mp3)
 
 
 def test_apply_vorbis_writes_date_barcode_isrc() -> None:
@@ -139,9 +143,8 @@ def test_apply_vorbis_writes_date_barcode_isrc() -> None:
     # Release Details fields are written (Picard names); non-UUID IDs are not.
     assert audio['RELEASECOUNTRY'] == ['GB']
     assert 'MUSICBRAINZ_ALBUMID' not in audio
-    # Still omitted extras (not shown in the UI).
+    # Malformed IDs are not written, and nothing is invented for missing values.
     assert 'MEDIA' not in audio
-    assert 'MUSICBRAINZ_RECORDINGID' not in audio
     assert 'MUSICBRAINZ_TRACKID' not in audio
     assert 'MUSICBRAINZ_DISCID' not in audio
 
@@ -283,9 +286,9 @@ def test_date_barcode_isrc_helpers() -> None:
     )
     assert _album_date(album) == '1997'
     assert _album_barcode(album) == '0123456789012'
-    assert _track_isrc(album, 1) == 'USRC17607839'
+    assert track_isrc(album, 1) == 'USRC17607839'
     assert _album_barcode(AlbumMetadata(barcode='123')) == ''
-    assert _track_isrc(AlbumMetadata(tracks=[]), 1) == ''
+    assert track_isrc(AlbumMetadata(tracks=[]), 1) == ''
 
 
 def test_apply_vorbis_clears_empty_album_fields_and_credits() -> None:

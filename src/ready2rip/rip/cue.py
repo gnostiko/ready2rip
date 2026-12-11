@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ready2rip.disc.probe import DataTrackInfo, DiscInfo, TrackInfo
 from ready2rip.metadata.models import AlbumMetadata
-from ready2rip.paths import sanitize_component, track_meta_for
+from ready2rip.paths import sanitize_component, track_isrc, track_meta_for
 
 
 @dataclass(frozen=True)
@@ -133,7 +133,7 @@ def write_cue_sheet(
         lines.append(f'  TRACK {ct.number:02d} AUDIO')
         lines.append(f'    TITLE {_cue_quote(ct.title)}')
         lines.append(f'    PERFORMER {_cue_quote(ct.performer)}')
-        isrc = _track_isrc(album, ct.number)
+        isrc = track_isrc(album, ct.number)
         if isrc:
             lines.append(f'    ISRC {isrc}')
         if ct.pregap_sectors > 0:
@@ -212,7 +212,7 @@ def write_multi_file_cue_sheet(
         tinfo = track_info.get(number)
         fname = path.name
 
-        isrc = _track_isrc(album, number)
+        isrc = track_isrc(album, number)
 
         if first_audio and htoa_file is not None:
             htoa_name = Path(htoa_file).name
@@ -397,13 +397,6 @@ def _multi_comment(
     if data_files:
         comment += '; mixed-mode data'
     return comment
-
-
-def _track_isrc(album: AlbumMetadata | None, number: int) -> str:
-    meta = track_meta_for(album, number)
-    raw = (meta.isrc if meta is not None else '') or ''
-    cleaned = ''.join(ch for ch in raw.upper() if ch.isalnum())
-    return cleaned if len(cleaned) == 12 else ''
 
 
 def _cue_quote(value: str) -> str:

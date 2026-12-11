@@ -190,6 +190,14 @@ def track_meta_for(album: AlbumMetadata | None, number: int) -> TrackMetadata | 
     return None
 
 
+def track_isrc(album: AlbumMetadata | None, number: int) -> str:
+    """The track's ISRC (12 alphanumerics, upper case), or '' when missing or malformed."""
+    meta = track_meta_for(album, number)
+    raw = (meta.isrc if meta is not None else '') or ''
+    cleaned = ''.join(ch for ch in raw.upper() if ch.isalnum())
+    return cleaned if len(cleaned) == 12 else ''
+
+
 def template_values(
     *,
     album: AlbumMetadata | None,

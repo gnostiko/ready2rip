@@ -63,7 +63,9 @@ TAGS_HELP = (
     '<b>ReplayGain</b>\n'
     'Writes track and album loudness tags.\n\n'
     '<b>Ripper Tag</b>\n'
-    'Adds Ready2Rip and its version to Encoded by.'
+    'Adds Ready2Rip and its version to Encoded by.\n\n'
+    '<b>Sort Names and IDs</b>\n'
+    'Artist sort names and MusicBrainz IDs are written when MusicBrainz has them.'
 )
 
 

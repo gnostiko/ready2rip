@@ -88,7 +88,10 @@ def test_release_details_has_release_level_fields_only() -> None:
         'catalog_number',
         'barcode',
         'country',
+        'original_date',
+        'media',
         'disambiguation',
+        'artist_sort',
     ]
     # Per-track credits are edited on the tracks and written by the tag writer;
     # they never get a row (or a count) in Release Details.

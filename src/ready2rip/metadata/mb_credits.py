@@ -76,6 +76,33 @@ def _collect_artist_names(
     return out
 
 
+def _collect_sort_names(
+    relations: list[Any] | None,
+    *,
+    roles: Set[str],
+    into: dict[str, str],
+) -> None:
+    """Remember MusicBrainz sort names (by folded artist name) for *roles*."""
+    want = {r.casefold() for r in roles}
+    for rel in relations or []:
+        if not isinstance(rel, dict) or _rel_type(rel) not in want:
+            continue
+        artist = _artist_from_rel(rel)
+        if artist is None:
+            continue
+        name = str(artist.get('name') or '').strip()
+        sort = str(artist.get('sort-name') or '').strip()
+        if name and sort:
+            into.setdefault(name.casefold(), sort)
+
+
+def _sort_names_for(names: list[str], known: dict[str, str]) -> str:
+    """Sort names in the order of *names* (the name stands in for a missing one)."""
+    if not any(n.casefold() in known for n in names):
+        return ''
+    return join_artists([known.get(n.casefold(), n) for n in names])
+
+
 def _work_from_rel(rel: dict[str, Any]) -> dict[str, Any] | None:
     work = rel.get('work')
     if isinstance(work, dict) and (work.get('title') or work.get('id')):
@@ -309,6 +336,7 @@ def credits_from_relations(
 def _empty_credits() -> dict[str, Any]:
     return {
         'composer': '',
+        'composersort': '',
         'lyricist': '',
         'conductor': '',
         'work': '',
@@ -341,6 +369,8 @@ def credits_from_recording(
         return empty
 
     base = credits_from_relations(recording.get('relations'), rich=rich)
+    composer_sorts: dict[str, str] = {}
+    _collect_sort_names(recording.get('relations'), roles={'composer'}, into=composer_sorts)
     composers = split_artists(base['composer'])
     lyricists = split_artists(base['lyricist']) if rich else []
     conductors = split_artists(base['conductor']) if rich else []
@@ -380,12 +410,15 @@ def credits_from_recording(
         for w in credit_works:
             rels = w.get('relations') or []
             composers.extend(_collect_artist_names(rels, roles={'composer'}))
+            _collect_sort_names(rels, roles={'composer'}, into=composer_sorts)
             if rich:
                 lyricists.extend(_collect_artist_names(rels, roles={'lyricist'}))
                 conductors.extend(_collect_artist_names(rels, roles={'conductor'}))
 
+    composer = _uniq_join(composers)
     return {
-        'composer': _uniq_join(composers),
+        'composer': composer,
+        'composersort': _sort_names_for(split_artists(composer), composer_sorts),
         'lyricist': _uniq_join(lyricists),
         'conductor': _uniq_join(conductors),
         'work': work_title,

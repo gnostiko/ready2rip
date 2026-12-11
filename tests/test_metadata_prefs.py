@@ -104,3 +104,11 @@ def test_ripping_info_popovers_name_every_option():
     assert 'automation_group.set_header_suffix' not in src
     assert 'set_tooltip_text' not in src and 'set_subtitle' not in src
     assert 'set_description' not in src and 'description=' not in src
+
+
+def test_tags_help_mentions_sort_names_and_musicbrainz_ids():
+    source = _read('prefs_metadata.py')
+    block = source[source.index('TAGS_HELP = (') :]
+    block = block[: block.index('\n)\n')]
+    assert '<b>Sort Names and IDs</b>' in block
+    assert 'sort names' in block and 'MusicBrainz IDs' in block

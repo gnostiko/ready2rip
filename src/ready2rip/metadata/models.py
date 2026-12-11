@@ -12,7 +12,13 @@ class TrackMetadata:
     title: str = ''
     artist: str = ''
     musicbrainz_recording_id: str = ''
+    # MusicBrainz release-track id (the track on this release, not the recording).
+    musicbrainz_track_id: str = ''
     isrc: str = ''
+    # MusicBrainz artist sort names and ids for ``artist``; semicolon-joined and
+    # in the same order. Cleared when the user edits the artist.
+    artist_sort: str = ''
+    musicbrainz_artist_ids: str = ''
     # Track length from MusicBrainz (ms); 0 = unknown. Used to match the TOC.
     length_ms: int = 0
     # Unsynced lyrics (plain text) and optional LRC; filled by LRCLIB / manual.
@@ -21,6 +27,8 @@ class TrackMetadata:
     lyrics_source: str = ''
     # MusicBrainz credits / classical (semicolon-separated people strings).
     composer: str = ''
+    # MusicBrainz sort names for ``composer`` (same order, semicolon-joined).
+    composer_sort: str = ''
     lyricist: str = ''
     conductor: str = ''
     work: str = ''
@@ -53,6 +61,8 @@ class AlbumMetadata:
     catalog_number: str = ''
     musicbrainz_release_id: str = ''
     musicbrainz_release_group_id: str = ''
+    # MusicBrainz Disc ID this metadata is attached to (empty when MusicBrainz does
+    # not list the inserted disc on the release).
     discid: str = ''
     tracks: list[TrackMetadata] = field(default_factory=list)
     cover_url: str = ''
@@ -70,6 +80,14 @@ class AlbumMetadata:
     compilation_manual: bool = False
     # MusicBrainz id of the release's first credited artist (Various Artists check).
     musicbrainz_album_artist_id: str = ''
+    # Sort names and MusicBrainz ids of every credited album artist, in the order
+    # of ``artist`` (semicolon-joined). Cleared when the user edits the artist.
+    artist_sort: str = ''
+    musicbrainz_album_artist_ids: str = ''
+    # First release date of the release group (YYYY, YYYY-MM or YYYY-MM-DD).
+    original_date: str = ''
+    # Medium format of the disc, e.g. "CD" or "12\" Vinyl" (MusicBrainz).
+    media: str = ''
     # Release-group primary type from MusicBrainz (e.g. Album, Classical).
     release_group_primary_type: str = ''
     # Album-level production / group credits (fill track gaps at tag time).

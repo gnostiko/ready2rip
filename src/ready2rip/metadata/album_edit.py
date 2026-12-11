@@ -17,6 +17,36 @@ def mark_album_edited(album: AlbumMetadata) -> None:
         album.source = 'manual'
 
 
+def _same_text(a: str | None, b: str | None) -> bool:
+    return (a or '').strip().casefold() == (b or '').strip().casefold()
+
+
+def set_album_artist(album: AlbumMetadata, artist: str) -> bool:
+    """Set the album artist; changing it drops the sort names and ids of the old one.
+
+    Returns True when sort names or ids were dropped.
+    """
+    stale = not _same_text(album.artist, artist) and bool(
+        album.artist_sort or album.musicbrainz_album_artist_ids
+    )
+    album.artist = artist
+    if stale:
+        album.artist_sort = ''
+        album.musicbrainz_album_artist_ids = ''
+    return stale
+
+
+def set_track_credits(track: TrackMetadata, *, artist: str, composer: str) -> None:
+    """Set a track's artist and composer, dropping sort names and ids that no longer fit."""
+    if not _same_text(track.artist, artist):
+        track.artist_sort = ''
+        track.musicbrainz_artist_ids = ''
+    if not _same_text(track.composer, composer):
+        track.composer_sort = ''
+    track.artist = artist
+    track.composer = composer
+
+
 def gap_fill_album(target: AlbumMetadata, donor: AlbumMetadata) -> AlbumMetadata:
     """Copy empty identity/credit fields from *donor* into *target*."""
     changed = False
@@ -50,6 +80,15 @@ def gap_fill_album(target: AlbumMetadata, donor: AlbumMetadata) -> AlbumMetadata
         else bool(target.compilation or donor.compilation)
     )
     album_artist_id = target.musicbrainz_album_artist_id or donor.musicbrainz_album_artist_id
+    # Sort names and ids describe the artist string, so they only come along
+    # when the target has no artist of its own or the same one.
+    same_artist = not target.artist or target.artist.casefold() == donor.artist.casefold()
+    artist_sort = target.artist_sort or (donor.artist_sort if same_artist else '')
+    album_artist_ids = target.musicbrainz_album_artist_ids or (
+        donor.musicbrainz_album_artist_ids if same_artist else ''
+    )
+    original_date = target.original_date or donor.original_date
+    media = target.media or donor.media
     if (
         title != target.title
         or artist != target.artist
@@ -72,6 +111,10 @@ def gap_fill_album(target: AlbumMetadata, donor: AlbumMetadata) -> AlbumMetadata
         or orchestra != target.orchestra
         or compilation != target.compilation
         or album_artist_id != target.musicbrainz_album_artist_id
+        or artist_sort != target.artist_sort
+        or album_artist_ids != target.musicbrainz_album_artist_ids
+        or original_date != target.original_date
+        or media != target.media
     ):
         changed = True
 
@@ -84,6 +127,8 @@ def gap_fill_album(target: AlbumMetadata, donor: AlbumMetadata) -> AlbumMetadata
         if other is None:
             new_tracks.append(track)
             continue
+        same_track_artist = not track.artist or track.artist.casefold() == other.artist.casefold()
+        same_composer = not track.composer or track.composer.casefold() == other.composer.casefold()
         merged = replace(
             track,
             title=track.title or other.title,
@@ -92,7 +137,12 @@ def gap_fill_album(target: AlbumMetadata, donor: AlbumMetadata) -> AlbumMetadata
             musicbrainz_recording_id=(
                 track.musicbrainz_recording_id or other.musicbrainz_recording_id
             ),
+            musicbrainz_track_id=track.musicbrainz_track_id or other.musicbrainz_track_id,
+            artist_sort=track.artist_sort or (other.artist_sort if same_track_artist else ''),
+            musicbrainz_artist_ids=track.musicbrainz_artist_ids
+            or (other.musicbrainz_artist_ids if same_track_artist else ''),
             composer=track.composer or other.composer,
+            composer_sort=track.composer_sort or (other.composer_sort if same_composer else ''),
             lyricist=track.lyricist or other.lyricist,
             conductor=track.conductor or other.conductor,
             work=track.work or other.work,
@@ -136,6 +186,10 @@ def gap_fill_album(target: AlbumMetadata, donor: AlbumMetadata) -> AlbumMetadata
         release_group_primary_type=release_group_primary_type,
         compilation=compilation,
         musicbrainz_album_artist_id=album_artist_id,
+        artist_sort=artist_sort,
+        musicbrainz_album_artist_ids=album_artist_ids,
+        original_date=original_date,
+        media=media,
         producer=producer,
         engineer=engineer,
         mixer=mixer,

@@ -44,16 +44,22 @@ TEXT_FIELDS_TOP: tuple[TextField, ...] = (
     TextField('catalog_number', 'Catalog Number'),
     TextField('barcode', 'Barcode'),
     TextField('country', 'Release Country'),
+    TextField('original_date', 'Original Date'),
+    TextField('media', 'Media'),
 )
 
 TEXT_FIELDS_EDITION: tuple[TextField, ...] = (TextField('disambiguation', 'Edition'),)
 
+TEXT_FIELDS_ARTIST: tuple[TextField, ...] = (TextField('artist_sort', 'Album Artist Sort Name'),)
+
 # Release-level fields only. Per-track credits (producer, engineer, mixer,
 # ensemble, orchestra, conductor, performers …) are edited per track and are
 # not shown here; they are still written to every track by the tag writer.
-ALL_TEXT_FIELDS = TEXT_FIELDS_TOP + TEXT_FIELDS_EDITION
+ALL_TEXT_FIELDS = TEXT_FIELDS_TOP + TEXT_FIELDS_EDITION + TEXT_FIELDS_ARTIST
 
 _UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
+# MusicBrainz Disc IDs are 28 characters of base64 with ``._-`` as the last three.
+_DISCID_RE = re.compile(r'^[A-Za-z0-9._-]{28}$')
 
 
 def _canonical(value: str, choices: tuple[str, ...]) -> str:
@@ -92,6 +98,23 @@ def choice_list(choices: tuple[str, ...], current: str) -> list[str]:
 
 def is_mbid(value: str) -> bool:
     return bool(_UUID_RE.match((value or '').strip()))
+
+
+def is_discid(value: str) -> bool:
+    return bool(_DISCID_RE.match((value or '').strip()))
+
+
+def album_artist_ids(album: AlbumMetadata | None) -> tuple[str, ...]:
+    """MusicBrainz ids of the album artists (valid ones only), in artist order."""
+    if album is None:
+        return ()
+    from ready2rip.tags.artists import split_artists
+
+    ids = tuple(i for i in split_artists(album.musicbrainz_album_artist_ids) if is_mbid(i))
+    if not ids and len(split_artists(album.artist)) <= 1:
+        # Albums cached before every artist id was kept: the first id is the artist.
+        ids = tuple(i for i in split_artists(album.musicbrainz_album_artist_id) if is_mbid(i))
+    return ids
 
 
 def release_url(album: AlbumMetadata | None) -> str:

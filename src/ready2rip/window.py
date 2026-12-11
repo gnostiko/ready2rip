@@ -30,7 +30,7 @@ from ready2rip.disc.drive_status import (
 )
 from ready2rip.disc.probe import DiscInfo
 from ready2rip.icons import apply_icon
-from ready2rip.metadata.album_edit import mark_album_edited
+from ready2rip.metadata.album_edit import mark_album_edited, set_album_artist, set_track_credits
 from ready2rip.metadata.cache import MetadataCache
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.paths import (
@@ -1891,7 +1891,10 @@ class Ready2RipWindow(
         if self._album_title_row is not None:
             album.title = self._album_title_row.get_text().strip()
         if self._album_artist_row is not None:
-            album.artist = normalize_artists(self._album_artist_row.get_text())
+            if set_album_artist(album, normalize_artists(self._album_artist_row.get_text())):
+                # The sort name belonged to the old artist; clear its Release Details row.
+                if self._release_details is not None:
+                    self._release_details.fill(album)
             self._apply_track_layout()
         if self._album_date_row is not None:
             album.date = normalize_release_date(self._album_date_row.get_text())
@@ -2161,8 +2164,7 @@ class Ready2RipWindow(
             album.tracks.append(found)
             album.tracks.sort(key=lambda x: x.number)
         found.title = title
-        found.artist = artist
-        found.composer = composer
+        set_track_credits(found, artist=artist, composer=composer)
         credits = self._track_credit_entries.get(track_number) or {}
         people_map = {
             'lyricist': 'lyricist',

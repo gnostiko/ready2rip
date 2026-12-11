@@ -1,7 +1,7 @@
 project(
   'ready2rip',
   'c',
-  version: '0.5.12',
+  version: '0.5.13',
   meson_version: '>= 1.0.0',
   default_options: ['warning_level=2', 'prefix=/usr'],
 )

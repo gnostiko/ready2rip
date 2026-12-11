@@ -540,6 +540,65 @@ def test_release_details_read_only_until_edit(app):
     win.destroy()
 
 
+def test_release_details_shows_and_edits_the_extended_tag_fields(app):
+    win = _make_window(app)
+    _load(win)
+    album = _details_album()
+    album.artist = 'Gojira'
+    album.artist_sort = 'Gojira'
+    album.original_date = '2021-04-30'
+    album.media = 'CD'
+    album.musicbrainz_album_artist_ids = A_ID
+    album.discid = 'Wn8eRBtfLDfM0qjYPdxrz.Zjs_U-'
+    win._album = album
+    win._fill_album_edit_fields(album)
+    rd = win._release_details
+    titles = {a: e.get_title() for a, e in rd._entries.items()}
+    assert titles['original_date'] == 'Original Date'
+    assert titles['media'] == 'Media'
+    assert titles['artist_sort'] == 'Album Artist Sort Name'
+    assert rd._views['original_date'].get_subtitle() == '2021-04-30'
+    assert rd._views['media'].get_subtitle() == 'CD'
+    assert rd._artist_id_row.get_title() == 'MusicBrainz Album Artist ID'
+    assert rd._artist_id_row.get_subtitle() == A_ID and rd._artist_id_row.get_visible()
+    assert rd._disc_id_row.get_title() == 'MusicBrainz Disc ID'
+    assert rd._disc_id_row.get_subtitle() == album.discid and rd._disc_id_row.get_visible()
+    rd.set_editing(True)
+    assert rd._entries['original_date'].get_text() == '2021-04-30'
+    rd._entries['original_date'].set_text('2021')
+    rd._entries['media'].set_text('Digital Media')
+    rd._entries['artist_sort'].set_text('Gojira Sort')
+    assert (album.original_date, album.media, album.artist_sort) == (
+        '2021',
+        'Digital Media',
+        'Gojira Sort',
+    )
+    # The read-only IDs have no editor.
+    assert not any(a in rd._entries for a in ('discid', 'musicbrainz_album_artist_ids'))
+    win._album = AlbumMetadata(title='', artist='', tracks=_tracks())
+    win._fill_album_edit_fields(win._album)
+    assert not rd._artist_id_row.get_visible() and not rd._disc_id_row.get_visible()
+    win.destroy()
+
+
+def test_editing_the_album_artist_clears_its_sort_name_row(app):
+    win = _make_window(app)
+    _load(win)
+    album = _details_album()
+    album.artist = 'Gojira'
+    album.artist_sort = 'Gojira'
+    album.musicbrainz_album_artist_ids = A_ID
+    win._album = album
+    win._fill_album_edit_fields(album)
+    rd = win._release_details
+    win._album_artist_row.set_text('Mastodon')
+    assert album.artist == 'Mastodon'
+    assert album.artist_sort == '' and album.musicbrainz_album_artist_ids == ''
+    assert rd._entries['artist_sort'].get_text() == ''
+    assert not rd._artist_id_row.get_visible()
+    win.destroy()
+
+
 def test_release_details_edit_locked_while_ripping_and_empty_hint(app):
     win = _make_window(app)
     _load(win)
