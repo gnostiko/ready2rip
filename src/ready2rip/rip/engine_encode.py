@@ -287,7 +287,8 @@ class EncodeMixin:
                 encoder=encoder_tag_for_format(dest.format),
                 encoded_by=(ripper_tag_value() if job.add_ripper_tag else None),
                 embed_lyrics=write_lyrics_tags,
-                rich_credits=bool(job.rich_credits),
+                tag_detail=str(getattr(job, 'tag_detail', 'standard') or 'standard'),
+                sort_names=bool(getattr(job, 'write_sort_names', True)),
             )
             if write_lyrics_files and track_number > 0 and job.album is not None:
                 write_lyrics_sidecar(

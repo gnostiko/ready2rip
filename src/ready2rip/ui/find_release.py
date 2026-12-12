@@ -79,7 +79,9 @@ class FindReleaseDialog(Adw.Dialog):
         super().__init__()
         self._disc = disc
         self._ids = ids
-        self._rich_credits = bool(rich_credits)
+        # Lookups always request full credits; Tag Detail filters at write time.
+        del rich_credits
+        self._rich_credits = True
         self._on_chosen = on_chosen
         self._on_disc_candidates = on_disc_candidates
         self._disc_track_count = disc.track_count if disc is not None else 0

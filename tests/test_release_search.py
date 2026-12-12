@@ -370,7 +370,8 @@ def test_search_release_group_browses_releases() -> None:
     assert total == 2 and len(cands) == 2
 
 
-def test_load_release_respects_detailed_credits_flag() -> None:
+def test_load_release_accepts_legacy_rich_credits_flag() -> None:
+    """Lookups still accept rich_credits= for tests; callers always request full details."""
     routes = {f'release/{MBID}': _release(MBID)}
     client = ReleaseSearchClient(
         rich_credits=False, provider=FakeProvider(routes, rich_credits=False)

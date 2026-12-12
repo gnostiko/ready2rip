@@ -17,6 +17,10 @@ from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.rip import encode
 from ready2rip.tags.tag_table import (
     MP4_FREEFORM_PREFIX,
+    TAG_DETAIL_ALWAYS,
+    TAG_DETAIL_COMPLETE_EXTRA,
+    TAG_DETAIL_SORT,
+    TAG_DETAIL_STANDARD,
     TAG_TABLE,
     UNSUPPORTED,
     Format,
@@ -101,6 +105,9 @@ def _values(album: AlbumMetadata, track: int = 1, **kwargs):
     kwargs.setdefault('total_tracks', 12)
     kwargs.setdefault('encoder', 'ffmpeg (test)')
     kwargs.setdefault('encoded_by', 'Ready2Rip test')
+    # Full-row coverage tests expect Complete + Sort Names (0.6.1 parity).
+    kwargs.setdefault('tag_detail', 'complete')
+    kwargs.setdefault('sort_names', True)
     return tag_values(album, track, **kwargs)
 
 
@@ -151,14 +158,24 @@ def test_tag_values_fill_every_row() -> None:
             assert len(values[row.name]) == 1, row.name
 
 
-def test_rich_credits_off_clears_only_the_detailed_credit_rows() -> None:
-    on = _values(_album())
-    off = _values(_album(), rich_credits=False)
-    for row in TAG_TABLE:
-        if row.rich_credits:
-            assert off[row.name] == (), row.name
-        else:
-            assert off[row.name] == on[row.name], row.name
+def test_standard_clears_complete_extra_and_keeps_standard_rows() -> None:
+    on = _values(_album(), tag_detail='complete')
+    off = _values(_album(), tag_detail='standard')
+    for name in TAG_DETAIL_COMPLETE_EXTRA:
+        assert off[name] == (), name
+        assert on[name], name
+    for name in TAG_DETAIL_STANDARD | TAG_DETAIL_SORT | TAG_DETAIL_ALWAYS:
+        assert off[name] == on[name], name
+
+
+def test_sort_names_clears_only_sort_rows() -> None:
+    on = _values(_album(), tag_detail='complete', sort_names=True)
+    off = _values(_album(), tag_detail='complete', sort_names=False)
+    for name in TAG_DETAIL_SORT:
+        assert off[name] == (), name
+        assert on[name], name
+    for name in TAG_DETAIL_STANDARD | TAG_DETAIL_COMPLETE_EXTRA | TAG_DETAIL_ALWAYS:
+        assert off[name] == on[name], name
 
 
 # (model, field) → (row it is written to, track to check). Track 2 has no
@@ -320,6 +337,8 @@ def _pipeline(path: Path, album: AlbumMetadata, **kwargs) -> None:
     """Tag, embed artwork, ReplayGain, then tag again (as a re-tag does)."""
     pytest.importorskip('mutagen')
     writer = TagWriter()
+    kwargs.setdefault('tag_detail', 'complete')
+    kwargs.setdefault('sort_names', True)
     kwargs.update(total_tracks=12, encoder='ffmpeg (test)', encoded_by='Ready2Rip test')
     writer.write_album_tags(path, album, 1, **kwargs)
     writer.embed_artwork(path, _cover(), 'image/jpeg')
@@ -385,17 +404,88 @@ def test_every_supported_row_survives_the_pipeline(name: str, style: str, tmp_pa
 
 
 @pytest.mark.parametrize('name', list(FORMATS))
-def test_detailed_credits_off_leaves_credit_rows_out(name: str, tmp_path) -> None:
+def test_standard_leaves_complete_extra_rows_out(name: str, tmp_path) -> None:
     mutagen = pytest.importorskip('mutagen')
 
     path = _encode(name, tmp_path)
-    _pipeline(path, _album(), rich_credits=False)
+    _pipeline(path, _album(), tag_detail='standard')
     fmt = _FORMAT_OF_SUFFIX[path.suffix]
     audio = mutagen.File(path)
-    for row in TAG_TABLE:
-        if row.rich_credits:
-            for key in row.keys(fmt):
-                assert _read(audio, fmt, row, key, {}) is None, f'{name} {row.name} ({key})'
+    for row_name in TAG_DETAIL_COMPLETE_EXTRA:
+        row = TAG_ROWS[row_name]
+        for key in row.keys(fmt):
+            assert _read(audio, fmt, row, key, {}) is None, f'{name} {row.name} ({key})'
+
+
+_SORT_ROWS = frozenset(TAG_DETAIL_SORT)
+_MBID_ROWS = frozenset(
+    {
+        'recording_id',
+        'release_track_id',
+        'artist_ids',
+        'album_artist_ids',
+        'disc_id',
+        'musicbrainz_release_id',
+        'musicbrainz_release_group_id',
+    }
+)
+
+
+@pytest.mark.parametrize('name', list(FORMATS))
+@pytest.mark.parametrize('tag_detail', ['standard', 'complete'])
+@pytest.mark.parametrize('sort_names', [True, False])
+def test_tag_detail_and_sort_names_combinations(
+    name: str, tag_detail: str, sort_names: bool, tmp_path
+) -> None:
+    mutagen = pytest.importorskip('mutagen')
+
+    path = _encode(name, tmp_path)
+    album = _album()
+    _pipeline(path, album, tag_detail=tag_detail, sort_names=sort_names)
+    values = _values(album, tag_detail=tag_detail, sort_names=sort_names)
+    fmt = _FORMAT_OF_SUFFIX[path.suffix]
+    audio = mutagen.File(path)
+    for row_name in TAG_DETAIL_SORT:
+        if sort_names:
+            assert values[row_name], row_name
+        else:
+            assert values[row_name] == (), row_name
+            for key in TAG_ROWS[row_name].keys(fmt):
+                assert _read(audio, fmt, TAG_ROWS[row_name], key, {}) is None, (
+                    f'{name} {row_name} ({key})'
+                )
+    for row_name in TAG_DETAIL_COMPLETE_EXTRA:
+        if tag_detail == 'complete':
+            assert values[row_name], row_name
+        else:
+            assert values[row_name] == (), row_name
+            for key in TAG_ROWS[row_name].keys(fmt):
+                assert _read(audio, fmt, TAG_ROWS[row_name], key, {}) is None, (
+                    f'{name} {row_name} ({key})'
+                )
+    for row_name in ('encoder', 'encoded_by', 'lyrics', 'synced_lyrics'):
+        assert values[row_name], row_name
+
+
+@pytest.mark.parametrize('name', list(FORMATS))
+def test_sort_names_off_leaves_sort_rows_out_but_keeps_ids(name: str, tmp_path) -> None:
+    mutagen = pytest.importorskip('mutagen')
+
+    path = _encode(name, tmp_path)
+    album = _album()
+    _pipeline(path, album, tag_detail='complete', sort_names=False)
+    values = _values(album, tag_detail='complete', sort_names=False)
+    fmt = _FORMAT_OF_SUFFIX[path.suffix]
+    audio = mutagen.File(path)
+    for name_ in _SORT_ROWS:
+        assert values[name_] == (), name_
+        for key in TAG_ROWS[name_].keys(fmt):
+            assert _read(audio, fmt, TAG_ROWS[name_], key, {}) is None, f'{name} {name_} ({key})'
+    for name_ in _MBID_ROWS:
+        assert values[name_], name_
+        row = TAG_ROWS[name_]
+        for key in row.keys(fmt):
+            assert _read(audio, fmt, row, key, values) is not None, f'{name} {name_} ({key})'
 
 
 def _check_ffprobe(path: Path, album: AlbumMetadata, values) -> None:

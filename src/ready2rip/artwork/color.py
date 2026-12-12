@@ -15,12 +15,13 @@ Method
    mostly white or black cover does not win. If the colourful pixels are
    under 3 % of the cover (greyscale, sepia-grey), there is no colour and
    the caller keeps the system accent.
-5. **Fit.** The winner keeps its hue and chroma. Only OKLCH lightness is moved,
-   separately for the light and dark style, until the fill reaches 3:1
-   (WCAG 1.4.11) against the progress trough; chroma is reduced only when
-   the sRGB gamut forces it.
+5. **Snap.** The winner's OKLCH hue is matched to the nearest of libadwaita's
+   nine accent colours (blue, teal, green, yellow, orange, red, pink, purple,
+   slate). Low-chroma seeds pick slate; truly greyscale covers still return
+   None upstream. The fill is that accent's standalone RGB for the current
+   light or dark style — a GNOME colour, not a neon cover sample.
 
-Extraction results are cached per cover (hash of the image bytes); fitting is
+Extraction results are cached per cover (hash of the image bytes); snapping is
 cheap and is redone whenever the style changes.
 """
 
@@ -45,6 +46,9 @@ OKLCH = tuple[float, float, float]
 _SAMPLE_EDGE = 48
 _MIN_L, _MAX_L = 0.18, 0.95
 _MIN_CHROMA = 0.04
+# Slightly above extraction chroma so near-neutral browns snap to slate
+# (libadwaita's nearest_from_rgba uses 0.04; we stay just above our filter).
+_ACCENT_SLATE_CHROMA = _MIN_CHROMA + 0.01
 _BOXES = 8
 _KMEANS_PASSES = 3
 _MIN_CLUSTER_SHARE = 0.02
@@ -60,8 +64,53 @@ PROGRESS_TROUGH_RGB: dict[bool, RGB] = {
 }
 # WCAG 2.1 SC 1.4.11 (non-text contrast): UI components need 3:1.
 MIN_PROGRESS_CONTRAST = 3.0
-# Fit a hair above the minimum so 8-bit rounding can never land under it.
+# Guard a hair above the minimum so 8-bit rounding can never land under it.
 _FIT_CONTRAST = MIN_PROGRESS_CONTRAST + 0.05
+
+# —— libadwaita accent palette (gi-free fallback for 1.5 / unit CI) ——
+#
+# Background hexes: libadwaita 1.6+ ``src/adw-accent-color.c``
+# (``adw_accent_color_to_rgba``). Standalone light/dark RGB: documented Accent
+# Colors table in libadwaita CSS Variables
+# (``doc/css-variables.html`` / stylesheet), matching
+# ``Adw.AccentColor.to_standalone_rgba`` (derived via ``adw_rgba_to_standalone``
+# in the same C file). Verified against libadwaita 1.10 on this machine.
+
+ACCENT_IDS: tuple[str, ...] = (
+    'blue',
+    'teal',
+    'green',
+    'yellow',
+    'orange',
+    'red',
+    'pink',
+    'purple',
+    'slate',
+)
+# Accent background (``to_rgba``) — reference hue before standalone clamp.
+ACCENT_BG_RGB: dict[str, RGB] = {
+    'blue': (0x35, 0x84, 0xE4),
+    'teal': (0x21, 0x90, 0xA4),
+    'green': (0x3A, 0x94, 0x4A),
+    'yellow': (0xC8, 0x88, 0x00),
+    'orange': (0xED, 0x5B, 0x00),
+    'red': (0xE6, 0x2D, 0x42),
+    'pink': (0xD5, 0x61, 0x99),
+    'purple': (0x91, 0x41, 0xAC),
+    'slate': (0x6F, 0x83, 0x96),
+}
+# Standalone fill: dark=False → light style, dark=True → dark style.
+ACCENT_STANDALONE_RGB: dict[str, dict[bool, RGB]] = {
+    'blue': {False: (0x04, 0x61, 0xBE), True: (0x81, 0xD0, 0xFF)},
+    'teal': {False: (0x00, 0x71, 0x84), True: (0x7B, 0xDF, 0xF4)},
+    'green': {False: (0x15, 0x77, 0x2E), True: (0x8D, 0xE6, 0x98)},
+    'yellow': {False: (0x90, 0x53, 0x00), True: (0xFF, 0xC0, 0x57)},
+    'orange': {False: (0xB6, 0x22, 0x00), True: (0xFF, 0x9C, 0x5B)},
+    'red': {False: (0xC0, 0x00, 0x23), True: (0xFF, 0x88, 0x8C)},
+    'pink': {False: (0xA2, 0x32, 0x6C), True: (0xFF, 0xA0, 0xD8)},
+    'purple': {False: (0x89, 0x39, 0xA4), True: (0xFB, 0xA7, 0xFF)},
+    'slate': {False: (0x52, 0x66, 0x78), True: (0xBB, 0xD1, 0xE5)},
+}
 
 
 # —— colour maths ——
@@ -153,6 +202,32 @@ def hue_distance(a: float, b: float) -> float:
     """Shortest distance between two hues in degrees (0–180)."""
     d = abs(a - b) % 360.0
     return min(d, 360.0 - d)
+
+
+# Reference hue per coloured accent: OKLCH hue of the background hex from
+# ``adw-accent-color.c`` (standalone lightness clamp can drift the hue).
+ACCENT_REF_HUE: dict[str, float] = {
+    name: rgb_to_oklch(rgb)[2] for name, rgb in ACCENT_BG_RGB.items() if name != 'slate'
+}
+_COLOURED_ACCENTS: tuple[str, ...] = tuple(ACCENT_REF_HUE)
+
+
+def nearest_accent(seed: OKLCH) -> str:
+    """libadwaita accent id for *seed* (gi-free, deterministic).
+
+    Low-chroma seeds map to slate; otherwise the eight coloured accents are
+    compared by circular OKLCH hue distance to ``ACCENT_REF_HUE``.
+    """
+    _big_l, chroma, hue = seed
+    if chroma < _ACCENT_SLATE_CHROMA:
+        return 'slate'
+    return min(_COLOURED_ACCENTS, key=lambda name: hue_distance(hue, ACCENT_REF_HUE[name]))
+
+
+def accent_standalone_rgb(accent_id: str, *, dark: bool) -> RGB:
+    """Standalone RGB for *accent_id* from the gi-free fallback table."""
+    table = ACCENT_STANDALONE_RGB[accent_id]
+    return table[bool(dark)]
 
 
 # —— extraction ——
@@ -266,30 +341,6 @@ def cover_color(image: ArtworkImage | bytes) -> OKLCH | None:
     while len(_SEEDS) > _CACHE_SIZE:
         _SEEDS.popitem(last=False)
     return seed
-
-
-# —— fit to the style ——
-
-
-def fit_progress_color(seed: OKLCH, *, dark: bool, background: RGB | None = None) -> RGB:
-    """Seed colour with only its lightness moved to reach 3:1 on the trough.
-
-    Light style darkens, dark style lightens; a seed that already passes is
-    left untouched. Hue and chroma are kept (chroma shrinks only where the
-    sRGB gamut requires it).
-    """
-    bg = background or PROGRESS_TROUGH_RGB[bool(dark)]
-    big_l, chroma, hue = seed
-    big_l = max(0.0, min(1.0, big_l))
-    step = 0.004 if dark else -0.004
-    for _ in range(260):
-        rgb = oklch_to_rgb((big_l, chroma, hue))
-        if contrast_ratio(rgb, bg) >= _FIT_CONTRAST:
-            return rgb
-        big_l += step
-        if big_l < 0.0 or big_l > 1.0:
-            break
-    return (255, 255, 255) if dark else (0, 0, 0)
 
 
 def _sample_pixels(data: bytes) -> list[tuple[int, int, int]]:

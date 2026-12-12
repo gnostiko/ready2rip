@@ -24,7 +24,6 @@ from ready2rip.artwork.fetch import (
 )
 from ready2rip.disc.cdmeta import enrich_album_from_disc
 from ready2rip.disc.discid_util import DiscIdentifiers, identifiers_from_disc
-from ready2rip.disc.drive_info import DriveInfo, probe_drive
 from ready2rip.disc.drive_status import (
     DriveStatus,
     DriveTrayState,

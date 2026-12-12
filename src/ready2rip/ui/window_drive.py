@@ -32,18 +32,9 @@ class DriveMonitorMixin:
             status: DriveStatus | None = None
             info: DiscInfo | None = None
             ids: DiscIdentifiers | None = None
-            drive: DriveInfo | None = None
             err: str | None = None
             try:
                 status = query_drive_status(device)
-                # Identity only from udev/sysfs — never a second cdparanoia -Q
-                # (TOC probe below already opens the drive once).
-                try:
-                    drive = probe_drive(device, allow_optical=False)
-                except Exception as drive_exc:
-                    log.debug('Drive identity probe failed: %s', drive_exc)
-                    drive = DriveInfo(device=device, notes=[f'Probe failed: {drive_exc}'])
-
                 if status.state not in (
                     DriveTrayState.TRAY_OPEN,
                     DriveTrayState.NO_DISC,
@@ -65,21 +56,16 @@ class DriveMonitorMixin:
                     if err is not None or status is None:
                         self.status_page.set_title('Drive probe failed')
                         self.status_page.set_description(
-                            f'{err or "Unknown error"}\nCheck Optical device path in Preferences.'
+                            f'{err or "Unknown error"}\n'
+                            'Check the Device path in Preferences › Ripping.'
                         )
-                        if drive is not None:
-                            self._drive_info = drive
-                            self._rebuild_drive_rows(device, drive_info=drive, allow_optical=False)
                     else:
-                        if drive is not None:
-                            self._drive_info = drive
                         self._apply_probe_result(
                             device,
                             status,
                             info,
                             ids,
                             from_monitor=from_monitor,
-                            drive_info=drive,
                         )
                     if reason == 'startup':
                         self._start_drive_monitor()
@@ -169,7 +155,6 @@ class DriveMonitorMixin:
 
         if prev != state or force_refresh:
             self._last_tray_state = state
-            self._apply_drive_status_to_ui(status)
 
         empty = empty_tray_copy(state, device)
         if empty is not None:
@@ -202,15 +187,6 @@ class DriveMonitorMixin:
             if need_load and not self._probe_in_flight:
                 self._refresh_disc(from_monitor=True)
 
-    def _apply_drive_status_to_ui(self, status: DriveStatus) -> None:
-        if self._drive_tray_row is not None:
-            self._drive_tray_row.set_subtitle(status.label)
-            tip = status.message if status.message else status.label
-            self._drive_tray_row.set_tooltip_text(tip)
-            return
-        device = status.device or self._device or '/dev/sr0'
-        self._rebuild_drive_rows(device, allow_optical=False)
-
     def _set_status_page_icon(self, icon_name: str | None) -> None:
         """Show a status-page icon, or hide it when *icon_name* is None."""
         if icon_name:
@@ -242,13 +218,6 @@ class DriveMonitorMixin:
         self.status_page.set_description(description)
         self._rebuild_track_list(None)
         self._fill_album_edit_fields(None)
-        if self._drive_tray_row is not None and self._drive_status is not None:
-            self._apply_drive_status_to_ui(self._drive_status)
-        else:
-            self._rebuild_drive_rows(
-                self.store.get().device or self._device or '/dev/sr0',
-                allow_optical=False,
-            )
         self._update_album_header(None, None)
 
     def _disc_identity_key(self, info: DiscInfo, ids: DiscIdentifiers | None) -> str:
@@ -310,16 +279,12 @@ class DriveMonitorMixin:
         ids: DiscIdentifiers | None,
         *,
         from_monitor: bool = False,
-        drive_info: DriveInfo | None = None,
     ) -> None:
         """Update UI from an already-completed drive/disc probe (main thread)."""
         settings = self.store.get()
         self._device = device
         self._drive_status = status
         self._last_tray_state = status.state
-        if drive_info is not None:
-            self._drive_info = drive_info
-        self._rebuild_drive_rows(device, drive_info=self._drive_info, allow_optical=False)
 
         empty = empty_tray_copy(status.state, device)
         if empty is not None:
@@ -450,55 +415,6 @@ class DriveMonitorMixin:
         disc_key = self._disc_identity_key(info, self._ids)
         if settings.auto_rip:
             self._maybe_schedule_auto_rip(disc_key)
-
-    def _rebuild_drive_rows(
-        self,
-        device: str,
-        *,
-        drive_info: DriveInfo | None = None,
-        allow_optical: bool = False,
-    ) -> None:
-        """Rebuild Drive preference rows.
-
-        Default *allow_optical=False*: never run cdparanoia/ioctls on the GTK
-        thread (that froze the UI while “reading disc”). Optical identity is
-        filled only from a background probe when explicitly requested.
-        """
-        for row in self._drive_rows:
-            self.drive_group.remove(row)
-        self._drive_rows.clear()
-        self._drive_tray_row = None
-
-        info = drive_info if drive_info is not None else self._drive_info
-        if info is None or info.device != device:
-            try:
-                info = probe_drive(device, allow_optical=allow_optical)
-            except Exception as exc:
-                info = DriveInfo(device=device, notes=[f'Probe failed: {exc}'])
-            self._drive_info = info
-
-        # Prefer cached tray status; never ioctl here on the main thread.
-        st = self._drive_status
-        if st is not None:
-            tray_row = Adw.ActionRow(title='Tray / Media', subtitle=st.label)
-            if st.message and st.message != st.state.value:
-                tray_row.set_tooltip_text(st.message)
-            else:
-                tray_row.set_tooltip_text(st.label)
-        else:
-            tray_row = Adw.ActionRow(
-                title='Tray / Media',
-                subtitle='Checking…',
-            )
-        self.drive_group.add(tray_row)
-        self._drive_rows.append(tray_row)
-        self._drive_tray_row = tray_row
-
-        for title, subtitle in info.as_rows():
-            row = Adw.ActionRow(title=title, subtitle=subtitle)
-            row.set_tooltip_text(subtitle)
-            self.drive_group.add(row)
-            self._drive_rows.append(row)
 
     def present_drive_setup(self, *_args) -> None:
         """Show the sample-offset dialog; defer metadata until it closes."""

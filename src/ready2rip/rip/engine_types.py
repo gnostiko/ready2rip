@@ -147,11 +147,13 @@ class RipJob:
     # Write Ready2Rip + version into Encoded by (Ripper tag preference).
     # Encoder / ENCODER / TSSE / ©too always records the codec tool + version.
     add_ripper_tag: bool = True
+    # Write MusicBrainz artist / album / composer sort names when available.
+    write_sort_names: bool = True
+    # Tag Detail: standard or complete (Sort Names is separate).
+    tag_detail: str = 'standard'
     # Save lyrics with lossless encodes (master); mode chooses tags / sidecar / both.
     embed_lyrics: bool = True
     lyrics_save_mode: str = 'both'
-    # Write Work/movement/production/performer/ensemble/Style tags.
-    rich_credits: bool = True
     # Double-rip each track and require matching CRCs (test & copy).
     # Ignored when burst_mode is True (single -Z pass).
     test_and_copy: bool = True

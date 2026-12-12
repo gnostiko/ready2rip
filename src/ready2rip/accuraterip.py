@@ -534,7 +534,7 @@ class AccurateRipVerifier:
         result = self._db.best_match(track_number, v1, v2)
         if result.confidence == AccurateRipConfidence.MISMATCH and self.sample_offset == 0:
             result.message = (
-                f'{result.message} · try Detect sample offset in Preferences → Drive '
+                f'{result.message} · try Detect sample offset in Preferences → Ripping '
                 f'(accuraterip.com/driveoffsets.htm)'
             )
         return result

@@ -727,11 +727,36 @@ def test_naming_groups_presets_custom_insert_and_inline_error(app):
     win.destroy()
 
 
-def test_naming_multiple_artists_lives_under_track_filename(app):
+def test_multiple_artists_lives_under_tags(app):
+    from ready2rip.tags.artists import ARTIST_STYLES
+
     win = _make_window(app)
-    ns = win.naming_section
-    assert ns.artist_row.get_ancestor(Adw.PreferencesGroup) is win.filename_naming_group
-    assert not ns.artist_row.get_subtitle()
+    row = win._artist_style_row
+    assert isinstance(row, Adw.ComboRow)
+    assert row.get_title() == 'Multiple Artists'
+    assert row.get_ancestor(Adw.PreferencesGroup) is win.tags_group
+    assert not (row.get_subtitle() or '')
+    assert not hasattr(win.naming_section, 'artist_row')
+
+    # Changing the Tags row updates the setting and refreshes filename preview.
+    win._album = AlbumMetadata(
+        title='Fortitude',
+        artist='Gojira; Mario Duplantier',
+        tracks=[TrackMetadata(1, 'Amazonia', 'Gojira; Mario Duplantier')],
+    )
+    win.store.update(
+        filename_template='{artist} - {title}',
+        album_folder_template='{album_artist}/{album}',
+        artist_style='semicolon',
+    )
+    win.sync_options_from_store()
+    before = win.naming_section.filename.preview.get_subtitle() or ''
+    assert ';' in before and 'feat.' not in before
+    feat_idx = [sid for sid, _ in ARTIST_STYLES].index('feat')
+    row.set_selected(feat_idx)
+    assert win.store.get().artist_style == 'feat'
+    preview = win.naming_section.filename.preview.get_subtitle() or ''
+    assert 'feat.' in preview
     win.destroy()
 
 
@@ -839,10 +864,59 @@ def test_settings_groups_have_no_description(app):
         win.artwork_group,
         win.lyrics_group,
         win.tags_group,
-        win.drive_group,
     )
     for group in groups:
         assert not (group.get_description() or '').strip(), group.get_title()
+    win.destroy()
+
+
+def _pref_page_groups(win, page_name: str) -> list[str]:
+    dialog = win._settings_dialog
+    dialog.set_visible_page_name(page_name)
+    page = dialog.get_visible_page()
+    titles: list[str] = []
+
+    def walk(widget):
+        if isinstance(widget, Adw.PreferencesGroup):
+            titles.append(widget.get_title())
+        child = widget.get_first_child()
+        while child is not None:
+            walk(child)
+            child = child.get_next_sibling()
+
+    walk(page)
+    return titles
+
+
+def test_preferences_has_three_pages_with_expected_groups(app):
+    win = _make_window(app)
+    dialog = win._settings_dialog
+    assert _pref_page_groups(win, 'ripping') == [
+        'Device',
+        'Verify',
+        'Extras',
+        'Automation',
+    ]
+    ripping = dialog.get_visible_page()
+    assert ripping.get_name() == 'ripping'
+    assert ripping.get_title() == 'Ripping'
+    assert ripping.get_icon_name() == 'media-optical-symbolic'
+
+    assert _pref_page_groups(win, 'output') == [
+        'Destination',
+        'Format',
+        'Album Folder',
+        'Track Filename',
+    ]
+    assert dialog.get_visible_page().get_name() == 'output'
+
+    assert _pref_page_groups(win, 'metadata') == ['Lookup', 'Artwork', 'Lyrics', 'Tags']
+    assert dialog.get_visible_page().get_name() == 'metadata'
+
+    # No separate Drive page or Drive info group.
+    dialog.set_visible_page_name('drive')
+    assert dialog.get_visible_page_name() != 'drive'
+    assert not hasattr(win, 'drive_group')
     win.destroy()
 
 
@@ -878,19 +952,30 @@ def test_metadata_page_groups_and_row_types(app):
     assert isinstance(win._fetch_lyrics_row, Adw.ExpanderRow)
     for row in (
         win._auto_lookup_row,
-        win._rich_credits_row,
         win._art_caa_row,
         win._art_itunes_row,
         win._rg_row,
         win._ripper_tag_row,
+        win._write_sort_names_row,
     ):
         assert isinstance(row, Adw.SwitchRow)
+    assert isinstance(win._tag_detail_row, Adw.ComboRow)
     assert isinstance(win._lyrics_mode_row, Adw.ComboRow)
     # Dependent rows sit inside their feature expander (hidden with it, not dimmed).
     assert win._auto_lookup_row.get_ancestor(Adw.ExpanderRow) is win._mb_row
-    assert win._rich_credits_row.get_ancestor(Adw.ExpanderRow) is win._mb_row
     assert win._art_caa_row.get_ancestor(Adw.ExpanderRow) is win._fetch_art_row
     assert win._lyrics_mode_row.get_ancestor(Adw.ExpanderRow) is win._fetch_lyrics_row
+    # Tags: Tag Detail, Multiple Artists, Sort Names, ReplayGain, Ripper Tag.
+    assert not hasattr(win, '_rich_credits_row')
+    assert [
+        win._tag_detail_row.get_title(),
+        win._artist_style_row.get_title(),
+        win._write_sort_names_row.get_title(),
+        win._rg_row.get_title(),
+        win._ripper_tag_row.get_title(),
+    ] == ['Tag Detail', 'Multiple Artists', 'Sort Names', 'ReplayGain', 'Ripper Tag']
+    assert win._artist_style_row.get_ancestor(Adw.PreferencesGroup) is win.tags_group
+    assert isinstance(win._artist_style_row, Adw.ComboRow)
     # No subtitles on this page.
     for row in (
         win._mb_row,

@@ -15,8 +15,11 @@ from ready2rip.settings import (
     ARTWORK_SIZES,
     ARTWORK_SIZES_LOSSLESS,
     LYRICS_SAVE_MODES,
+    TAG_DETAILS,
     normalize_lyrics_save_mode,
+    normalize_tag_detail,
 )
+from ready2rip.tags.artists import ARTIST_STYLES, normalize_artist_style
 from ready2rip.ui.prefs_common import info_button
 
 if TYPE_CHECKING:
@@ -60,12 +63,17 @@ LYRICS_HELP = (
     'or .txt, next to each track.'
 )
 TAGS_HELP = (
-    '<b>ReplayGain</b>\n'
-    'Writes track and album loudness tags.\n\n'
-    '<b>Ripper Tag</b>\n'
-    'Adds Ready2Rip and its version to Encoded by.\n\n'
-    '<b>Sort Names and IDs</b>\n'
-    'Artist sort names and MusicBrainz IDs are written when MusicBrainz has them.'
+    '<b>Tag Detail</b>\n'
+    'Standard covers what most players use. Complete adds MusicBrainz IDs, '
+    'detailed credits and release details for library tools like Roon, Plex '
+    'and Picard.\n\n'
+    '<b>Multiple Artists</b>\n'
+    'Sets how several artists are written in tags and in file and folder names.\n\n'
+    '<b>Sort Names</b>\n'
+    'Files artists by surname (“Mayer, John”) without changing how they are shown. '
+    'Works at both Tag Detail levels.\n\n'
+    '<b>ReplayGain</b> and <b>Ripper Tag</b> have their own switches. Lyrics are '
+    'controlled under Lyrics.'
 )
 
 
@@ -88,14 +96,7 @@ def build_metadata_rows(window: Ready2RipWindow, settings: Any) -> None:
         active=settings.auto_lookup_metadata,
         handler=window._on_auto_lookup_toggled,
     )
-    window._rich_credits_row = window._make_switch_row(
-        title='Detailed Credits',
-        tooltip='Work, movement, producers, performers, and style',
-        active=settings.rich_credits,
-        handler=window._on_rich_credits_toggled,
-    )
     window._mb_row.add_row(window._auto_lookup_row)
-    window._mb_row.add_row(window._rich_credits_row)
     window._add_pref(window.lookup_group, window._mb_row)
 
     # Artwork
@@ -163,8 +164,33 @@ def build_metadata_rows(window: Ready2RipWindow, settings: Any) -> None:
     window._fetch_lyrics_row.add_row(window._lyrics_mode_row)
     window._add_pref(window.lyrics_group, window._fetch_lyrics_row)
 
-    # Tags: loudness and the ripper credit.
+    # Tags: Tag Detail, Multiple Artists, Sort Names, ReplayGain, Ripper Tag.
     window.tags_group.set_header_suffix(info_button(display, TAGS_HELP, 'About Tags', markup=True))
+    window._tag_details = [mid for mid, _label in TAG_DETAILS]
+    window._tag_detail_row = Adw.ComboRow(title='Tag Detail')
+    window._tag_detail_row.set_model(Gtk.StringList.new([label for _mid, label in TAG_DETAILS]))
+    window._select_combo(
+        window._tag_detail_row,
+        window._tag_details,
+        normalize_tag_detail(settings.tag_detail),
+    )
+    window._tag_detail_row.connect('notify::selected', window._on_tag_detail_changed)
+    window._artist_styles = [sid for sid, _label in ARTIST_STYLES]
+    window._artist_style_row = Adw.ComboRow(title='Multiple Artists')
+    window._artist_style_row.set_model(
+        Gtk.StringList.new([label for _sid, label in ARTIST_STYLES])
+    )
+    window._select_combo(
+        window._artist_style_row,
+        window._artist_styles,
+        normalize_artist_style(settings.artist_style),
+    )
+    window._artist_style_row.connect('notify::selected', window._on_artist_style_changed)
+    window._write_sort_names_row = window._make_switch_row(
+        title='Sort Names',
+        active=settings.write_sort_names,
+        handler=window._on_write_sort_names_toggled,
+    )
     window._rg_row = window._make_switch_row(
         title='ReplayGain',
         active=settings.apply_replaygain,
@@ -175,5 +201,8 @@ def build_metadata_rows(window: Ready2RipWindow, settings: Any) -> None:
         active=settings.add_ripper_tag,
         handler=window._on_ripper_tag_toggled,
     )
+    window._add_pref(window.tags_group, window._tag_detail_row)
+    window._add_pref(window.tags_group, window._artist_style_row)
+    window._add_pref(window.tags_group, window._write_sort_names_row)
     window._add_pref(window.tags_group, window._rg_row)
     window._add_pref(window.tags_group, window._ripper_tag_row)

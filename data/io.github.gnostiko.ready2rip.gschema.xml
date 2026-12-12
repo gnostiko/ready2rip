@@ -242,6 +242,30 @@
       </description>
     </key>
 
+    <key name="write-sort-names" type="b">
+      <default>true</default>
+      <summary>Write MusicBrainz artist / album / composer sort names</summary>
+      <description>
+        When enabled, ARTISTSORT / ALBUMARTISTSORT / COMPOSERSORT (and the
+        matching ID3, MP4 and APE frames) are written when MusicBrainz has
+        them. Independent of Tag Detail.
+      </description>
+    </key>
+
+    <key name="tag-detail" type="s">
+      <choices>
+        <choice value="standard"/>
+        <choice value="complete"/>
+      </choices>
+      <default>'standard'</default>
+      <summary>Which tags to write (Standard or Complete)</summary>
+      <description>
+        Standard covers common player tags. Complete also writes MusicBrainz
+        IDs, detailed credits and release details. Sort names are controlled
+        separately by write-sort-names.
+      </description>
+    </key>
+
     <key name="fetch-lyrics" type="b">
       <default>false</default>
       <summary>Fetch lyrics after metadata lookup</summary>
@@ -274,12 +298,13 @@
       <summary>Look up metadata on MusicBrainz</summary>
     </key>
 
+    <!-- Legacy: kept only for one-time migration into tag-detail. -->
     <key name="rich-credits" type="b">
       <default>true</default>
-      <summary>Import and write credit extras</summary>
+      <summary>Legacy Detailed Credits (migrated to tag-detail)</summary>
       <description>
-        Import work, movement, producers, performers, and style on lookup, and
-        write the credit tags. Style is written whenever it is set.
+        Unused by the app. Existing installs migrate this into tag-detail
+        (false → standard; otherwise existing installs → complete).
       </description>
     </key>
 
@@ -314,11 +339,12 @@
 
     <key name="artist-style" type="s">
       <default>'semicolon'</default>
-      <summary>How multiple artists appear in filenames</summary>
+      <summary>How multiple artists appear in tags and filenames</summary>
       <description>
         semicolon — A; B; C. slash — A / B / C in filenames. Tags use native
         multi-value artist fields for those styles. feat — artist becomes
-        "A feat. B &amp; C" (single value); title stays clean.
+        "A feat. B &amp; C" (single value); title stays clean. Applies to tags
+        and to album folder and track filename templates.
       </description>
       <choices>
         <choice value='semicolon'/>

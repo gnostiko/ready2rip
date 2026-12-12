@@ -39,6 +39,7 @@ from ready2rip.settings_defs import (
     DEFAULT_MP3_QUALITY,
     DEFAULT_OPUS_BITRATE,
     DEFAULT_RIP_MODE,
+    DEFAULT_TAG_DETAIL,
     DEFAULT_VORBIS_QUALITY,
     DEFAULT_WAVPACK_LEVEL,
     ENCODER_IDS,
@@ -53,6 +54,7 @@ from ready2rip.settings_defs import (
     OPUS_BITRATES,
     RIP_MODE_IDS,
     RIP_MODES,
+    TAG_DETAILS,
     VORBIS_QUALITIES,
     VORBIS_QUALITY_IDS,
     WAVPACK_LEVEL_IDS,
@@ -76,6 +78,7 @@ from ready2rip.settings_defs import (
     normalize_mp3_quality,
     normalize_opus_bitrate,
     normalize_rip_mode,
+    normalize_tag_detail,
     normalize_vorbis_quality,
     normalize_wavpack_level,
     opus_bitrate_label,
@@ -112,6 +115,7 @@ __all__ = [
     'DEFAULT_MP3_QUALITY',
     'DEFAULT_OPUS_BITRATE',
     'DEFAULT_RIP_MODE',
+    'DEFAULT_TAG_DETAIL',
     'DEFAULT_VORBIS_QUALITY',
     'DEFAULT_WAVPACK_LEVEL',
     'ENCODERS',
@@ -127,6 +131,7 @@ __all__ = [
     'RIP_MODES',
     'RIP_MODE_IDS',
     'SCHEMA_ID',
+    'TAG_DETAILS',
     'VORBIS_QUALITIES',
     'VORBIS_QUALITY_IDS',
     'WAVPACK_LEVELS',
@@ -157,6 +162,7 @@ __all__ = [
     'normalize_mp3_quality',
     'normalize_opus_bitrate',
     'normalize_rip_mode',
+    'normalize_tag_detail',
     'normalize_vorbis_quality',
     'normalize_wavpack_level',
     'opus_bitrate_label',
@@ -192,6 +198,8 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'also_encode_directory': ('also-encode-directory', 'string'),
     'apply_replaygain': ('apply-replaygain', 'bool'),
     'add_ripper_tag': ('add-ripper-tag', 'bool'),
+    'write_sort_names': ('write-sort-names', 'bool'),
+    'tag_detail': ('tag-detail', 'string'),
     'fetch_lyrics': ('fetch-lyrics', 'bool'),
     'embed_lyrics': ('embed-lyrics', 'bool'),
     'lyrics_save_mode': ('lyrics-save-mode', 'string'),
@@ -203,7 +211,6 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'artwork_max_size': ('artwork-max-size', 'int'),
     'artwork_max_size_lossless': ('artwork-max-size-lossless', 'int'),
     'use_musicbrainz': ('use-musicbrainz', 'bool'),
-    'rich_credits': ('rich-credits', 'bool'),
     'auto_lookup_metadata': ('auto-lookup-metadata', 'bool'),
     'filename_template': ('filename-template', 'string'),
     'album_folder_template': ('album-folder-template', 'string'),
@@ -252,6 +259,55 @@ def _get_int(settings: Gio.Settings, key: str, default: int) -> int:
         return int(settings.get_int(key))
     except Exception:
         return default
+
+
+_WINDOW_GEOMETRY_KEYS = frozenset({'window-width', 'window-height', 'window-maximized'})
+
+
+def _settings_has_non_window_user_value(settings: Gio.Settings) -> bool:
+    """True when any preference other than window geometry has a user value."""
+    for key, _kind in SETTINGS_KEY_MAP.values():
+        if key in _WINDOW_GEOMETRY_KEYS:
+            continue
+        try:
+            if settings.get_user_value(key) is not None:
+                return True
+        except Exception:
+            continue
+    # Legacy Detailed Credits may be set without appearing in the active map path.
+    try:
+        if settings.get_user_value('rich-credits') is not None:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _load_tag_detail(settings: Gio.Settings) -> str:
+    """Read tag-detail; migrate once from rich-credits / install age when unset."""
+    try:
+        user = settings.get_user_value('tag-detail')
+        if user is not None:
+            return normalize_tag_detail(user.get_string())
+    except Exception:
+        pass
+    value = DEFAULT_TAG_DETAIL
+    try:
+        rich_user = settings.get_user_value('rich-credits')
+        if rich_user is not None and rich_user.get_boolean() is False:
+            value = 'standard'
+        elif _settings_has_non_window_user_value(settings):
+            # Existing install: keep today's Complete + Sort Names output.
+            value = 'complete'
+        else:
+            value = DEFAULT_TAG_DETAIL
+    except Exception:
+        value = DEFAULT_TAG_DETAIL
+    try:
+        settings.set_string('tag-detail', value)
+    except Exception:
+        pass
+    return value
 
 
 def _load_artwork_max_size_lossless(settings: Gio.Settings) -> int:
@@ -426,6 +482,8 @@ class AppSettings:
     also_encode_directory: str = ''
     apply_replaygain: bool = True
     add_ripper_tag: bool = True
+    write_sort_names: bool = True
+    tag_detail: str = DEFAULT_TAG_DETAIL
     fetch_lyrics: bool = False
     embed_lyrics: bool = True
     lyrics_save_mode: str = DEFAULT_LYRICS_SAVE_MODE
@@ -437,7 +495,6 @@ class AppSettings:
     artwork_max_size: int = DEFAULT_ARTWORK_MAX_SIZE
     artwork_max_size_lossless: int = DEFAULT_ARTWORK_MAX_SIZE
     use_musicbrainz: bool = True
-    rich_credits: bool = True
     auto_lookup_metadata: bool = True
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
     album_folder_template: str = DEFAULT_ALBUM_FOLDER_TEMPLATE
@@ -592,6 +649,9 @@ def _normalize_string_setting(
     elif attr == 'lyrics_save_mode':
         value = normalize_lyrics_save_mode(value)
         current = replace(current, lyrics_save_mode=value)
+    elif attr == 'tag_detail':
+        value = normalize_tag_detail(value)
+        current = replace(current, tag_detail=value)
     elif attr == 'existing_files':
         value = normalize_existing_files_policy(value)
         current = replace(current, existing_files=value)
@@ -664,6 +724,8 @@ class SettingsStore:
                 also_encode_directory=_get_string(s, 'also-encode-directory', ''),
                 apply_replaygain=s.get_boolean('apply-replaygain'),
                 add_ripper_tag=_get_bool(s, 'add-ripper-tag', True),
+                write_sort_names=_get_bool(s, 'write-sort-names', True),
+                tag_detail=_load_tag_detail(s),
                 fetch_lyrics=_get_bool(s, 'fetch-lyrics', False),
                 embed_lyrics=_get_bool(s, 'embed-lyrics', True),
                 lyrics_save_mode=normalize_lyrics_save_mode(
@@ -679,7 +741,6 @@ class SettingsStore:
                 ),
                 artwork_max_size_lossless=_load_artwork_max_size_lossless(s),
                 use_musicbrainz=s.get_boolean('use-musicbrainz'),
-                rich_credits=_get_bool(s, 'rich-credits', True),
                 auto_lookup_metadata=s.get_boolean('auto-lookup-metadata'),
                 filename_template=migrate_filename_template(s.get_string('filename-template')),
                 album_folder_template=migrate_album_folder_template(

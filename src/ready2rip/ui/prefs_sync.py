@@ -11,7 +11,9 @@ from ready2rip.settings import (
     normalize_also_encode_format,
     normalize_existing_files_policy,
     normalize_lyrics_save_mode,
+    normalize_tag_detail,
 )
+from ready2rip.tags.artists import normalize_artist_style
 from ready2rip.ui.prefs_common import block_handlers
 
 if TYPE_CHECKING:
@@ -44,10 +46,12 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
         (window._auto_rip_row, window._on_auto_rip_toggled),
         (window._auto_eject_row, window._on_auto_eject_toggled),
         (window._mb_row, window._on_mb_toggled),
-        (window._rich_credits_row, window._on_rich_credits_toggled),
         (window._auto_lookup_row, window._on_auto_lookup_toggled),
+        (window._tag_detail_row, window._on_tag_detail_changed),
+        (window._artist_style_row, window._on_artist_style_changed),
         (window._rg_row, window._on_rg_toggled),
         (window._ripper_tag_row, window._on_ripper_tag_toggled),
+        (window._write_sort_names_row, window._on_write_sort_names_toggled),
         (window._fetch_lyrics_row, window._on_fetch_lyrics_toggled),
         (window._lyrics_mode_row, window._on_lyrics_mode_changed),
         (window._embed_lossy_row, window._on_embed_lossy_toggled),
@@ -110,9 +114,19 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
         window._auto_eject_row.set_active(settings.auto_eject)
         window._set_feature_expander(window._mb_row, settings.use_musicbrainz)
         window._auto_lookup_row.set_active(settings.auto_lookup_metadata)
-        window._rich_credits_row.set_active(settings.rich_credits)
+        window._select_combo(
+            window._tag_detail_row,
+            window._tag_details,
+            normalize_tag_detail(settings.tag_detail),
+        )
+        window._select_combo(
+            window._artist_style_row,
+            window._artist_styles,
+            normalize_artist_style(settings.artist_style),
+        )
         window._rg_row.set_active(settings.apply_replaygain)
         window._ripper_tag_row.set_active(settings.add_ripper_tag)
+        window._write_sort_names_row.set_active(settings.write_sort_names)
         window._set_feature_expander(window._fetch_lyrics_row, settings.fetch_lyrics)
         window._select_combo(
             window._lyrics_mode_row,
@@ -141,9 +155,5 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
                 window._apply_banner_fill()
 
     window._device = settings.device
-    window._rebuild_drive_rows(
-        settings.device or window._device or '/dev/sr0',
-        allow_optical=False,
-    )
     if window._artwork is not None:
         window._prepare_embed_artwork()

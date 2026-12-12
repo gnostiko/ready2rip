@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Optical drive identification for the Drive settings panel."""
+"""Optical drive identification (rip log and AccurateRip helpers)."""
 
 from __future__ import annotations
 
@@ -34,27 +34,6 @@ class DriveInfo:
     def display_name(self) -> str:
         parts = [p for p in (self.vendor, self.model) if p]
         return ' '.join(parts) if parts else self.device
-
-    def as_rows(self) -> list[tuple[str, str]]:
-        """Return (title, subtitle) pairs for Adw.ActionRow."""
-        rows: list[tuple[str, str]] = [
-            ('Device', self.device),
-        ]
-        if self.display_name and self.display_name != self.device:
-            rows.append(('Model', self.display_name))
-        if self.revision:
-            rows.append(('Firmware', self.revision))
-        if self.serial:
-            rows.append(('Serial', self.serial))
-        if self.bus or self.transport:
-            rows.append(('Bus', ' · '.join(p for p in (self.bus, self.transport) if p)))
-        if self.speed:
-            rows.append(('Drive speed', self.speed))
-        if self.capabilities:
-            rows.append(('Capabilities', ', '.join(self.capabilities)))
-        for note in self.notes:
-            rows.append(('Note', note))
-        return rows
 
 
 def probe_drive(device: str = '/dev/sr0', *, allow_optical: bool = True) -> DriveInfo:

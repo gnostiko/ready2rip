@@ -50,6 +50,22 @@ def normalize_lyrics_save_mode(value: str | None) -> str:
     return DEFAULT_LYRICS_SAVE_MODE
 
 
+# Metadata › Tags › Tag Detail — which tags to write (Sort Names is separate).
+TAG_DETAILS = (
+    ('standard', 'Standard'),
+    ('complete', 'Complete'),
+)
+TAG_DETAIL_IDS = frozenset(t[0] for t in TAG_DETAILS)
+DEFAULT_TAG_DETAIL = 'standard'
+
+
+def normalize_tag_detail(value: str | None) -> str:
+    raw = (value or '').strip().lower()
+    if raw in TAG_DETAIL_IDS:
+        return raw
+    return DEFAULT_TAG_DETAIL
+
+
 def lyrics_mode_writes_tags(mode: str | None) -> bool:
     return normalize_lyrics_save_mode(mode) in ('embed', 'both')
 

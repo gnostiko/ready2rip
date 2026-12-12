@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING, Any
 from ready2rip.artwork.color import (  # noqa: F401  (re-exported for callers and tests)
     MIN_PROGRESS_CONTRAST,
     PROGRESS_TROUGH_RGB,
+    accent_standalone_rgb,
     contrast_ratio,
-    fit_progress_color,
+    nearest_accent,
 )
 
 if TYPE_CHECKING:
@@ -250,6 +251,29 @@ def progress_fill_css(rgb: tuple[int, int, int] | None) -> str:
     )
 
 
+def _accent_rgb_from_adw(accent_id: str, *, dark: bool) -> tuple[int, int, int] | None:
+    """Standalone RGB via ``Adw.AccentColor`` when libadwaita 1.6+ is available."""
+    try:
+        import gi
+
+        gi.require_version('Adw', '1')
+        from gi.repository import Adw
+
+        if not hasattr(Adw, 'AccentColor'):
+            return None
+        enum = getattr(Adw.AccentColor, accent_id.upper(), None)
+        if enum is None:
+            return None
+        rgba = enum.to_standalone_rgba(bool(dark))
+        return (
+            max(0, min(255, round(rgba.red * 255))),
+            max(0, min(255, round(rgba.green * 255))),
+            max(0, min(255, round(rgba.blue * 255))),
+        )
+    except Exception:
+        return None
+
+
 def progress_fill_rgb(
     seed: tuple[float, float, float] | None,
     *,
@@ -259,14 +283,20 @@ def progress_fill_rgb(
     """Fill colour for the rip progress bar, or None for the system accent.
 
     *seed* is the cover's characteristic colour as OKLCH
-    (``ready2rip.artwork.color.cover_color``). Its hue and chroma are kept and
-    only lightness is fitted so the fill reaches 3:1 on the trough in the
-    current light or dark style. No art, a greyscale cover, or high-contrast
-    mode all return None so libadwaita's own accent fill is used unchanged.
+    (``ready2rip.artwork.color.cover_color``). It is snapped to the nearest
+    libadwaita accent; the fill is that accent's standalone RGB for the
+    current light or dark style (``Adw.AccentColor.to_standalone_rgba`` when
+    available, else the gi-free table). No art, a greyscale cover, or
+    high-contrast mode all return None so libadwaita's own accent fill is
+    used unchanged.
     """
     if high_contrast or seed is None:
         return None
-    return fit_progress_color(seed, dark=dark)
+    accent = nearest_accent(seed)
+    from_adw = _accent_rgb_from_adw(accent, dark=dark)
+    if from_adw is not None:
+        return from_adw
+    return accent_standalone_rgb(accent, dark=dark)
 
 
 def progress_value_text(fraction: float, status: str = '') -> str:

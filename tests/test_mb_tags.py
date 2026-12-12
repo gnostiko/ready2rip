@@ -155,6 +155,24 @@ def test_feat_style_writes_one_sort_string_like_the_names() -> None:
     assert got.album_artist_ids == (BEATLES, CLAPTON)
 
 
+def test_sort_names_off_clears_sorts_but_keeps_ids() -> None:
+    """Sort Names is applied in tag_values; musicbrainz_tags always returns sorts."""
+    from ready2rip.tags.writer import tag_values
+
+    on = tag_values(_album(), 1, tag_detail='complete', sort_names=True)
+    off = tag_values(_album(), 1, tag_detail='complete', sort_names=False)
+    assert on['artist_sort'] and on['album_artist_sort'] and on['composer_sort']
+    assert off['artist_sort'] == () and off['album_artist_sort'] == () and off['composer_sort'] == ()
+    assert off['recording_id'] == on['recording_id']
+    assert off['release_track_id'] == on['release_track_id']
+    assert off['artist_ids'] == on['artist_ids']
+    assert off['album_artist_ids'] == on['album_artist_ids']
+    assert off['disc_id'] == on['disc_id']
+    assert off['original_date'] == on['original_date']
+    assert off['original_year'] == on['original_year']
+    assert off['media'] == on['media']
+
+
 def test_album_image_has_no_per_track_values() -> None:
     got = musicbrainz_tags(_album(), 0)
     assert got.recording_id == () and got.release_track_id == () and got.composer_sort == ()
@@ -244,7 +262,7 @@ VORBIS_EXPECTED = {
 def test_vorbis_style_fields(tmp_path: Path, kind: str) -> None:
     mutagen = pytest.importorskip('mutagen')
     path = _encode(tmp_path, kind)
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=False)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
     audio = mutagen.File(path)
     for key, value in VORBIS_EXPECTED.items():
         assert list(audio[key]) == value, key
@@ -256,7 +274,7 @@ def test_vorbis_style_fields(tmp_path: Path, kind: str) -> None:
 def test_mp3_fields(tmp_path: Path) -> None:
     id3 = pytest.importorskip('mutagen.id3')
     path = _encode(tmp_path, '.mp3')
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=False)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
     tags = id3.ID3(path)
     _check_id3(tags)
     assert tags.version[1] == 4
@@ -266,7 +284,7 @@ def test_mp3_fields(tmp_path: Path) -> None:
 def test_pcm_container_id3_fields(tmp_path: Path, kind: str) -> None:
     pytest.importorskip('mutagen')
     path = _encode(tmp_path, kind)
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=False)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
     if kind == '.wav':
         from mutagen.wave import WAVE
 
@@ -301,7 +319,7 @@ def _check_id3(tags) -> None:
 def test_mp4_fields(tmp_path: Path, kind: str) -> None:
     mp4 = pytest.importorskip('mutagen.mp4')
     path = _encode(tmp_path, kind)
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=False)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
     tags = mp4.MP4(path).tags
 
     def freeform(name: str) -> list[str]:
@@ -325,11 +343,15 @@ def test_mp4_fields(tmp_path: Path, kind: str) -> None:
 def test_flac_feat_style_and_album_image(tmp_path: Path) -> None:
     flac = pytest.importorskip('mutagen.flac')
     path = _encode(tmp_path, '.flac')
-    TagWriter().write_album_tags(path, _album(), 1, artist_style='feat')
+    TagWriter().write_album_tags(
+        path, _album(), 1, artist_style='feat', tag_detail='complete'
+    )
     audio = flac.FLAC(path)
     assert audio['ALBUMARTIST'] == ['The Beatles feat. Eric Clapton']
     assert audio['ALBUMARTISTSORT'] == ['Beatles, The feat. Clapton, Eric']
-    TagWriter().write_album_tags(path, _album(), 1, image=True)
+    TagWriter().write_album_tags(
+        path, _album(), 1, image=True, tag_detail='complete'
+    )
     audio = flac.FLAC(path)
     assert audio['ARTISTSORT'] == ['Beatles, The', 'Clapton, Eric']
     for key in ('MUSICBRAINZ_TRACKID', 'MUSICBRAINZ_RELEASETRACKID', 'COMPOSERSORT'):
@@ -337,13 +359,34 @@ def test_flac_feat_style_and_album_image(tmp_path: Path) -> None:
     assert audio['MUSICBRAINZ_DISCID'] == [DISC]
 
 
-def test_not_gated_by_detailed_credits(tmp_path: Path) -> None:
+def test_sort_names_work_at_both_tag_detail_levels(tmp_path: Path) -> None:
     flac = pytest.importorskip('mutagen.flac')
     path = _encode(tmp_path, '.flac')
-    for rich in (False, True):
-        TagWriter().write_album_tags(path, _album(), 1, rich_credits=rich)
-        audio = flac.FLAC(path)
-        assert audio['ARTISTSORT'] == ['Beatles, The'] and audio['MEDIA'] == ['CD']
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='standard', sort_names=True)
+    audio = flac.FLAC(path)
+    assert audio['ARTISTSORT'] == ['Beatles, The']
+    assert 'MEDIA' not in audio
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete', sort_names=True)
+    audio = flac.FLAC(path)
+    assert audio['ARTISTSORT'] == ['Beatles, The'] and audio['MEDIA'] == ['CD']
+
+
+def test_sort_names_off_removes_existing_sort_tags_and_keeps_ids(tmp_path: Path) -> None:
+    flac = pytest.importorskip('mutagen.flac')
+    path = _encode(tmp_path, '.flac')
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete', sort_names=True)
+    audio = flac.FLAC(path)
+    assert audio['ARTISTSORT'] == ['Beatles, The']
+    assert audio['ALBUMARTISTSORT'] == ['Beatles, The', 'Clapton, Eric']
+    assert audio['COMPOSERSORT'] == ['Harrison, George']
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete', sort_names=False)
+    audio = flac.FLAC(path)
+    for key in ('ARTISTSORT', 'ALBUMARTISTSORT', 'COMPOSERSORT'):
+        assert key not in audio, key
+    assert audio['MUSICBRAINZ_TRACKID'] == [RECORDING]
+    assert audio['MUSICBRAINZ_ARTISTID'] == [BEATLES]
+    assert audio['MUSICBRAINZ_ALBUMARTISTID'] == [BEATLES, CLAPTON]
+    assert audio['MEDIA'] == ['CD']
 
 
 @pytest.mark.parametrize('kind', ['.flac', '.mp3', '.m4a'])
@@ -352,8 +395,8 @@ def test_retagging_without_data_removes_every_tag(tmp_path: Path, kind: str) -> 
     path = _encode(tmp_path, kind)
     bare = AlbumMetadata(title='Abbey Road', artist='The Beatles', tracks=_album().tracks[:1])
     bare.tracks = [TrackMetadata(number=1, title='Something', artist='The Beatles')]
-    TagWriter().write_album_tags(path, _album(), 1)
-    TagWriter().write_album_tags(path, bare, 1)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
+    TagWriter().write_album_tags(path, bare, 1, tag_detail='complete')
     audio = mutagen.File(path)
     keys = [str(k).lower() for k in audio.tags]
     assert keys

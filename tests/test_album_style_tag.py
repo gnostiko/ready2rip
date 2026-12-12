@@ -51,7 +51,7 @@ def test_flac_file_gets_style_tag(tmp_path: Path) -> None:
     mutagen = pytest.importorskip('mutagen.flac')
     path = tmp_path / '01.flac'
     _silence(path, ['-c:a', 'flac'])
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=True)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
     assert mutagen.FLAC(path)['STYLE'] == ['Progressive Metal', 'Groove Metal']
 
 
@@ -59,7 +59,7 @@ def test_mp3_file_gets_style_txxx(tmp_path: Path) -> None:
     id3 = pytest.importorskip('mutagen.id3')
     path = tmp_path / '01.mp3'
     _silence(path, ['-c:a', 'libmp3lame'])
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=True)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
     frame = id3.ID3(path).getall('TXXX:STYLE')[0]
     assert list(frame.text) == ['Progressive Metal', 'Groove Metal']
 
@@ -68,7 +68,7 @@ def test_m4a_file_gets_style_freeform(tmp_path: Path) -> None:
     mp4 = pytest.importorskip('mutagen.mp4')
     path = tmp_path / '01.m4a'
     _silence(path, ['-c:a', 'aac'])
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=True)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
     values = mp4.MP4(path).tags['----:com.apple.iTunes:STYLE']
     decoded = [bytes(v).decode('utf-8') for v in values]
     assert 'Progressive Metal' in '; '.join(decoded)
@@ -79,16 +79,15 @@ def test_style_written_without_detailed_credits(tmp_path: Path) -> None:
     mutagen = pytest.importorskip('mutagen.flac')
     path = tmp_path / '01.flac'
     _silence(path, ['-c:a', 'flac'])
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=False)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='standard')
     assert mutagen.FLAC(path)['STYLE'] == ['Progressive Metal', 'Groove Metal']
 
 
-def test_detailed_credits_default_on_for_new_installs() -> None:
-    """New installs have Detailed credits on: schema + code defaults agree.
+def test_tag_detail_default_standard_for_new_installs() -> None:
+    """New installs use Tag Detail Standard: schema + code defaults agree.
 
     Gi-free: ``settings.py`` imports PyGObject at module level, so this test
     reads the defaults from the schema and source (GitHub's unit job has no gi).
-    The live SettingsStore path is ``test_fresh_store_has_detailed_credits_on``.
     """
     import xml.etree.ElementTree as ET
 
@@ -96,13 +95,28 @@ def test_detailed_credits_default_on_for_new_installs() -> None:
         Path(__file__).resolve().parents[1] / 'data' / 'io.github.gnostiko.ready2rip.gschema.xml'
     )
     keys = {k.get('name'): k for k in ET.parse(schema).getroot().iter('key')}
-    assert keys['rich-credits'].findtext('default').strip() == 'true'
+    assert keys['tag-detail'].findtext('default').strip() == "'standard'"
+    assert 'rich-credits' in keys  # legacy migration key kept
     settings_src = (_SRC / 'settings.py').read_text(encoding='utf-8')
-    assert 'rich_credits: bool = True' in settings_src
-    assert "_get_bool(s, 'rich-credits', True)" in settings_src
+    assert "tag_detail: str = DEFAULT_TAG_DETAIL" in settings_src
+    assert 'def _load_tag_detail' in settings_src
 
 
-def test_fresh_store_has_detailed_credits_on(monkeypatch) -> None:
+def test_write_sort_names_default_on_for_new_installs() -> None:
+    """Sort Names is on by default: schema + code defaults agree (gi-free)."""
+    import xml.etree.ElementTree as ET
+
+    schema = (
+        Path(__file__).resolve().parents[1] / 'data' / 'io.github.gnostiko.ready2rip.gschema.xml'
+    )
+    keys = {k.get('name'): k for k in ET.parse(schema).getroot().iter('key')}
+    assert keys['write-sort-names'].findtext('default').strip() == 'true'
+    settings_src = (_SRC / 'settings.py').read_text(encoding='utf-8')
+    assert 'write_sort_names: bool = True' in settings_src
+    assert "_get_bool(s, 'write-sort-names', True)" in settings_src
+
+
+def test_fresh_store_tag_detail_migration(monkeypatch) -> None:
     gi = pytest.importorskip('gi')
     gi.require_version('Gio', '2.0')
     from gi.repository import Gio
@@ -112,10 +126,56 @@ def test_fresh_store_has_detailed_credits_on(monkeypatch) -> None:
     source = settings_mod._schema_source()
     if source is None or source.lookup(settings_mod.SCHEMA_ID, True) is None:
         pytest.skip('schema not available')
-    backend = Gio.memory_settings_backend_new()  # nothing saved = new install
+
+    def open_memory():
+        backend = Gio.memory_settings_backend_new()
+        return Gio.Settings.new_full(source.lookup(settings_mod.SCHEMA_ID, True), backend, None)
+
+    # Fresh install → Standard.
+    gs = open_memory()
+    monkeypatch.setattr(settings_mod.SettingsStore, '_open_settings', staticmethod(lambda: gs))
+    assert settings_mod.SettingsStore().get().tag_detail == 'standard'
+
+    # Existing install (any non-window user value) → Complete.
+    gs = open_memory()
+    gs.set_boolean('add-ripper-tag', False)
+    monkeypatch.setattr(settings_mod.SettingsStore, '_open_settings', staticmethod(lambda: gs))
+    assert settings_mod.SettingsStore().get().tag_detail == 'complete'
+
+    # rich-credits user false → Standard (even on an existing install).
+    gs = open_memory()
+    gs.set_boolean('add-ripper-tag', False)
+    gs.set_boolean('rich-credits', False)
+    monkeypatch.setattr(settings_mod.SettingsStore, '_open_settings', staticmethod(lambda: gs))
+    assert settings_mod.SettingsStore().get().tag_detail == 'standard'
+
+    # Explicit tag-detail wins over migration.
+    gs = open_memory()
+    gs.set_string('tag-detail', 'complete')
+    gs.set_boolean('rich-credits', False)
+    monkeypatch.setattr(settings_mod.SettingsStore, '_open_settings', staticmethod(lambda: gs))
+    store = settings_mod.SettingsStore()
+    assert store.get().tag_detail == 'complete'
+    store.update(tag_detail='standard')
+    assert store.get().tag_detail == 'standard'
+
+
+def test_fresh_store_has_write_sort_names_on(monkeypatch) -> None:
+    gi = pytest.importorskip('gi')
+    gi.require_version('Gio', '2.0')
+    from gi.repository import Gio
+
+    from ready2rip import settings as settings_mod
+
+    source = settings_mod._schema_source()
+    if source is None or source.lookup(settings_mod.SCHEMA_ID, True) is None:
+        pytest.skip('schema not available')
+    backend = Gio.memory_settings_backend_new()
     gs = Gio.Settings.new_full(source.lookup(settings_mod.SCHEMA_ID, True), backend, None)
     monkeypatch.setattr(settings_mod.SettingsStore, '_open_settings', staticmethod(lambda: gs))
-    assert settings_mod.SettingsStore().get().rich_credits is True
-    # A saved "off" from an existing user is respected (not overwritten).
-    gs.set_boolean('rich-credits', False)
-    assert settings_mod.SettingsStore().get().rich_credits is False
+    store = settings_mod.SettingsStore()
+    assert store.get().write_sort_names is True
+    store.update(write_sort_names=False)
+    assert store.get().write_sort_names is False
+    store.update(write_sort_names=True)
+    assert store.get().write_sort_names is True

@@ -15,6 +15,7 @@ from ready2rip.metadata.lyrics import embed_lyrics_text, synced_lyrics_text
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.metadata.release_details import release_tag_values
 from ready2rip.paths import track_isrc, track_meta_for
+from ready2rip.settings_defs import DEFAULT_TAG_DETAIL, normalize_tag_detail
 from ready2rip.tags.artists import (
     ARTIST_STYLE_FEAT,
     DEFAULT_ARTIST_STYLE,
@@ -33,6 +34,7 @@ from ready2rip.tags.tag_table import (
     Kind,
     TagRow,
     TagValues,
+    apply_tag_detail_filter,
 )
 from ready2rip.util import normalize_release_date
 
@@ -124,19 +126,16 @@ class TagWriter:
         encoder: str | None = None,
         encoded_by: str | None = None,
         embed_lyrics: bool = True,
-        rich_credits: bool = True,
+        tag_detail: str | None = DEFAULT_TAG_DETAIL,
+        sort_names: bool = True,
     ) -> None:
         """Tag an encoded file.
 
         When *image* is True, write album-level identity only (no track/ISRC).
         *encoder* is the codec/tool string (ENCODER / TSSE / ©too).
         *encoded_by* is optional ``Ready2Rip <version>`` (ENCODED-BY / TENC / ©enc).
-        When *rich_credits* is False, Work/movement/production/performer/
-        ensemble tags are cleared rather than written. STYLE and the Release
-        Details tags (country, status, type, edition, MusicBrainz IDs) are
-        always written when set, and so are the sort names, MusicBrainz IDs,
-        original date and media. Every tag and its key per format is in
-        ``tags.tag_table``.
+        *tag_detail* (``standard`` / ``complete``) and *sort_names* decide which
+        rows from ``tags.tag_table`` are written; excluded rows are cleared.
         *m4a_feat_artists* is ignored (Multiple artists applies to all formats).
         """
         del m4a_feat_artists
@@ -150,7 +149,8 @@ class TagWriter:
             encoder=encoder,
             encoded_by=encoded_by,
             embed_lyrics=embed_lyrics,
-            rich_credits=rich_credits,
+            tag_detail=tag_detail,
+            sort_names=sort_names,
         )
         if suffix == '.flac':
             self._tag_flac(path, values)
@@ -526,10 +526,12 @@ def tag_values(
     encoder: str | None = None,
     encoded_by: str | None = None,
     embed_lyrics: bool = True,
-    rich_credits: bool = True,
+    tag_detail: str | None = DEFAULT_TAG_DETAIL,
+    sort_names: bool = True,
 ) -> TagValues:
     """The value of every ``TAG_TABLE`` row for one file (see ``write_album_tags``)."""
     style = normalize_artist_style(artist_style)
+    detail = normalize_tag_detail(tag_detail)
     album_title = album.title or 'Unknown Album'
     raw_album_artist = normalize_artists(album.artist or 'Unknown Artist')
     album_artists = _people_tag_values(_artist_names_for_tags(raw_album_artist, style=style))
@@ -581,9 +583,7 @@ def tag_values(
         'lyrics': _one(lyrics),
         'synced_lyrics': _one(synced),
     }
-    if not rich_credits:
-        values.update({row.name: () for row in TAG_TABLE if row.rich_credits})
-    return values
+    return apply_tag_detail_filter(values, tag_detail=detail, sort_names=sort_names)
 
 
 def _credit_values(track: TrackMetadata | None, album: AlbumMetadata) -> TagValues:

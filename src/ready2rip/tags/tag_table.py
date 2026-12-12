@@ -72,7 +72,7 @@ class TagRow:
     id3: Cell
     mp4: Cell
     ape: Cell
-    # Detailed Credits only: cleared when the preference is off.
+    # Historical flag: rows that were Detailed Credits (now Tag Detail Complete).
     rich_credits: bool = False
 
     def keys(self, fmt: Format) -> tuple[str, ...]:
@@ -95,6 +95,87 @@ def freeform(name: str) -> str:
 _TEXT, _MULTI, _PAIR, _BOOL = Kind.TEXT, Kind.MULTI, Kind.INT_PAIR, Kind.BOOL
 
 # fmt: off
+# Tag Detail / Sort Names: which rows are written (filtered in ``tag_values``).
+# Rows not listed in COMPLETE / SORT / ALWAYS are Standard.
+TAG_DETAIL_STANDARD = frozenset(
+    {
+        'title',
+        'artist',
+        'album',
+        'album_artist',
+        'track_number',
+        'track_total',
+        'disc_number',
+        'disc_total',
+        'genre',
+        'label',
+        'catalog_number',
+        'date',
+        'barcode',
+        'isrc',
+        'compilation',
+        'composer',
+        'style',
+    }
+)
+TAG_DETAIL_COMPLETE_EXTRA = frozenset(
+    {
+        'country',
+        'status',
+        'release_group_primary_type',
+        'disambiguation',
+        'musicbrainz_release_id',
+        'musicbrainz_release_group_id',
+        'recording_id',
+        'release_track_id',
+        'artist_ids',
+        'album_artist_ids',
+        'disc_id',
+        'original_year',
+        'original_date',
+        'media',
+        'lyricist',
+        'conductor',
+        'producer',
+        'engineer',
+        'mixer',
+        'performer',
+        'ensemble',
+        'orchestra',
+        'work',
+        'movement',
+        'movement_number',
+        'movement_total',
+        'show_movement',
+    }
+)
+TAG_DETAIL_SORT = frozenset({'artist_sort', 'album_artist_sort', 'composer_sort'})
+TAG_DETAIL_ALWAYS = frozenset({'encoder', 'encoded_by', 'lyrics', 'synced_lyrics'})
+
+
+def apply_tag_detail_filter(
+    values: TagValues,
+    *,
+    tag_detail: str = 'standard',
+    sort_names: bool = True,
+) -> TagValues:
+    """Clear rows excluded by Tag Detail / Sort Names (``()`` removes the tag)."""
+    detail = (tag_detail or 'standard').strip().lower()
+    if detail not in ('standard', 'complete'):
+        detail = 'standard'
+    out = dict(values)
+    for name in list(out):
+        if name in TAG_DETAIL_ALWAYS:
+            continue
+        if name in TAG_DETAIL_SORT:
+            if not sort_names:
+                out[name] = ()
+            continue
+        if name in TAG_DETAIL_COMPLETE_EXTRA and detail != 'complete':
+            out[name] = ()
+    return out
+
+
 TAG_TABLE: tuple[TagRow, ...] = (
     # name, kind, Vorbis, ID3v2.4, MP4, APEv2
     TagRow('title', _TEXT, 'TITLE', 'TIT2', '\xa9nam', 'TITLE'),
@@ -167,7 +248,7 @@ TAG_TABLE: tuple[TagRow, ...] = (
            rich_credits=True),
     TagRow('orchestra', _MULTI, 'ORCHESTRA', 'TXXX:ORCHESTRA', freeform('ORCHESTRA'),
            'ORCHESTRA', rich_credits=True),
-    # Style is a genre (Release Details), written whatever Detailed Credits says.
+    # Style is a genre (Release Details); Tag Detail Standard includes it.
     TagRow('style', _MULTI, 'STYLE', 'TXXX:STYLE', freeform('STYLE'), 'STYLE'),
     # TIT1 is where iTunes reads the work from ID3.
     TagRow('work', _TEXT, 'WORK', ('TIT1', 'TXXX:WORK'), '\xa9wrk', 'WORK', rich_credits=True),
@@ -189,3 +270,10 @@ TAG_TABLE: tuple[TagRow, ...] = (
     TagRow('synced_lyrics', _TEXT, 'SYNCEDLYRICS', UNSUPPORTED, UNSUPPORTED, 'SYNCEDLYRICS'),
 )
 # fmt: on
+
+_TAG_DETAIL_COVERED = (
+    TAG_DETAIL_STANDARD | TAG_DETAIL_COMPLETE_EXTRA | TAG_DETAIL_SORT | TAG_DETAIL_ALWAYS
+)
+assert {row.name for row in TAG_TABLE} == _TAG_DETAIL_COVERED, (
+    'tag_table rows must be listed in exactly one Tag Detail set'
+)

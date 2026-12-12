@@ -106,9 +106,18 @@ def test_ripping_info_popovers_name_every_option():
     assert 'set_description' not in src and 'description=' not in src
 
 
-def test_tags_help_mentions_sort_names_and_musicbrainz_ids():
+def test_tags_help_mentions_tag_detail_and_sort_names():
     source = _read('prefs_metadata.py')
     block = source[source.index('TAGS_HELP = (') :]
     block = block[: block.index('\n)\n')]
-    assert '<b>Sort Names and IDs</b>' in block
-    assert 'sort names' in block and 'MusicBrainz IDs' in block
+    assert '<b>Tag Detail</b>' in block
+    assert '<b>Sort Names</b>' in block
+    assert '<b>Multiple Artists</b>' in block
+    assert 'file and folder names' in block
+    assert 'MusicBrainz IDs' in block
+    assert 'Standard' in block and 'Complete' in block
+    assert 'always written' not in block
+    filename_help = _read('prefs_naming.py')
+    fn_block = filename_help[filename_help.index('FILENAME_HELP = (') :]
+    fn_block = fn_block[: fn_block.index('\n)\n')]
+    assert 'Multiple Artists' not in fn_block

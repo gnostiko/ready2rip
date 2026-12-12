@@ -23,7 +23,6 @@ from ready2rip.artwork.fetch import (
     rescale_cover_paintable,
 )
 from ready2rip.disc.discid_util import DiscIdentifiers
-from ready2rip.disc.drive_info import DriveInfo
 from ready2rip.disc.drive_status import (
     DriveStatus,
     DriveTrayState,
@@ -234,7 +233,6 @@ class Ready2RipWindow(
         self._track_credit_expanders: dict[int, Gtk.ToggleButton] = {}
         self._track_credit_revealers: dict[int, Gtk.Revealer] = {}
         self._track_header_suffix: Gtk.Widget | None = None
-        self._drive_rows: list[Gtk.Widget] = []
         self._lookup_generation = 0
         self._looking_up = False
         self._lookup_client = None
@@ -269,7 +267,6 @@ class Ready2RipWindow(
         self._progress_hide_id: int | None = None
         self._drive_status: DriveStatus | None = None
         self._last_tray_state: DriveTrayState | None = None
-        self._drive_info: DriveInfo | None = None
         # Disc identity last auto-ripped / loaded (avoid re-ripping same media).
         self._auto_rip_disc_key: str | None = None
         self._auto_rip_pending = False
@@ -296,13 +293,12 @@ class Ready2RipWindow(
         self._cover_settle_id: int | None = None
         self._cover_crisp_size: int | None = None
         self._art_stacked = False
-        self._drive_tray_row: Adw.ActionRow | None = None
         self.store = store if store is not None else SettingsStore()
         self._device = self.store.get().device
         self._restore_window_state()
 
         self._settings_dialog: Adw.Dialog | None = None
-        # Preferences pages: Ripping / Output / Metadata / Drive
+        # Preferences pages: Ripping / Output / Metadata
         self.verify_group = Adw.PreferencesGroup(title='Verify')
         self.extras_group = Adw.PreferencesGroup(title='Extras')
         self.automation_group = Adw.PreferencesGroup(title='Automation')
@@ -315,7 +311,6 @@ class Ready2RipWindow(
         self.artwork_group = Adw.PreferencesGroup(title='Artwork')
         self.lyrics_group = Adw.PreferencesGroup(title='Lyrics')
         self.tags_group = Adw.PreferencesGroup(title='Tags')
-        self.drive_group = Adw.PreferencesGroup(title='Drive')
         self._flac_levels = [level for level, _label in FLAC_LEVELS]
         self._wavpack_levels = [level for level, _label in WAVPACK_LEVELS]
         self._mp3_qualities = [qid for qid, _label in MP3_QUALITIES]
@@ -353,11 +348,6 @@ class Ready2RipWindow(
         self._device = device
         self.status_page.set_title('Looking for a disc')
         self.status_page.set_description(f'Looking for an audio CD on {device}…')
-        # Drive identity (udev/sysfs) is cheap — fill Drive page immediately.
-        try:
-            self._rebuild_drive_rows(device, allow_optical=False)
-        except Exception:
-            log.debug('Drive rows not filled at startup', exc_info=True)
         # Album EntryRows must not open in edit mode on launch.
         self._clear_window_focus()
         self._start_async_probe(device, reason='startup')
@@ -418,12 +408,13 @@ class Ready2RipWindow(
         return False
 
     def _setup_settings_dialog(self) -> None:
-        """Preferences dialog: Ripping, Output, Metadata and Drive pages."""
+        """Preferences dialog: Ripping, Output and Metadata pages."""
         pages: list[tuple[str, str, tuple[Adw.PreferencesGroup, ...]]] = [
             (
                 'Ripping',
                 'media-optical-symbolic',
                 (
+                    self.device_group,
                     self.verify_group,
                     self.extras_group,
                     self.automation_group,
@@ -448,11 +439,6 @@ class Ready2RipWindow(
                     self.lyrics_group,
                     self.tags_group,
                 ),
-            ),
-            (
-                'Drive',
-                'drive-optical-symbolic',
-                (self.device_group, self.drive_group),
             ),
         ]
 
@@ -1009,7 +995,7 @@ class Ready2RipWindow(
     # —— Settings groups (Preferences dialog) ——
 
     def _build_calibration_row(self) -> None:
-        """Detect row on the Drive page; Sample offset nests inside the expander."""
+        """Detect row on Ripping › Device; Sample offset nests inside the expander."""
         settings = self.store.get()
         self._setup_row = Adw.ExpanderRow(title='Detect Sample Offset')
         self._setup_row.set_tooltip_text('Measure this drive’s AccurateRip sample offset')
@@ -1162,7 +1148,7 @@ class Ready2RipWindow(
         return enabled
 
     def _build_options_rows(self) -> None:
-        """Build Ripping / Output / Drive preference rows."""
+        """Build Ripping / Output preference rows."""
         settings = self.store.get()
         ids = [e[0] for e in ENCODERS]
 
@@ -1479,7 +1465,6 @@ class Ready2RipWindow(
             row.set_text(text)
         self.store.update(device=text)
         self._device = text
-        self._rebuild_drive_rows(text, allow_optical=False)
         # Full TOC probe off the UI thread when the user changes the device path.
         self._refresh_disc(from_monitor=False)
 
@@ -1593,16 +1578,20 @@ class Ready2RipWindow(
     def _on_mb_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
         self._apply_feature_enable(row, 'use_musicbrainz')
 
-    def _on_rich_credits_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(rich_credits=row.get_active())
-        # Rebuild so the track credit chevrons match the preference now.
+    def _on_tag_detail_changed(self, row: Adw.ComboRow, *_args) -> None:
+        from ready2rip.settings import normalize_tag_detail
+
+        idx = int(row.get_selected())
+        details = getattr(self, '_tag_details', ['standard', 'complete'])
+        detail = normalize_tag_detail(details[idx] if 0 <= idx < len(details) else 'standard')
+        self.store.update(tag_detail=detail)
+        # Rebuild so the track credit chevrons match Tag Detail now.
         if self._disc is not None:
             selected = {num: check.get_active() for num, check in self._track_checks.items()}
             self._rebuild_track_list(self._disc)
             for num, was in selected.items():
                 if num in self._track_checks:
                     self._track_checks[num].set_active(was)
-        self._toast('Applies on the next MusicBrainz lookup')
 
     def _on_auto_lookup_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         self.store.update(auto_lookup_metadata=row.get_active())
@@ -1633,6 +1622,9 @@ class Ready2RipWindow(
 
     def _on_ripper_tag_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         self.store.update(add_ripper_tag=row.get_active())
+
+    def _on_write_sort_names_toggled(self, row: Adw.SwitchRow, *_args) -> None:
+        self.store.update(write_sort_names=row.get_active())
 
     def _on_fetch_lyrics_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
         enabled = self._apply_feature_enable(row, 'fetch_lyrics')

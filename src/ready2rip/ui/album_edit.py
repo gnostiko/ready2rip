@@ -145,7 +145,9 @@ def rebuild_track_list(window: Ready2RipWindow, info: DiscInfo | None) -> None:
 
     album = window._ensure_album_tracks()
     album_artist = normalize_artists(album.artist or '')
-    show_credits = bool(window.store.get().rich_credits)
+    from ready2rip.settings import normalize_tag_detail
+
+    show_credits = normalize_tag_detail(window.store.get().tag_detail) == 'complete'
     window._show_track_credits = show_credits
 
     col_header = make_track_column_header(window, show_extras=True)

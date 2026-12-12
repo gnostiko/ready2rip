@@ -55,7 +55,6 @@ class MetadataActionsMixin:
             query=query,
             disc=self._disc,
             ids=self._ids,
-            rich_credits=bool(settings.rich_credits),
             disc_candidates=candidates if candidates is not None else self._disc_release_candidates,
             on_chosen=lambda album, cand, disc=self._disc: self._on_release_chosen(
                 album, cand, disc
@@ -106,7 +105,8 @@ class MetadataActionsMixin:
         ids = self._ids
         n = self._disc.track_count
         disc_lengths = disc_track_lengths_s(self._disc)
-        client = ReleaseSearchClient(rich_credits=bool(settings.rich_credits))
+        # Always fetch full credits/sorts; Tag Detail filters only at write time.
+        client = ReleaseSearchClient(rich_credits=True)
         self._lookup_client = client
 
         def worker() -> None:
@@ -232,7 +232,6 @@ class MetadataActionsMixin:
         if cand.is_stub and cand.album is not None:
             self._apply_picked_album(cand.album)
             return
-        settings = self.store.get()
         self._lookup_generation += 1
         generation = self._lookup_generation
         self._looking_up = True
@@ -240,7 +239,7 @@ class MetadataActionsMixin:
         self._show_lookup_toast('Loading release…')
         ids = self._ids
         n = self._disc.track_count
-        client = ReleaseSearchClient(rich_credits=bool(settings.rich_credits))
+        client = ReleaseSearchClient(rich_credits=True)
         self._lookup_client = client
 
         def worker() -> None:
@@ -425,8 +424,10 @@ class MetadataActionsMixin:
         """Push ``self._album`` into the Album fields, header and track rows."""
         self._fill_album_edit_fields(self._album)
         self._update_album_header(self._disc, self._album)
-        # Rebuild when Detailed credits chevrons need to appear or disappear.
-        want_credits = bool(self.store.get().rich_credits)
+        # Rebuild when Complete Tag Detail credit chevrons need to appear or disappear.
+        from ready2rip.settings import normalize_tag_detail
+
+        want_credits = normalize_tag_detail(self.store.get().tag_detail) == 'complete'
         same_rows = (
             self._disc is not None
             and self._track_checks

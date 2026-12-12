@@ -108,8 +108,50 @@ def test_extraction_skips_grey_black_and_white() -> None:
     assert dominant_color([(130, 125, 128)] * 500) is None  # near-neutral
 
 
-def test_fit_meets_3_to_1_on_the_trough_in_both_styles() -> None:
-    """WCAG 1.4.11 non-text contrast for the progress fill, light and dark."""
+def test_nearest_accent_maps_representative_hues() -> None:
+    from ready2rip.artwork.color import ACCENT_REF_HUE, nearest_accent
+
+    # Pure seeds on each coloured accent's reference hue.
+    for name, hue in ACCENT_REF_HUE.items():
+        assert nearest_accent((0.55, 0.15, hue)) == name, name
+    # Low-chroma brown / grey → slate.
+    assert nearest_accent((0.54, 0.03, 57.0)) == 'slate'
+    assert nearest_accent((0.60, 0.005, 90.0)) == 'slate'
+
+
+def test_progress_fill_uses_standalone_palette() -> None:
+    from ready2rip.artwork.color import ACCENT_REF_HUE, ACCENT_STANDALONE_RGB
+    from ready2rip.window_styles import progress_fill_rgb
+
+    for name, hue in ACCENT_REF_HUE.items():
+        seed = (0.55, 0.15, hue)
+        light = progress_fill_rgb(seed, dark=False)
+        dark = progress_fill_rgb(seed, dark=True)
+        assert light == ACCENT_STANDALONE_RGB[name][False], (name, light)
+        assert dark == ACCENT_STANDALONE_RGB[name][True], (name, dark)
+    slate_seed = (0.55, 0.02, 200.0)
+    assert progress_fill_rgb(slate_seed, dark=False) == ACCENT_STANDALONE_RGB['slate'][False]
+    assert progress_fill_rgb(slate_seed, dark=True) == ACCENT_STANDALONE_RGB['slate'][True]
+
+
+def test_fallback_palette_meets_3_to_1_on_the_trough() -> None:
+    """Every standalone accent meets WCAG 1.4.11 on its style's trough."""
+    from ready2rip.artwork.color import (
+        _FIT_CONTRAST,
+        ACCENT_STANDALONE_RGB,
+        MIN_PROGRESS_CONTRAST,
+        PROGRESS_TROUGH_RGB,
+        contrast_ratio,
+    )
+
+    for name, variants in ACCENT_STANDALONE_RGB.items():
+        for dark, rgb in variants.items():
+            cr = contrast_ratio(rgb, PROGRESS_TROUGH_RGB[dark])
+            assert cr >= _FIT_CONTRAST, (name, dark, rgb, cr)
+            assert cr >= MIN_PROGRESS_CONTRAST
+
+
+def test_snapped_fill_meets_3_to_1_for_extracted_covers() -> None:
     from ready2rip.artwork.color import dominant_color
     from ready2rip.window_styles import (
         MIN_PROGRESS_CONTRAST,
@@ -118,7 +160,6 @@ def test_fit_meets_3_to_1_on_the_trough_in_both_styles() -> None:
         progress_fill_rgb,
     )
 
-    window_bg = {False: (250, 250, 251), True: (34, 34, 38)}
     for name, rgb in _swatches().items():
         seed = dominant_color(_cover(rgb))
         assert seed is not None, name
@@ -130,36 +171,6 @@ def test_fit_meets_3_to_1_on_the_trough_in_both_styles() -> None:
                 dark,
                 fill,
             )
-            assert contrast_ratio(fill, window_bg[dark]) >= MIN_PROGRESS_CONTRAST, (name, dark)
-
-
-def test_fit_only_moves_lightness() -> None:
-    from ready2rip.artwork.color import (
-        PROGRESS_TROUGH_RGB,
-        contrast_ratio,
-        dominant_color,
-        fit_progress_color,
-        hue_distance,
-        rgb_to_oklch,
-    )
-
-    # Already dark enough for the light style: left untouched.
-    navy = dominant_color(_cover(_swatches()['navy']))
-    assert navy is not None
-    navy_light = fit_progress_color(navy, dark=False)
-    assert all(abs(a - b) <= 2 for a, b in zip(navy_light, _swatches()['navy'], strict=True))
-    # A pale yellow darkens in the light style and keeps its lightness in the dark style.
-    yellow = dominant_color(_cover(_swatches()['yellow']))
-    assert yellow is not None
-    light = fit_progress_color(yellow, dark=False)
-    dark = fit_progress_color(yellow, dark=True)
-    assert rgb_to_oklch(light)[0] < yellow[0] - 0.15
-    assert abs(rgb_to_oklch(dark)[0] - yellow[0]) < 0.02
-    for fill, mode in ((light, False), (dark, True)):
-        assert hue_distance(rgb_to_oklch(fill)[2], yellow[2]) < 6
-        assert contrast_ratio(fill, PROGRESS_TROUGH_RGB[mode]) >= 3.0
-    # A dark navy brightens in the dark style (it fails 3:1 as is).
-    assert rgb_to_oklch(fit_progress_color(navy, dark=True))[0] > navy[0] + 0.1
 
 
 def test_no_art_greyscale_or_high_contrast_use_the_system_accent() -> None:
@@ -170,16 +181,15 @@ def test_no_art_greyscale_or_high_contrast_use_the_system_accent() -> None:
     assert progress_fill_rgb((0.5, 0.15, 260.0), dark=True) is not None
 
 
-def test_progress_colour_is_not_snapped_to_the_libadwaita_palette() -> None:
-    from ready2rip.artwork.color import dominant_color
+def test_progress_colour_snaps_to_the_libadwaita_palette() -> None:
+    from ready2rip.artwork.color import ACCENT_STANDALONE_RGB, dominant_color
     from ready2rip.window_styles import progress_fill_rgb
 
-    assert not (_SRC / 'artwork' / 'accent.py').exists()
     seed = dominant_color(_cover((30, 90, 200)))
     assert seed is not None
-    # The libadwaita blue standalone colours are (4, 97, 190) / (129, 208, 255).
-    assert progress_fill_rgb(seed, dark=False) not in {(4, 97, 190), (129, 208, 255)}
-    assert progress_fill_rgb(seed, dark=False) == (30, 90, 200)  # untouched: already 3:1
+    fill = progress_fill_rgb(seed, dark=False)
+    assert fill == ACCENT_STANDALONE_RGB['blue'][False]
+    assert fill in {(4, 97, 190), (129, 208, 255)}
 
 
 def _png(rgb: tuple[int, int, int], size: int = 64) -> bytes:
@@ -220,3 +230,11 @@ def test_window_refits_on_style_change() -> None:
     assert "style_manager.connect('notify::dark', self._on_color_scheme_changed)" in code
     assert 'progress_fill_rgb(\n            self._banner_seed' in code
     assert 'dark=self._style_is_dark()' in code
+
+
+def test_fit_progress_color_removed() -> None:
+    from ready2rip import artwork
+
+    color_src = (Path(artwork.__file__).parent / 'color.py').read_text(encoding='utf-8')
+    assert 'def fit_progress_color' not in color_src
+    assert 'def nearest_accent' in color_src

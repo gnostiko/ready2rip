@@ -30,7 +30,6 @@ from ready2rip.accuraterip import (
 from ready2rip.artwork.fetch import ArtworkFetcher, ArtworkImage
 from ready2rip.disc.cache import flush_drive_cache
 from ready2rip.disc.data import extract_data_tracks
-from ready2rip.disc.drive_info import probe_drive
 from ready2rip.disc.gaps import enrich_pregaps
 from ready2rip.disc.htoa import (
     detect_htoa,

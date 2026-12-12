@@ -39,7 +39,6 @@ from ready2rip.paths import (
     scheme_tooltip,
 )
 from ready2rip.rip.plan import ENCODE_EXTENSIONS
-from ready2rip.tags.artists import ARTIST_STYLES, normalize_artist_style
 from ready2rip.ui.prefs_common import block_handlers, info_button
 
 if TYPE_CHECKING:
@@ -303,13 +302,6 @@ class NamingSection:
             help_label='About Track Filename Naming',
         )
 
-        self.artist_row = Adw.ComboRow(
-            title='Multiple Artists',
-        )
-        self.artist_row.set_model(Gtk.StringList.new([label for _sid, label in ARTIST_STYLES]))
-        self.artist_row.connect('notify::selected', window._on_artist_style_changed)
-        window.filename_naming_group.add(self.artist_row)
-
         window.folder_naming_group.add(self.folder.preview)
         window.filename_naming_group.add(self.filename.preview)
         self.load(settings)
@@ -318,12 +310,6 @@ class NamingSection:
         """Refresh every row from *settings* (no writes to the store)."""
         self.folder.load(settings.album_folder_template)
         self.filename.load(settings.filename_template)
-        ids = [sid for sid, _label in ARTIST_STYLES]
-        style = normalize_artist_style(settings.artist_style)
-        if style in ids:
-            self.artist_row.handler_block_by_func(self.window._on_artist_style_changed)
-            self.artist_row.set_selected(ids.index(style))
-            self.artist_row.handler_unblock_by_func(self.window._on_artist_style_changed)
         self.refresh()
 
     def refresh(self) -> None:

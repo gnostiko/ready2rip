@@ -103,7 +103,7 @@ def test_vorbis_writes_date_barcode_isrc() -> None:
             )
         ],
     )
-    _write_vorbis(audio, tag_values(album, 1, total_tracks=10))
+    _write_vorbis(audio, tag_values(album, 1, total_tracks=10, tag_detail='complete'))
     assert audio['TITLE'] == ['Song']
     assert audio['ARTIST'] == ['A', 'B']
     assert audio['ALBUM'] == ['Album']
@@ -152,7 +152,7 @@ def test_vorbis_writes_credits_and_classical() -> None:
             )
         ],
     )
-    _write_vorbis(audio, tag_values(album, 1, total_tracks=4))
+    _write_vorbis(audio, tag_values(album, 1, total_tracks=4, tag_detail='complete'))
     assert audio['COMPOSER'] == ['Beethoven', 'Someone']
     assert audio['CONDUCTOR'] == ['Karajan']
     assert audio['WORK'] == ['Symphony no. 5']
@@ -167,7 +167,7 @@ def test_vorbis_writes_credits_and_classical() -> None:
     assert 'COPYRIGHT' not in audio
 
 
-def test_vorbis_rich_credits_off_clears_extras() -> None:
+def test_vorbis_standard_clears_complete_extras() -> None:
     audio: dict[str, list[str]] = {
         'WORK': ['W'],
         'PRODUCER': ['P'],
@@ -190,7 +190,7 @@ def test_vorbis_rich_credits_off_clears_extras() -> None:
             )
         ],
     )
-    _write_vorbis(audio, tag_values(album, 1, rich_credits=False))
+    _write_vorbis(audio, tag_values(album, 1, tag_detail='standard'))
     assert audio['COMPOSER'] == ['Bach']
     assert 'WORK' not in audio
     assert 'PRODUCER' not in audio

@@ -24,8 +24,8 @@
     <name>gnostiko</name>
   </developer>
   <branding>
-    <color type="primary" scheme_preference="light">#99c1f1</color>
-    <color type="primary" scheme_preference="dark">#1a5fb4</color>
+    <color type="primary" scheme_preference="light">#deddda</color>
+    <color type="primary" scheme_preference="dark">#3d3846</color>
   </branding>
   <provides>
     <id>org.ready2rip.Ready2Rip</id>
@@ -37,7 +37,12 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="@APPLICATION_VERSION@" date="2026-12-11">
+    <release version="@APPLICATION_VERSION@" date="2026-12-12">
+      <description>
+        <p>reworked Preferences UI, adjusted colors for the progress bar, Sort Names is now a toggle as some won't like the tag written.</p>
+      </description>
+    </release>
+    <release version="0.6.1" date="2026-12-11">
       <description>
         <p>shrunk icon to fit Flathub requirements, added banner colors, dropped app name from summary.</p>
       </description>

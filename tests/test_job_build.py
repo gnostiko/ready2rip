@@ -93,3 +93,18 @@ def test_job_from_settings_also_custom_folder() -> None:
     )
     job = job_from_settings(settings, track_numbers=[1])
     assert job.also_encode_directory == '/tmp/lossy'
+
+
+def test_job_from_settings_maps_write_sort_names() -> None:
+    assert job_from_settings(_settings(), track_numbers=[1]).write_sort_names is True
+    assert (
+        job_from_settings(_settings(write_sort_names=False), track_numbers=[1]).write_sort_names
+        is False
+    )
+
+
+def test_job_from_settings_maps_tag_detail() -> None:
+    assert job_from_settings(_settings(), track_numbers=[1]).tag_detail == 'standard'
+    job = job_from_settings(_settings(tag_detail='complete'), track_numbers=[1])
+    assert job.tag_detail == 'complete'
+    assert not hasattr(job, 'rich_credits')

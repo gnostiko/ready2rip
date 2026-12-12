@@ -4,9 +4,9 @@
 The tag each value goes to in every format is in ``tags.tag_table`` (the
 attribute names here are its row names).
 
-Everything here is written whenever the data is present and is not tied to
-Detailed Credits. Values that are not valid (a malformed ID, no date) are left
-out and any earlier value is removed.
+This module always builds the full set of values. ``tag_values`` applies the
+Tag Detail and Sort Names preferences before writing. Values that are not
+valid (a malformed ID, no date) are left out and any earlier value is removed.
 """
 
 from __future__ import annotations
@@ -64,7 +64,11 @@ def musicbrainz_tags(
     *,
     style: str | None = DEFAULT_ARTIST_STYLE,
 ) -> MusicBrainzTags:
-    """Values for *track_number* (0 = album-level image: no per-track IDs)."""
+    """Values for *track_number* (0 = album-level image: no per-track IDs).
+
+    Always returns sort names when the album has them. ``tag_values`` clears
+    them when Sort Names is off.
+    """
     if album is None:
         return MusicBrainzTags()
     track = track_meta_for(album, track_number) if track_number > 0 else None

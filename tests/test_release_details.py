@@ -202,7 +202,7 @@ def test_flac_writes_every_release_detail(tmp_path: Path) -> None:
     flac = pytest.importorskip('mutagen.flac')
     path = tmp_path / '01.flac'
     _silence(path, ['-c:a', 'flac'])
-    TagWriter().write_album_tags(path, _album(compilation=True), 1, rich_credits=True)
+    TagWriter().write_album_tags(path, _album(compilation=True), 1, tag_detail='complete')
     tags = flac.FLAC(path)
     expected = {
         'STYLE': ['Progressive Metal', 'Groove Metal'],
@@ -228,24 +228,24 @@ def test_flac_clears_release_details_when_emptied(tmp_path: Path) -> None:
     flac = pytest.importorskip('mutagen.flac')
     path = tmp_path / '01.flac'
     _silence(path, ['-c:a', 'flac'])
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=True)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
     empty = AlbumMetadata(title='Fortitude', artist='Gojira', tracks=_album().tracks)
-    TagWriter().write_album_tags(path, empty, 1, rich_credits=True)
+    TagWriter().write_album_tags(path, empty, 1, tag_detail='complete')
     tags = flac.FLAC(path)
     for key in ('RELEASECOUNTRY', 'RELEASESTATUS', 'RELEASETYPE', 'MUSICBRAINZ_ALBUMID',
                 'MUSICBRAINZ_RELEASEGROUPID', 'MUSICBRAINZ_ALBUMCOMMENT', 'STYLE'):  # fmt: skip
         assert key not in tags, key
 
 
-def test_credits_not_written_without_detailed_credits(tmp_path: Path) -> None:
+def test_credits_not_written_at_standard_tag_detail(tmp_path: Path) -> None:
     flac = pytest.importorskip('mutagen.flac')
     path = tmp_path / '01.flac'
     _silence(path, ['-c:a', 'flac'])
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=False)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='standard')
     tags = flac.FLAC(path)
     assert 'PRODUCER' not in tags and 'MIXER' not in tags
-    # Release-level fields are not credits and stay written.
-    assert tags['RELEASECOUNTRY'] == ['XE']
+    # Complete-only release details are cleared; Style stays in Standard.
+    assert 'RELEASECOUNTRY' not in tags
     assert tags['STYLE'] == ['Progressive Metal', 'Groove Metal']
 
 
@@ -253,7 +253,7 @@ def test_mp3_writes_every_release_detail(tmp_path: Path) -> None:
     id3 = pytest.importorskip('mutagen.id3')
     path = tmp_path / '01.mp3'
     _silence(path, ['-c:a', 'libmp3lame'])
-    TagWriter().write_album_tags(path, _album(compilation=True), 1, rich_credits=True)
+    TagWriter().write_album_tags(path, _album(compilation=True), 1, tag_detail='complete')
     tags = id3.ID3(path)
 
     def txxx(desc: str) -> list[str]:
@@ -278,7 +278,7 @@ def test_m4a_writes_every_release_detail(tmp_path: Path) -> None:
     mp4 = pytest.importorskip('mutagen.mp4')
     path = tmp_path / '01.m4a'
     _silence(path, ['-c:a', 'aac'])
-    TagWriter().write_album_tags(path, _album(compilation=True), 1, rich_credits=True)
+    TagWriter().write_album_tags(path, _album(compilation=True), 1, tag_detail='complete')
     tags = mp4.MP4(path).tags
 
     def ff(name: str) -> list[str]:
@@ -303,9 +303,9 @@ def test_m4a_clears_barcode_and_label_when_emptied(tmp_path: Path) -> None:
     mp4 = pytest.importorskip('mutagen.mp4')
     path = tmp_path / '01.m4a'
     _silence(path, ['-c:a', 'aac'])
-    TagWriter().write_album_tags(path, _album(), 1, rich_credits=True)
+    TagWriter().write_album_tags(path, _album(), 1, tag_detail='complete')
     empty = AlbumMetadata(title='Fortitude', artist='Gojira', tracks=_album().tracks)
-    TagWriter().write_album_tags(path, empty, 1, rich_credits=True)
+    TagWriter().write_album_tags(path, empty, 1, tag_detail='complete')
     tags = mp4.MP4(path).tags
     for key in ('BARCODE', 'LABEL', 'MusicBrainz Album Id'):
         assert f'----:com.apple.iTunes:{key}' not in tags, key
@@ -429,7 +429,7 @@ def test_writer_follows_detected_compilation_and_user_choice(tmp_path: Path) -> 
     def written(album: AlbumMetadata):
         path = tmp_path / f'{album.title}.flac'
         _silence(path, ['-c:a', 'flac'])
-        TagWriter().write_album_tags(path, album, 1, rich_credits=True)
+        TagWriter().write_album_tags(path, album, 1, tag_detail='complete')
         return flac.FLAC(path)
 
     detected = written(_album(title='auto', artist='Gojira', tracks=_va_tracks(names)))
