@@ -1,21 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Application CSS for the main window (cover, tracks, progress).
 
-``progress_fill_css`` / ``progress_fill_rgb`` / ``window_css`` stay gi-free so unit CI can import them.
+``window_css`` / ``progress_value_text`` stay gi-free so unit CI can import them.
 ``install_window_styles`` loads Gtk only when applying CSS to a display.
+The rip progress bar uses stock libadwaita accent fill (``var(--accent-bg-color)``).
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-
-from ready2rip.artwork.color import (  # noqa: F401  (re-exported for callers and tests)
-    MIN_PROGRESS_CONTRAST,
-    PROGRESS_TROUGH_RGB,
-    accent_standalone_rgb,
-    contrast_ratio,
-    nearest_accent,
-)
 
 if TYPE_CHECKING:
     from gi.repository import Gtk
@@ -230,73 +223,6 @@ entry.ready2rip-track-entry {{
     min-height: 34px;
 }}
 """
-
-
-PROGRESS_ART_CLASS = 'ready2rip-progress-art'
-
-
-def progress_fill_css(rgb: tuple[int, int, int] | None) -> str:
-    """CSS for the rip Gtk.ProgressBar fill taken from the album art.
-
-    ``None`` returns '' so the bar keeps libadwaita's own accent fill
-    (``@accent_bg_color``): the user's system accent, dark style and high
-    contrast all follow automatically.
-    """
-    if rgb is None:
-        return ''
-    r, g, b = (max(0, min(255, int(c))) for c in rgb)
-    return (
-        f'progressbar.{PROGRESS_ART_CLASS} > trough > progress '
-        f'{{ background-color: rgb({r}, {g}, {b}); }}\n'
-    )
-
-
-def _accent_rgb_from_adw(accent_id: str, *, dark: bool) -> tuple[int, int, int] | None:
-    """Standalone RGB via ``Adw.AccentColor`` when libadwaita 1.6+ is available."""
-    try:
-        import gi
-
-        gi.require_version('Adw', '1')
-        from gi.repository import Adw
-
-        if not hasattr(Adw, 'AccentColor'):
-            return None
-        enum = getattr(Adw.AccentColor, accent_id.upper(), None)
-        if enum is None:
-            return None
-        rgba = enum.to_standalone_rgba(bool(dark))
-        return (
-            max(0, min(255, round(rgba.red * 255))),
-            max(0, min(255, round(rgba.green * 255))),
-            max(0, min(255, round(rgba.blue * 255))),
-        )
-    except Exception:
-        return None
-
-
-def progress_fill_rgb(
-    seed: tuple[float, float, float] | None,
-    *,
-    dark: bool,
-    high_contrast: bool = False,
-) -> tuple[int, int, int] | None:
-    """Fill colour for the rip progress bar, or None for the system accent.
-
-    *seed* is the cover's characteristic colour as OKLCH
-    (``ready2rip.artwork.color.cover_color``). It is snapped to the nearest
-    libadwaita accent; the fill is that accent's standalone RGB for the
-    current light or dark style (``Adw.AccentColor.to_standalone_rgba`` when
-    available, else the gi-free table). No art, a greyscale cover, or
-    high-contrast mode all return None so libadwaita's own accent fill is
-    used unchanged.
-    """
-    if high_contrast or seed is None:
-        return None
-    accent = nearest_accent(seed)
-    from_adw = _accent_rgb_from_adw(accent, dark=dark)
-    if from_adw is not None:
-        return from_adw
-    return accent_standalone_rgb(accent, dark=dark)
 
 
 def progress_value_text(fraction: float, status: str = '') -> str:

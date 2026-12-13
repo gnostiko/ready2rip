@@ -148,11 +148,6 @@ def sync_options_from_store(window: Ready2RipWindow) -> None:
             settings.artwork_max_size_lossless,
             values=window._art_size_values_lossless,
         )
-        if hasattr(window, '_refresh_banner_art_color'):
-            window._refresh_banner_art_color()
-            window._banner_css_frac = -1.0
-            if hasattr(window, '_apply_banner_fill'):
-                window._apply_banner_fill()
 
     window._device = settings.device
     if window._artwork is not None:

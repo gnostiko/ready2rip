@@ -351,7 +351,7 @@ def _ensure_user_desktop_file() -> None:
     body = (
         '[Desktop Entry]\n'
         f'Name={config.APPLICATION_NAME}\n'
-        'Comment=Secure CD ripper for Linux\n'
+        'Comment=Secure CD ripper\n'
         f'Exec={exec_line}\n'
         f'Icon={config.APPLICATION_ID}\n'
         'Terminal=false\n'

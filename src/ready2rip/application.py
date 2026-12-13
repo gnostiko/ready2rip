@@ -136,9 +136,8 @@ class Application(Adw.Application):
 
 
 _COMMENTS = (
-    'Secure CD ripper for Linux. Ready2Rip uses libcdio-paranoia, '
-    'secure extraction, test and copy, cache defeat, AccurateRip, '
-    'MusicBrainz metadata, ReplayGain, and album artwork.'
+    'Ready2Rip lets you accurately rip audio CDs to lossless files '
+    'with automatic metadata, cover art, lyrics, ReplayGain and more.'
 )
 
 

@@ -64,11 +64,7 @@ from ready2rip.ui.find_release import FindReleaseDialog
 from ready2rip.ui.header_state import rip_button_state
 from ready2rip.ui.toasts import make_toast
 from ready2rip.util import validate_device_path
-from ready2rip.window_styles import (
-    PROGRESS_ART_CLASS,
-    progress_fill_css,
-    progress_value_text,
-)
+from ready2rip.window_styles import progress_value_text
 
 log = logging.getLogger(__name__)
 

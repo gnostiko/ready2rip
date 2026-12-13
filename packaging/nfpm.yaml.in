@@ -8,9 +8,7 @@ section: sound
 priority: optional
 maintainer: gnostiko <https://github.com/gnostiko/ready2rip>
 description: |
-  Secure CD ripper for Linux.
-  Full libcdio-paranoia extraction with AccurateRip verification,
-  MusicBrainz metadata, and modern tagging (GTK 4 / libadwaita).
+  Secure CD ripper.
 vendor: gnostiko
 homepage: https://github.com/gnostiko/ready2rip
 license: GPL-3.0-or-later

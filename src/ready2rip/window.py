@@ -88,7 +88,7 @@ from ready2rip.ui.window_drive import DriveMonitorMixin
 from ready2rip.ui.window_metadata import MetadataActionsMixin
 from ready2rip.ui.window_rip import RipActionsMixin
 from ready2rip.util import normalize_release_date, parse_disc_field, validate_device_path
-from ready2rip.window_styles import install_window_styles, progress_fill_rgb
+from ready2rip.window_styles import install_window_styles
 
 log = logging.getLogger(__name__)
 
@@ -247,9 +247,6 @@ class Ready2RipWindow(
         self._artwork: ArtworkImage | None = None
         self._artwork_embed: ArtworkImage | None = None  # lossy embed size
         self._artwork_embed_lossless: ArtworkImage | None = None
-        # Adwaita-muted RGB wash from cover for album-art progress fill.
-        # Cover's characteristic colour as OKLCH (None = system accent).
-        self._banner_seed: tuple[float, float, float] | None = None
         # Last AccurateRip results for this disc (persisted in metadata cache).
         self._accuraterip_results: list = []
         self._accuraterip_offset: int | None = None
@@ -287,7 +284,6 @@ class Ready2RipWindow(
         self._banner_tick_id: int | None = None
         self._banner_last_us = 0
         self._banner_hold = False
-        self._banner_provider = Gtk.CssProvider()
         self._flash_id: int | None = None
         self._cover_fit_id: int | None = None
         self._cover_settle_id: int | None = None
@@ -337,17 +333,17 @@ class Ready2RipWindow(
         # Do not touch the optical drive during construction — cdparanoia / ioctl
         # can block for tens of seconds and makes AppImage / cold start feel stuck.
         # Defer probe + drive panel until the window is shown.
-        self.status_page.set_description(
-            'Starting… detecting disc and drive (this may take a moment).'
-        )
+        # Set the final startup status text now so the first frame matches
+        # _deferred_startup (avoids a title/description length jump).
+        device = self.store.get().device or self._device or '/dev/sr0'
+        self.status_page.set_title('Looking for a disc')
+        self.status_page.set_description(f'Looking for an audio CD on {device}…')
         GLib.idle_add(self._deferred_startup)
 
     def _deferred_startup(self) -> bool:
         """Run after the first UI frame so the window appears immediately."""
         device = self.store.get().device or self._device or '/dev/sr0'
         self._device = device
-        self.status_page.set_title('Looking for a disc')
-        self.status_page.set_description(f'Looking for an audio CD on {device}…')
         # Album EntryRows must not open in edit mode on launch.
         self._clear_window_focus()
         self._start_async_probe(device, reason='startup')
@@ -826,24 +822,6 @@ class Ready2RipWindow(
         self.flash_veil.set_valign(Gtk.Align.FILL)
         self.flash_veil.set_hexpand(True)
         self.flash_veil.set_vexpand(True)
-        # Album-art progress colour: one display-level provider, reloaded only
-        # when the colour changes (GtkStyleContext is deprecated since GTK 4.10).
-        Gtk.StyleContext.add_provider_for_display(
-            self.get_display(),
-            self._banner_provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 20,
-        )
-        try:
-            style_manager = Adw.StyleManager.get_default()
-            style_manager.connect('notify::dark', self._on_color_scheme_changed)
-            style_manager.connect('notify::high-contrast', self._on_color_scheme_changed)
-        except Exception:
-            pass
-        self._apply_banner_fill()
-
-    def _on_color_scheme_changed(self, *_args) -> None:
-        self._refresh_banner_art_color()
-        self._banner_css_frac = -1.0
         self._apply_banner_fill()
 
     def _setup_cover_menu(self) -> None:
@@ -1939,43 +1917,6 @@ class Ready2RipWindow(
             artwork=self._artwork,
             accuraterip=ar,
             accuraterip_offset=getattr(self, '_accuraterip_offset', None),
-        )
-
-    def _style_is_dark(self) -> bool:
-        try:
-            return bool(Adw.StyleManager.get_default().get_dark())
-        except Exception:
-            return False
-
-    def _style_is_high_contrast(self) -> bool:
-        try:
-            return bool(Adw.StyleManager.get_default().get_high_contrast())
-        except Exception:
-            return False
-
-    def _refresh_banner_art_color(self) -> None:
-        """Extract the cover's characteristic colour (cached per cover)."""
-        art = self._artwork
-        if art is None or not art.data:
-            self._banner_seed = None
-            return
-        try:
-            from ready2rip.artwork.color import cover_color
-
-            self._banner_seed = cover_color(art)
-        except Exception:
-            self._banner_seed = None
-
-    def _banner_fill_rgb(self) -> tuple[int, int, int] | None:
-        """Cover colour fitted to the current style, or None (system accent).
-
-        Called on every apply, so a light/dark switch (notify::dark) refits
-        the cached cover colour without touching the image again.
-        """
-        return progress_fill_rgb(
-            self._banner_seed,
-            dark=self._style_is_dark(),
-            high_contrast=self._style_is_high_contrast(),
         )
 
     def _rebuild_track_list(self, info: DiscInfo | None) -> None:

@@ -371,21 +371,9 @@ class RipActionsMixin:
         return GLib.SOURCE_CONTINUE
 
     def _apply_banner_fill(self) -> None:
-        """Push the shown fraction to the Gtk.ProgressBar (and its colour)."""
+        """Push the shown fraction to the Gtk.ProgressBar."""
         # 0.1% steps — each finished track is a clear jump on the bar.
         q = round(self._banner_shown * 1000.0) / 1000.0
-        rgb = None
-        if hasattr(self, '_banner_fill_rgb'):
-            rgb = self._banner_fill_rgb()
-        stale = getattr(self, '_banner_css_frac', -1.0) == -1.0  # callers' reset
-        if stale or rgb != getattr(self, '_banner_rgb_applied', None):
-            # Colour changes are rare (art / scheme / setting), not per frame.
-            self._banner_rgb_applied = rgb
-            self._banner_provider.load_from_string(progress_fill_css(rgb))
-            if rgb is None:
-                self.rip_progress_bar.remove_css_class(PROGRESS_ART_CLASS)
-            else:
-                self.rip_progress_bar.add_css_class(PROGRESS_ART_CLASS)
         if q == getattr(self, '_banner_css_frac', None):
             return
         self._banner_css_frac = q

@@ -1,7 +1,7 @@
 [project]
 name = "ready2rip"
-version = "0.6.2"
-description = "Secure CD ripper for Linux"
+version = "0.6.3"
+description = "Secure CD ripper"
 requires-python = ">=3.11"
 dependencies = [
   "mutagen>=1.47",

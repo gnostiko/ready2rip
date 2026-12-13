@@ -4,17 +4,16 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Ready2Rip</name>
-  <summary>Simple yet versatile CD ripper</summary>
+  <summary>Secure CD ripper</summary>
   <icon type="stock">@APPLICATION_ID@</icon>
   <description>
-    <p>A simple yet versatile CD ripper that offers three different extraction modes (Secure, Normal and Burst) to fit your ripping needs.</p>
-    <p>Some features include:</p>
+    <p>Ready2Rip lets you accurately rip audio CDs to lossless files with automatic metadata, cover art, lyrics, ReplayGain and more.</p>
+    <p>Features:</p>
     <ul>
-      <li>FLAC, WAV, AIFF, WavPack or ALAC rips with an optional MP3, AAC, Ogg or Opus copy</li>
-      <li>Simple or extensive music tags, high-quality album art, lyric fetching and ReplayGain calculation</li>
-      <li>‘Test &amp; Copy’ and ‘Copy Image’ features with optional AccurateRip verification</li>
-      <li>Flexible file and folder naming schemes</li>
-      <li>Detailed rip logs and .cue sheets for archivists</li>
+      <li>Lossless formats with an optional lossy copy</li>
+      <li>Extensive tagging</li>
+      <li>Test &amp; Copy, Copy Image, AccurateRip, log and cue files for archivists</li>
+      <li>Built for the GNOME desktop environment</li>
     </ul>
   </description>
   <launchable type="desktop-id">@APPLICATION_ID@.desktop</launchable>
@@ -24,8 +23,8 @@
     <name>gnostiko</name>
   </developer>
   <branding>
-    <color type="primary" scheme_preference="light">#deddda</color>
-    <color type="primary" scheme_preference="dark">#3d3846</color>
+    <color type="primary" scheme_preference="light">#ffbe6f</color>
+    <color type="primary" scheme_preference="dark">#c64600</color>
   </branding>
   <provides>
     <id>org.ready2rip.Ready2Rip</id>
@@ -33,88 +32,49 @@
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/main.png</image>
-      <caption>Ready2Rip main window</caption>
+      <caption>Main window of the app</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/track-details.png</image>
+      <caption>View extensive track metadata</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/choose-release.png</image>
+      <caption>Choose which release your CD is</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/preferences-ripping.png</image>
+      <caption>Ripping preferences</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/main-narrow.png</image>
+      <caption>Main window, narrow</caption>
     </screenshot>
   </screenshots>
   <releases>
-    <release version="@APPLICATION_VERSION@" date="2026-12-12">
+    <release version="@APPLICATION_VERSION@" date="2026-12-13">
       <description>
-        <p>reworked Preferences UI, adjusted colors for the progress bar, Sort Names is now a toggle as some won't like the tag written.</p>
+        <p>Updated icon, added more screenshots for Flathub, updated summary and updated progress bar to pull GNOME theme color.</p>
+      </description>
+    </release>
+    <release version="0.6.2" date="2026-12-12">
+      <description>
+        <p>Reworked Preferences UI, adjusted colors for the progress bar, Sort Names is now a toggle as some won't like the tag written.</p>
       </description>
     </release>
     <release version="0.6.1" date="2026-12-11">
       <description>
-        <p>shrunk icon to fit Flathub requirements, added banner colors, dropped app name from summary.</p>
+        <p>Shrunk icon to fit Flathub requirements, added banner colors, dropped app name from summary.</p>
       </description>
     </release>
     <release version="0.6.0" date="2026-12-10">
       <description>
-        <p>refined MusicBrainz metadata, code refactor and bug fixes.</p>
+        <p>Refined MusicBrainz metadata, code refactor and bug fixes.</p>
       </description>
     </release>
     <release version="0.5.13" date="2026-12-10">
       <description>
-        <p>
-        extended pull of MusicBrainz tags for sorting, original year, and MusicBrainz ID's for tracks.
-        </p>
-      </description>
-    </release>
-    <release version="0.5.12" date="2026-12-08">
-          <description>
-        <p>
-        fixed gapless issues with AAC; every other codec is fine.
-        corrected encoder tag to just show ffmpeg version.
-        cleaned up code.
-        </p>
-      </description>
-      </release>
-    <release version="0.5.11" date="2026-12-06">
-      <description>
-        <p>bundled ffmpeg 9.1 into this appimage; .deb and .rpm versions will use the distros bundled ffmpeg.</p>
-      </description>
-    </release>
-    <release version="0.5.10" date="2026-12-06">
-      <description>
-        <p>
-          0.5.10; Minimized the amount of codec presets listed, and optimized the AAC encoder for ffmpeg 9.1.
-        </p>
-      </description>
-    </release>
-    <release version="0.5.9" date="2026-12-05">
-      <description>
-        <p>Implemented ffmpeg instead of dependencies for codecs, added Ogg Vorbis, made some fixes to album art presentation in UI, other bug fixes and improvements.</p>
-      </description>
-    </release>
-    <release version="0.5.8" date="2026-12-02">
-      <description>
-        <p>
-          0.5.8: Adaptive layout, naming settings split, release
-          search/details, clean cancel (no failure toast or leftover files),
-          and AppStream summary refresh.
-        </p>
-      </description>
-    </release>
-    <release version="0.5.7" date="2026-11-30">
-      <description>
-        <p>
-          0.5.7: Changed Archival to Secure, refactored code, changed settings
-          UI, and added the AppImage icon.
-        </p>
-      </description>
-    </release>
-    <release version="0.5.6" date="2026-11-29">
-      <description>
-        <p>
-          0.5.6: App ID io.github.gnostiko.ready2rip; AppStream screenshots;
-          skip user icon installs under Flatpak.
-        </p>
-      </description>
-    </release>
-    <release version="0.5.5" date="2026-11-29">
-      <description>
-        <p>
-          0.5.5: Remove QAAC Also-encode; trim Settings descriptions.
-        </p>
+        <p>Extended pull of MusicBrainz tags for sorting, original year, and MusicBrainz ID's for tracks.</p>
       </description>
     </release>
   </releases>
@@ -126,7 +86,11 @@
   <recommends>
     <control>keyboard</control>
     <control>pointing</control>
+    <internet>always</internet>
   </recommends>
+  <supports>
+    <control>touch</control>
+  </supports>
   <requires>
     <display_length compare="ge">360</display_length>
   </requires>

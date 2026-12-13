@@ -616,10 +616,6 @@ class MetadataActionsMixin:
         self._artwork = None
         self._artwork_embed = None
         self._artwork_embed_lossless = None
-        self._banner_seed = None
-        self._banner_css_frac = -1.0
-        if hasattr(self, '_apply_banner_fill'):
-            self._apply_banner_fill()
         self._show_placeholder_cover()
         self._sync_cover_action_sensitivity()
 
@@ -705,11 +701,6 @@ class MetadataActionsMixin:
         self.cover_placeholder.set_visible(False)
         self._set_cover_frame_empty(False)
         self._update_cover_size_label()
-        if hasattr(self, '_refresh_banner_art_color'):
-            self._refresh_banner_art_color()
-            self._banner_css_frac = -1.0
-            if hasattr(self, '_apply_banner_fill'):
-                self._apply_banner_fill()
         self._sync_cover_action_sensitivity()
         if announce:
             self._toast(self._format_art_origin(image.source))
