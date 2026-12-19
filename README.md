@@ -52,7 +52,7 @@ AppImage, deb and rpm builds for x86_64 and aarch64 are on the [Releases](https:
 <summary><b>AppImage, Debian / Ubuntu, Fedora</b></summary>
 
 ```bash
-# AppImage (needs glibc 2.43+, FUSE and drive access)
+# AppImage (needs glibc 2.43+, FUSE and drive access; bundles FFmpeg 9.1)
 chmod +x ready2rip-…-x86_64.AppImage && ./ready2rip-…-x86_64.AppImage
 
 # Debian / Ubuntu
@@ -62,7 +62,7 @@ sudo apt install ./ready2rip_…_amd64.deb
 sudo dnf install ./ready2rip-….x86_64.rpm
 ```
 
-Swap `x86_64`/`amd64` for `aarch64`/`arm64` on ARM. [Gear Lever](https://github.com/mijorus/gearlever) can add a menu entry for the AppImage and keep it updated.
+The AppImage bundles FFmpeg 9.1, so no separate host `ffmpeg` install is needed. Swap `x86_64`/`amd64` for `aarch64`/`arm64` on ARM. [Gear Lever](https://github.com/mijorus/gearlever) can add a menu entry for the AppImage and keep it updated.
 
 </details>
 
@@ -71,6 +71,19 @@ Swap `x86_64`/`amd64` for `aarch64`/`arm64` on ARM. [Gear Lever](https://github.
 1. **Insert a CD.** Ready2Rip detects it and lists the tracks.
 2. **Check the metadata.** If it picked the wrong release, search by disc ID or paste a MusicBrainz release URL.
 3. **Rip.** Press Rip or <kbd>Ctrl</kbd>+<kbd>R</kbd>. Files go to your Music folder.
+
+### Ripping Workflow
+
+```mermaid
+flowchart TD
+    A[Insert Audio CD<br/>Detect TOC & drive offset] --> B[Metadata Lookup<br/>MusicBrainz, cover art & lyrics]
+    B --> C[Extract & Verify<br/>Secure Test & Copy + AccurateRip]
+    C --> D[Encode Archive Format<br/>FLAC, WAV, AIFF, WavPack, or ALAC]
+    C -. Optional .-> E[Encode Portable Copy<br/>MP3, AAC, Opus, or Ogg Vorbis]
+    D --> F[Tag & Analyze<br/>Metadata, artwork, lyrics & ReplayGain]
+    E --> F
+    F --> G[Organized Output<br/>Tracks + optional rip log, CUE & disc image]
+```
 
 <details>
 <summary><b>Tips</b></summary>
