@@ -191,14 +191,14 @@ def run_paranoia_streaming(
         deadline = time.monotonic() + timeout if timeout is not None else None
         while True:
             if cancelled():
-                _stop_process(proc)
+                stop_process(proc)
                 break
             if deadline is not None and time.monotonic() > deadline:
                 proc.kill()
                 try:
                     proc.communicate(timeout=5)
                 except Exception:
-                    pass
+                    log.debug('Could not reap timed-out %s process', what, exc_info=True)
                 raise RuntimeError(f'{what} timed out after {timeout}s') from None
             consider_wav_size()
             emit_activity_creep()
@@ -240,7 +240,7 @@ def run_paranoia_streaming(
             try:
                 on_extract_progress(1.0)
             except Exception:
-                pass
+                log.debug('Extract progress callback failed', exc_info=True)
         stderr = ''.join(stderr_chunks)
         stats = parse_paranoia_stderr(stderr, exit_code=code)
         if cancelled():
@@ -268,7 +268,7 @@ def run_paranoia_streaming(
             # An unexpected error (or KeyboardInterrupt) must not orphan a
             # cd-paranoia that still holds the drive, or leak the stderr pipe.
             if proc.poll() is None:
-                _stop_process(proc, grace=0.0)
+                stop_process(proc, grace=0.0)
             if proc.stderr is not None:
                 try:
                     proc.stderr.close()
@@ -278,8 +278,8 @@ def run_paranoia_streaming(
                 unregister_proc(proc)
 
 
-def _stop_process(proc: subprocess.Popen, *, grace: float = 5.0) -> None:
-    """Terminate *proc* (kill if it ignores SIGTERM for *grace* s) and reap it."""
+def stop_process(proc: subprocess.Popen, *, grace: float = 5.0) -> None:
+    """SIGTERM → wait *grace* s → SIGKILL, then reap *proc*."""
     try:
         if grace > 0:
             proc.terminate()

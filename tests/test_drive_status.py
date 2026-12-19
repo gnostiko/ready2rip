@@ -22,7 +22,7 @@ def test_eject_falls_back_to_ioctl_when_cli_fails_with_stderr() -> None:
     failed = MagicMock(returncode=1, stderr='Device or resource busy\n', stdout='')
     with (
         patch('ready2rip.disc.drive_status.shutil.which', return_value='/usr/bin/eject'),
-        patch('ready2rip.disc.drive_status.subprocess.run', return_value=failed),
+        patch('ready2rip.disc.drive_status.run_tool', return_value=failed),
         patch('ready2rip.disc.drive_status.os.open', return_value=7),
         patch('ready2rip.disc.drive_status.os.close'),
         patch('fcntl.ioctl') as ioctl,
@@ -42,7 +42,7 @@ def test_eject_retries_then_succeeds_via_cli() -> None:
     with (
         patch('ready2rip.disc.drive_status.shutil.which', return_value='/usr/bin/eject'),
         patch(
-            'ready2rip.disc.drive_status.subprocess.run',
+            'ready2rip.disc.drive_status.run_tool',
             side_effect=[busy, good],
         ) as run,
         patch('ready2rip.disc.drive_status.os.open', return_value=7),

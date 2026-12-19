@@ -219,13 +219,14 @@ def test_verify_probe_failure_keeps_output_and_explains(tmp_path: Path, monkeypa
     def boom(_path, *, what: str) -> str:
         raise RuntimeError(f'{what} failed: ffmpeg not found')
 
+    monkeypatch.setattr('ready2rip.rip.engine_encode.wav_pcm_md5', lambda _p: 'a' * 32)
     monkeypatch.setattr(eng, '_pcm_md5', boom)
     with pytest.raises(RuntimeError, match='could not verify the FLAC encode'):
         eng._verify_lossless_encode('flac', src, out)
     assert out.is_file()
 
 
-def test_verify_cancel_during_probe_is_not_a_verify_failure(tmp_path: Path, monkeypatch) -> None:
+def test_verify_cancel_during_probe_raises_cancelled(tmp_path: Path, monkeypatch) -> None:
     out = tmp_path / 'x.flac'
     out.write_bytes(b'fLaC' + b'\0' * 200)
     src = tmp_path / 'src.wav'
@@ -237,20 +238,22 @@ def test_verify_cancel_during_probe_is_not_a_verify_failure(tmp_path: Path, monk
         raise RuntimeError('Rip cancelled')
 
     monkeypatch.setattr(eng, '_pcm_md5', boom)
-    eng._verify_lossless_encode('flac', src, out)
-    assert out.is_file()
+    monkeypatch.setattr('ready2rip.rip.engine_encode.wav_pcm_md5', lambda _p: 'a' * 32)
+    with pytest.raises(RuntimeError, match='cancelled'):
+        eng._verify_lossless_encode('flac', src, out)
 
 
-def test_verify_cancel_after_hashes_is_silent(tmp_path: Path, monkeypatch) -> None:
+def test_verify_cancel_after_hashes_raises_cancelled(tmp_path: Path, monkeypatch) -> None:
     out = tmp_path / 'x.flac'
     out.write_bytes(b'fLaC' + b'\0' * 200)
     src = tmp_path / 'src.wav'
     src.write_bytes(b'RIFF' + b'\0' * 200)
     eng = RipEngine()
     monkeypatch.setattr(eng, '_pcm_md5', lambda _p, *, what: 'a' * 32)
+    monkeypatch.setattr('ready2rip.rip.engine_encode.wav_pcm_md5', lambda _p: 'a' * 32)
     eng._cancelled = True
-    eng._verify_lossless_encode('flac', src, out)
-    assert out.is_file()
+    with pytest.raises(RuntimeError, match='cancelled'):
+        eng._verify_lossless_encode('flac', src, out)
 
 
 def test_run_capture_text_closes_stdin(monkeypatch) -> None:

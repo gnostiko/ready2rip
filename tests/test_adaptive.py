@@ -43,7 +43,7 @@ def test_tight_hides_extras_and_lyrics_only() -> None:
     # Title and Artist have no fixed character floor; they ellipsize instead.
     assert 'ARTIST_COLUMN_MIN_CHARS' not in src
     styles = (_SRC / 'window_styles.py').read_text(encoding='utf-8')
-    assert '.ready2rip-track-title,\n.ready2rip-track-artist {{\n    min-width: 40px;' in styles
+    assert '.ready2rip-track-title,\n.ready2rip-track-artist {\n    min-width: 40px;' in styles
 
 
 def test_title_artist_split_is_balanced() -> None:

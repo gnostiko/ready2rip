@@ -3,7 +3,40 @@
 
 from __future__ import annotations
 
-from ready2rip.ui._window_shared import *  # noqa: F403
+from typing import TYPE_CHECKING
+
+from ready2rip.ui._window_shared import (
+    LYRICS_KIND_LABELS,
+    Adw,
+    ArtworkFetcher,
+    ArtworkSourceOptions,
+    ChooseReleaseDialog,
+    FindReleaseDialog,
+    Gio,
+    GLib,
+    Gtk,
+    LookupCancelled,
+    ReleaseSearchClient,
+    SearchError,
+    apply_artwork_to_picture,
+    disc_match_pool,
+    disc_track_lengths_s,
+    enrich_album_from_disc,
+    gap_fill_album,
+    log,
+    lyrics_kind,
+    lyrics_view,
+    make_toast,
+    prefill_text,
+    track_meta_for,
+)
+from ready2rip.ui.async_util import BackgroundDoneSkipped, run_in_background
+
+if TYPE_CHECKING:
+    from ready2rip.artwork.fetch import ArtworkImage
+    from ready2rip.disc.probe import DiscInfo
+    from ready2rip.metadata.models import AlbumMetadata
+    from ready2rip.metadata.release_search import ReleaseCandidate
 
 # NOTE: Composed onto Ready2RipWindow — methods use self and mixin globals.
 
@@ -109,7 +142,7 @@ class MetadataActionsMixin:
         client = ReleaseSearchClient(rich_credits=True)
         self._lookup_client = client
 
-        def worker() -> None:
+        def work():
             pool: list[ReleaseCandidate] = []
             album: AlbumMetadata | None = None
             error: str | None = None
@@ -120,21 +153,25 @@ class MetadataActionsMixin:
                 if len(pool) == 1:
                     album = self._load_candidate(client, pool[0], ids, n)
             except LookupCancelled:
-                return
+                raise BackgroundDoneSkipped from None
             except SearchError as exc:
                 error = str(exc)
                 offline = exc.offline
             except Exception as exc:
                 log.exception('Disc lookup failed')
                 error = str(exc)
+            return pool, album, error, offline
 
-            def done() -> bool:
-                self._on_lookup_finished(generation, pool, album, error, offline=offline)
-                return GLib.SOURCE_REMOVE
+        def on_done(result) -> None:
+            pool, album, error, offline = result
+            self._on_lookup_finished(generation, pool, album, error, offline=offline)
 
-            GLib.idle_add(done)
-
-        threading.Thread(target=worker, daemon=True, name='ready2rip-disc-lookup').start()
+        run_in_background(
+            work,
+            on_done,
+            name='ready2rip-disc-lookup',
+            is_current=lambda: generation == self._lookup_generation,
+        )
 
     @staticmethod
     def _load_candidate(client, cand: ReleaseCandidate, ids, disc_track_count: int):
@@ -242,36 +279,38 @@ class MetadataActionsMixin:
         client = ReleaseSearchClient(rich_credits=True)
         self._lookup_client = client
 
-        def worker() -> None:
+        def work():
             album: AlbumMetadata | None = None
             error: str | None = None
             try:
                 album = self._load_candidate(client, cand, ids, n)
             except LookupCancelled:
-                return
+                raise BackgroundDoneSkipped from None
             except SearchError as exc:
                 error = str(exc)
             except Exception as exc:
                 log.exception('Loading the chosen release failed')
                 error = str(exc)
+            return album, error
 
-            def done() -> bool:
-                if generation != self._lookup_generation:
-                    return GLib.SOURCE_REMOVE
-                self._looking_up = False
-                self._lookup_client = None
-                self._dismiss_lookup_toast()
-                self._set_lookup_controls_sensitive(self._disc is not None and not self._ripping)
-                if album is None:
-                    self._toast(f'Lookup failed: {error or "release not found"}', timeout=6)
-                    self._start_disc_meta_enrich(force_ui=True)
-                else:
-                    self._apply_picked_album(album)
-                return GLib.SOURCE_REMOVE
+        def on_done(result) -> None:
+            album, error = result
+            self._looking_up = False
+            self._lookup_client = None
+            self._dismiss_lookup_toast()
+            self._set_lookup_controls_sensitive(self._disc is not None and not self._ripping)
+            if album is None:
+                self._toast(f'Lookup failed: {error or "release not found"}', timeout=6)
+                self._start_disc_meta_enrich(force_ui=True)
+            else:
+                self._apply_picked_album(album)
 
-            GLib.idle_add(done)
-
-        threading.Thread(target=worker, daemon=True, name='ready2rip-load-release').start()
+        run_in_background(
+            work,
+            on_done,
+            name='ready2rip-load-release',
+            is_current=lambda: generation == self._lookup_generation,
+        )
 
     def _apply_picked_album(self, album: AlbumMetadata) -> None:
         disc_tracks = self._disc.track_count if self._disc is not None else 0
@@ -363,44 +402,44 @@ class MetadataActionsMixin:
         track_numbers = [t.number for t in disc.tracks]
         album_snapshot = self._album
 
-        def worker() -> None:
+        def work():
             try:
-                enriched = enrich_album_from_disc(
+                return enrich_album_from_disc(
                     album_snapshot,
                     device=device,
                     track_numbers=track_numbers,
                 )
             except Exception:
                 log.debug('Disc metadata enrich failed', exc_info=True)
-                enriched = None
+                return None
 
-            def done() -> bool:
-                if self._disc is not disc:
-                    return GLib.SOURCE_REMOVE
-                if enriched is None:
-                    return GLib.SOURCE_REMOVE
-                current = self._album
-                if current is None or current is album_snapshot:
-                    self._album = enriched
-                else:
-                    # Online lookup won the race — copy only empty gaps.
-                    merged = gap_fill_album(current, enriched)
-                    if merged is current:
-                        return GLib.SOURCE_REMOVE
-                    self._album = merged
-                self._fill_album_edit_fields(self._album)
-                self._update_album_header(self._disc, self._album)
-                if self._track_checks:
-                    self._refresh_track_fields_from_album()
-                self._save_metadata_cache()
-                src = (self._album.source if self._album else '') or ''
-                if (force_ui or toast_if_cdtext) and src.startswith('cd-text'):
-                    self._toast(self._format_metadata_origin(src))
-                return GLib.SOURCE_REMOVE
+        def on_done(enriched) -> None:
+            if self._disc is not disc or enriched is None:
+                return
+            current = self._album
+            if current is None or current is album_snapshot:
+                self._album = enriched
+            else:
+                # Online lookup won the race — copy only empty gaps.
+                merged = gap_fill_album(current, enriched)
+                if merged is current:
+                    return
+                self._album = merged
+            self._fill_album_edit_fields(self._album)
+            self._update_album_header(self._disc, self._album)
+            if self._track_checks:
+                self._refresh_track_fields_from_album()
+            self._save_metadata_cache()
+            src = (self._album.source if self._album else '') or ''
+            if (force_ui or toast_if_cdtext) and src.startswith('cd-text'):
+                self._toast(self._format_metadata_origin(src))
 
-            GLib.idle_add(done)
-
-        threading.Thread(target=worker, daemon=True, name='ready2rip-cdmeta').start()
+        run_in_background(
+            work,
+            on_done,
+            name='ready2rip-cdmeta',
+            is_current=lambda: self._disc is disc,
+        )
 
     def _apply_album(self, album: AlbumMetadata, *, announce: bool = True) -> None:
         # Keep disc track count aligned if lookup omitted some.
@@ -465,7 +504,7 @@ class MetadataActionsMixin:
 
             GLib.idle_add(on_main)
 
-        def worker() -> None:
+        def work():
             from ready2rip.metadata.lyrics import LrclibClient
 
             count = 0
@@ -474,14 +513,18 @@ class MetadataActionsMixin:
                 count = LrclibClient().fetch_album(album, disc, only_missing=True, on_track=checked)
             except Exception as exc:
                 error = str(exc)
+            return count, error
 
-            def done() -> bool:
-                self._on_lyrics_finished(generation, album, count, error)
-                return GLib.SOURCE_REMOVE
+        def on_done(result) -> None:
+            count, error = result
+            self._on_lyrics_finished(generation, album, count, error)
 
-            GLib.idle_add(done)
-
-        threading.Thread(target=worker, daemon=True, name='ready2rip-lyrics').start()
+        run_in_background(
+            work,
+            on_done,
+            name='ready2rip-lyrics',
+            is_current=lambda: generation == self._lyrics_generation,
+        )
 
     def _on_lyrics_finished(
         self,
@@ -629,21 +672,25 @@ class MetadataActionsMixin:
         self._art_generation += 1
         generation = self._art_generation
 
-        def worker() -> None:
+        def work():
             try:
                 image = ArtworkFetcher().fetch_best(album, sources=sources)
                 error = None
             except Exception as exc:
                 image = None
                 error = str(exc)
+            return image, error
 
-            def done() -> bool:
-                self._on_artwork_finished(generation, image, error)
-                return GLib.SOURCE_REMOVE
+        def on_done(result) -> None:
+            image, error = result
+            self._on_artwork_finished(generation, image, error)
 
-            GLib.idle_add(done)
-
-        threading.Thread(target=worker, daemon=True).start()
+        run_in_background(
+            work,
+            on_done,
+            name='ready2rip-artwork',
+            is_current=lambda: generation == self._art_generation,
+        )
 
     def _on_artwork_finished(
         self,
@@ -692,11 +739,21 @@ class MetadataActionsMixin:
         size = getattr(self, '_cover_display_size', self._COVER_SIZE)
         self._apply_cover_display_size(size)
 
-        if not apply_artwork_to_picture(self.cover_picture, image, edge=size):
+        generation = self._art_generation
+        if not apply_artwork_to_picture(
+            self.cover_picture,
+            image,
+            edge=size,
+            is_current=lambda: (
+                self._artwork is image
+                and self._art_generation == generation
+                and getattr(self, '_cover_display_size', None) == size
+            ),
+            on_applied=self._sync_cover_widgets_to_paintable,
+        ):
             self._show_placeholder_cover()
             self._sync_cover_action_sensitivity()
             return
-        self._sync_cover_widgets_to_paintable()
 
         self.cover_placeholder.set_visible(False)
         self._set_cover_frame_empty(False)

@@ -28,7 +28,8 @@ from ready2rip.rip.paranoia_cmd import (
     build_paranoia_argv,
     want_force_overread,
 )
-from ready2rip.util import find_cdparanoia, subprocess_env_for
+from ready2rip.settings import sync_gsettings
+from ready2rip.util import find_cdparanoia, run_tool
 
 log = logging.getLogger(__name__)
 
@@ -216,14 +217,7 @@ def calibrate_drive_offset(
                     quiet=True,
                 )
                 cal_cmd.extend([str(track.number), str(wav_path)])
-                subprocess.run(
-                    cal_cmd,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=extract_timeout,
-                    env=subprocess_env_for(cal_cmd),
-                )
+                run_tool(cal_cmd, check=True, timeout=extract_timeout)
             except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 extract_failures += 1
                 log.warning('Calibration extract track %s failed: %s', track.number, exc)
@@ -578,14 +572,7 @@ def _scan_with_native(
             *target_args,
         ]
         try:
-            completed = subprocess.run(
-                cmd,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=max(5, timeout),
-                env=subprocess_env_for(cmd),
-            )
+            completed = run_tool(cmd, timeout=max(5, timeout))
         except (OSError, subprocess.TimeoutExpired) as exc:
             log.warning('Native offset scan failed: %s', exc)
             return None
@@ -746,14 +733,7 @@ def _confirm_offset_secure(
         return False
     cmd.extend([span, str(wav_path)])
     try:
-        subprocess.run(
-            cmd,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=max(12, int(timeout)),
-            env=subprocess_env_for(cmd),
-        )
+        run_tool(cmd, check=True, timeout=max(12, int(timeout)))
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         log.warning('Secure offset confirm extract failed: %s', exc)
         return False
@@ -817,14 +797,7 @@ def _ensure_native_helper() -> Path | None:
 
     try:
         cc_cmd = [cc, '-O3', '-o', str(binary), str(src)]
-        subprocess.run(
-            cc_cmd,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env=subprocess_env_for(cc_cmd),
-        )
+        run_tool(cc_cmd, check=True, timeout=60)
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         log.warning('Could not build ar_offset_scan: %s', exc)
         return None
@@ -882,12 +855,7 @@ def persist_drive_overread(
         drive_overread_probed=True,
         drive_overread_device=device,
     )
-    try:
-        from gi.repository import Gio
-
-        Gio.Settings.sync()
-    except Exception:
-        pass
+    sync_gsettings()
     log.info(
         'Saved drive overread for %s: lead_in=%s lead_out=%s',
         device,
@@ -915,12 +883,7 @@ def save_calibration(
         device=device,
     )
 
-    try:
-        from gi.repository import Gio
-
-        Gio.Settings.sync()
-    except Exception:
-        pass
+    sync_gsettings()
 
     log.info('Saved drive calibration for %s: offset=%s', device, offset)
     probe_and_persist_overread(store, device=device, leadout_lba=leadout_lba)

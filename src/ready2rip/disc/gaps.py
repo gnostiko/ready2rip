@@ -18,7 +18,7 @@ from ready2rip.disc.probe import (
     TrackInfo,
     apply_track1_toc_pregap,
 )
-from ready2rip.util import subprocess_env_for
+from ready2rip.util import run_tool
 
 log = logging.getLogger(__name__)
 
@@ -136,15 +136,7 @@ def _pregaps_from_cdrdao(device: str) -> list[ParsedGap] | None:
         with tempfile.TemporaryDirectory(prefix='ready2rip-toc-') as tmp:
             toc_path = Path(tmp) / 'disc.toc'
             cdrdao_cmd = [binary, 'read-toc', '--device', device, str(toc_path)]
-            completed = subprocess.run(
-                cdrdao_cmd,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                start_new_session=True,
-                env=subprocess_env_for(cdrdao_cmd),
-            )
+            completed = run_tool(cdrdao_cmd, timeout=120, start_new_session=True)
             if not toc_path.is_file():
                 log.debug(
                     'cdrdao read-toc produced no file (rc=%s): %s',

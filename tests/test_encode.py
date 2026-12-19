@@ -167,11 +167,12 @@ def test_aac_retired_cbr160_rounds_up_to_192() -> None:
 
 def test_aac_vbr_q_uses_legacy_scale_before_nmr(monkeypatch) -> None:
     monkeypatch.setattr(encode_mod, 'native_aac_uses_nmr_vbr', lambda: False)
+    # Modes 1/2/4 are mapped away (same as normalize_aac_quality); only 3 and 5 remain.
     assert [aac_vbr_qscale(n, nmr=False) for n in range(1, 6)] == [
-        '0.5',
-        '0.9',
         '1.3',
-        '1.7',
+        '1.3',
+        '1.3',
+        '2.0',
         '2.0',
     ]
     cmd = aac_encode_argv(WAV, Path('out.m4a'), 'vbr3')
@@ -180,13 +181,13 @@ def test_aac_vbr_q_uses_legacy_scale_before_nmr(monkeypatch) -> None:
 
 
 def test_aac_vbr_q_uses_nmr_scale_on_ffmpeg_91(monkeypatch) -> None:
-    """FFmpeg 9.1 NMR VBR: q=1 ≈ 128 kbps stereo; q above ~6 is the ceiling."""
+    """FFmpeg 9.1 NMR VBR: panel vbr3/vbr5 map onto the useful q range."""
     monkeypatch.setattr(encode_mod, 'native_aac_uses_nmr_vbr', lambda: True)
     assert [aac_vbr_qscale(n, nmr=True) for n in range(1, 6)] == [
-        '1.0',
-        '2.0',
         '3.0',
-        '4.0',
+        '3.0',
+        '3.0',
+        '6.0',
         '6.0',
     ]
     cmd = aac_encode_argv(WAV, Path('out.m4a'), 'vbr5')
@@ -205,7 +206,7 @@ def test_nmr_vbr_is_detected_from_encoder_help(monkeypatch) -> None:
         help_text = '  -aac_coder  (default nmr)\n  -aac_rc  Rate-control mode (NMR coder)\n'
         return _Proc(help_text if (cmd and cmd[-1] == 'encoder=aac') else '')
 
-    monkeypatch.setattr(encode_mod.subprocess, 'run', fake_run)
+    monkeypatch.setattr(encode_mod, 'run_tool', fake_run)
     native_aac_uses_nmr_vbr.cache_clear()
     assert native_aac_uses_nmr_vbr() is True
     native_aac_uses_nmr_vbr.cache_clear()
@@ -213,7 +214,7 @@ def test_nmr_vbr_is_detected_from_encoder_help(monkeypatch) -> None:
     def fake_old(cmd, **_kw):
         return _Proc('  -aac_coder  (default twoloop)\n')
 
-    monkeypatch.setattr(encode_mod.subprocess, 'run', fake_old)
+    monkeypatch.setattr(encode_mod, 'run_tool', fake_old)
     assert native_aac_uses_nmr_vbr() is False
     native_aac_uses_nmr_vbr.cache_clear()
 
@@ -337,7 +338,7 @@ def _fake_encoders(monkeypatch, text: str | None, *, which: str | None = '/usr/b
         calls.append(cmd)
         return _Proc(text or '')
 
-    monkeypatch.setattr(encode_mod.subprocess, 'run', fake_run)
+    monkeypatch.setattr(encode_mod, 'run_tool', fake_run)
     ffmpeg_encoders.cache_clear()
     native_aac_uses_nmr_vbr.cache_clear()
     return calls

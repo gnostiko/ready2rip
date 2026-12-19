@@ -23,8 +23,8 @@
     <name>gnostiko</name>
   </developer>
   <branding>
-    <color type="primary" scheme_preference="light">#ffbe6f</color>
-    <color type="primary" scheme_preference="dark">#c64600</color>
+    <color type="primary" scheme_preference="light">#D3D5D9</color>
+    <color type="primary" scheme_preference="dark">#25272B</color>
   </branding>
   <provides>
     <id>org.ready2rip.Ready2Rip</id>
@@ -34,25 +34,41 @@
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/main.png</image>
       <caption>Main window of the app</caption>
     </screenshot>
+    <screenshot environment="gnome:dark">
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/main-dark.png</image>
+      <caption>Main window of the app, dark style</caption>
+    </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/track-details.png</image>
       <caption>View extensive track metadata</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/choose-release.png</image>
-      <caption>Choose which release your CD is</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/preferences-ripping.png</image>
       <caption>Ripping preferences</caption>
     </screenshot>
     <screenshot>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/preferences-output.png</image>
+      <caption>Output preferences</caption>
+    </screenshot>
+    <screenshot environment="gnome:dark">
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/main-narrow.png</image>
       <caption>Main window, narrow</caption>
     </screenshot>
   </screenshots>
   <releases>
-    <release version="@APPLICATION_VERSION@" date="2026-12-13">
+    <release version="@APPLICATION_VERSION@" date="2026-12-18">
+      <description>
+        <ul>
+          <li>Better rip cancellation handling</li>
+          <li>Track gain is now calculated while ripping</li>
+          <li>Clearer rip finished status and added desktop notifications when rip is completed</li>
+          <li>Added lossless verification to AIFF files</li>
+          <li>Renamed the output format labels</li>
+          <li>Misc bug fixes and UI tweaks</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.6.3" date="2026-12-13">
       <description>
         <p>Updated icon, added more screenshots for Flathub, updated summary and updated progress bar to pull GNOME theme color.</p>
       </description>

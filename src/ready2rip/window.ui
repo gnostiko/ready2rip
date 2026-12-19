@@ -5,11 +5,9 @@
   <template class="Ready2RipWindow" parent="AdwApplicationWindow">
     <property name="title">Ready2Rip</property>
     <property name="icon-name">io.github.gnostiko.ready2rip</property>
-    <property name="default-width">900</property>
-    <property name="default-height">640</property>
+    <property name="default-width">920</property>
+    <property name="default-height">720</property>
     <child>
-      <object class="GtkOverlay" id="window_overlay">
-        <child>
           <object class="AdwToolbarView" id="toolbar_view">
         <!-- Hide bottom bar until the rip panel opens (avoids a hairline separator). -->
         <property name="reveal-bottom-bars">false</property>
@@ -218,6 +216,7 @@
                                                                         <property name="xalign">0.5</property>
                                                                         <style>
                                                                           <class name="caption"/>
+                                                                          <class name="osd"/>
                                                                           <class name="ready2rip-cover-bubble"/>
                                                                         </style>
                                                                       </object>
@@ -229,6 +228,7 @@
                                                                         <property name="xalign">0.5</property>
                                                                         <style>
                                                                           <class name="caption"/>
+                                                                          <class name="osd"/>
                                                                           <class name="ready2rip-cover-bubble"/>
                                                                         </style>
                                                                       </object>
@@ -240,6 +240,7 @@
                                                                         <property name="xalign">0.5</property>
                                                                         <style>
                                                                           <class name="caption"/>
+                                                                          <class name="osd"/>
                                                                           <class name="ready2rip-cover-bubble"/>
                                                                         </style>
                                                                       </object>
@@ -300,7 +301,6 @@
                                         <!-- Additional Release Tags: collapsed ExpanderRow, built in code. -->
                                         <child>
                                           <object class="AdwPreferencesGroup" id="release_details_group">
-                                            <property name="margin-top">12</property>
                                             <property name="halign">fill</property>
                                             <property name="hexpand">true</property>
                                           </object>
@@ -382,7 +382,7 @@
                     <property name="selectable">false</property>
                     <style>
                       <class name="caption"/>
-                      <class name="dim-label"/>
+                      <class name="dimmed"/>
                     </style>
                   </object>
                 </child>
@@ -391,18 +391,6 @@
           </object>
         </child>
           </object>
-        </child>
-        <child type="overlay">
-          <object class="GtkBox" id="flash_veil">
-            <property name="hexpand">true</property>
-            <property name="vexpand">true</property>
-            <property name="can-target">false</property>
-            <style>
-              <class name="ready2rip-flash-veil"/>
-            </style>
-          </object>
-        </child>
-      </object>
     </child>
   </template>
 </interface>

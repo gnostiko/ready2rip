@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
 from pathlib import Path
 
 import gi
@@ -21,6 +20,7 @@ from ready2rip.artwork.fetch import (
     apply_artwork_to_picture,
     blank_cover_texture,
     rescale_cover_paintable,
+    widget_scale_factor,
 )
 from ready2rip.disc.discid_util import DiscIdentifiers
 from ready2rip.disc.drive_status import (
@@ -36,38 +36,8 @@ from ready2rip.paths import (
     track_meta_for,
 )
 from ready2rip.rip.engine import RipEngine, RipProgress
-from ready2rip.settings import (
-    AAC_QUALITIES,
-    ALSO_ENCODERS,
-    ALSO_FOLDER_LAYOUTS,
-    ARTWORK_SIZES,
-    DEFAULT_AAC_QUALITY,
-    DEFAULT_ARTWORK_MAX_SIZE,
-    DEFAULT_MP3_QUALITY,
-    DEFAULT_OPUS_BITRATE,
-    DEFAULT_VORBIS_QUALITY,
-    ENCODERS,
-    FLAC_LEVELS,
-    MP3_QUALITIES,
-    OPUS_BITRATES,
-    VORBIS_QUALITIES,
-    WAVPACK_LEVELS,
-    SettingsStore,
-    also_encode_directory_subtitle,
-    default_output_directory,
-    display_output_directory,
-    normalize_aac_quality,
-    normalize_also_encode_format,
-    normalize_flac_compression,
-    normalize_mp3_quality,
-    normalize_opus_bitrate,
-    normalize_vorbis_quality,
-    normalize_wavpack_level,
-    opus_bitrate_label,
-    quality_row_title,
-    with_default_marker,
-)
-from ready2rip.tags.artists import ARTIST_STYLES, normalize_artists
+from ready2rip.settings import SettingsStore
+from ready2rip.tags.artists import normalize_artists
 from ready2rip.ui.adaptive import (
     COMPACT_CONDITION,
     LAYOUT_NARROW,
@@ -75,6 +45,7 @@ from ready2rip.ui.adaptive import (
     NARROW_CONDITION,
     TIGHT_CONDITION,
 )
+from ready2rip.ui.async_util import run_in_background
 from ready2rip.ui.cover_layout import (
     cover_edge,
     cover_frame_halign,
@@ -83,18 +54,17 @@ from ready2rip.ui.cover_layout import (
     matched_cover_edge,
 )
 from ready2rip.ui.cover_menu import cover_menu_model
+from ready2rip.ui.prefs_controller import PreferencesController
 from ready2rip.ui.toasts import make_toast
 from ready2rip.ui.window_drive import DriveMonitorMixin
 from ready2rip.ui.window_metadata import MetadataActionsMixin
 from ready2rip.ui.window_rip import RipActionsMixin
-from ready2rip.util import normalize_release_date, parse_disc_field, validate_device_path
+from ready2rip.util import normalize_release_date, parse_disc_field
 from ready2rip.window_styles import install_window_styles
 
 log = logging.getLogger(__name__)
 
 _WINDOW_UI = str(Path(__file__).with_name('window.ui'))
-
-# Settings header switcher → bottom bar below this dialog width.
 
 _ADW_TEMPLATE_TYPES = (
     'ApplicationWindow',
@@ -142,7 +112,6 @@ class Ready2RipWindow(
     __gtype_name__ = 'Ready2RipWindow'
 
     toast_overlay = Gtk.Template.Child()
-    flash_veil = Gtk.Template.Child()
     toolbar_view = Gtk.Template.Child()
     window_title = Gtk.Template.Child()
     menu_button = Gtk.Template.Child()
@@ -208,8 +177,6 @@ class Ready2RipWindow(
         self._track_edit_button: Gtk.Button | None = None
         self._track_select_all: Gtk.CheckButton | None = None
         self._syncing_select_all = False
-        # Last lossy-encode custom root (cleared from the entry when leaving Custom).
-        self._custom_also_directory = ''
         self._track_lead_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._track_extras_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self._track_status_size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
@@ -262,6 +229,11 @@ class Ready2RipWindow(
         self._meta_cache = MetadataCache()
         self._cache_save_id: int | None = None
         self._progress_hide_id: int | None = None
+        self._bottom_bar_hide_id: int | None = None
+        self._banner_release_id: int | None = None
+        self._banner_reset_id: int | None = None
+        self._auto_eject_id: int | None = None
+        self._auto_rip_id: int | None = None
         self._drive_status: DriveStatus | None = None
         self._last_tray_state: DriveTrayState | None = None
         # Disc identity last auto-ripped / loaded (avoid re-ripping same media).
@@ -284,10 +256,11 @@ class Ready2RipWindow(
         self._banner_tick_id: int | None = None
         self._banner_last_us = 0
         self._banner_hold = False
-        self._flash_id: int | None = None
         self._cover_fit_id: int | None = None
         self._cover_settle_id: int | None = None
         self._cover_crisp_size: int | None = None
+        self._cover_edge_cache_key: tuple | None = None
+        self._cover_edge_cached: int | None = None
         self._art_stacked = False
         self.store = store if store is not None else SettingsStore()
         self._device = self.store.get().device
@@ -307,24 +280,14 @@ class Ready2RipWindow(
         self.artwork_group = Adw.PreferencesGroup(title='Artwork')
         self.lyrics_group = Adw.PreferencesGroup(title='Lyrics')
         self.tags_group = Adw.PreferencesGroup(title='Tags')
-        self._flac_levels = [level for level, _label in FLAC_LEVELS]
-        self._wavpack_levels = [level for level, _label in WAVPACK_LEVELS]
-        self._mp3_qualities = [qid for qid, _label in MP3_QUALITIES]
-        self._aac_qualities = [qid for qid, _label in AAC_QUALITIES]
-        self._opus_values = list(OPUS_BITRATES)
-        self._vorbis_qualities = [qid for qid, _label in VORBIS_QUALITIES]
-        self._also_formats = [fid for fid, _label in ALSO_ENCODERS]
-        self._also_folders = [fid for fid, _label in ALSO_FOLDER_LAYOUTS]
-        self._quality_kind: str | None = None
-        self._also_quality_kind: str | None = None
+        self.prefs = PreferencesController(self)
 
         self._setup_window_actions()
         self._setup_header_icons()
         self._setup_settings_dialog()
         self._setup_cover_widget()
         self._setup_progress_styles()
-        self._build_options_rows()
-        self._build_metadata_rows()
+        self.prefs.build()
         self._build_album_edit_rows()
         self._build_release_details()
         # Title the Tracks group early so the disc page is ready before a disc loads.
@@ -335,14 +298,104 @@ class Ready2RipWindow(
         # Defer probe + drive panel until the window is shown.
         # Set the final startup status text now so the first frame matches
         # _deferred_startup (avoids a title/description length jump).
-        device = self.store.get().device or self._device or '/dev/sr0'
-        self.status_page.set_title('Looking for a disc')
+        device = self._current_device()
+        self.status_page.set_title('Looking for a Disc')
         self.status_page.set_description(f'Looking for an audio CD on {device}…')
+        self.connect('notify::is-active', self._on_is_active_changed)
         GLib.idle_add(self._deferred_startup)
+
+    def _current_device(self) -> str:
+        """Configured optical device (settings → last used → ``/dev/sr0``)."""
+        return self.store.get().device or self._device or '/dev/sr0'
+
+    @property
+    def current_device(self) -> str:
+        """Configured optical device path for Preferences and probes."""
+        return self._current_device()
+
+    def set_device(self, device: str) -> None:
+        """Remember the last-used optical device path."""
+        self._device = device
+
+    @property
+    def artwork(self):
+        """Current cover image, if any."""
+        return self._artwork
+
+    @property
+    def artwork_embed(self):
+        """Lossy/portable embed cover, if prepared."""
+        return self._artwork_embed
+
+    @property
+    def artwork_embed_lossless(self):
+        """Lossless/archive embed cover, if prepared."""
+        return self._artwork_embed_lossless
+
+    def toast(self, title: str, timeout: int = 3) -> None:
+        """Show a transient bottom toast."""
+        self._toast(title, timeout=timeout)
+
+    def sync_copy_image_ui(self) -> None:
+        """Dim track selection and Portable Copy when Copy Image is on."""
+        self._sync_copy_image_ui()
+
+    def refresh_disc(self, *, from_monitor: bool = False) -> None:
+        """Kick off a background disc probe."""
+        self._refresh_disc(from_monitor=from_monitor)
+
+    def update_overread_row(self) -> None:
+        """Refresh Drive → Overread from stored probe + sample offset."""
+        self._update_overread_row()
+
+    def schedule_overread_probe(self) -> None:
+        """Background MMC overread probe after offset save."""
+        self._schedule_overread_probe()
+
+    def refresh_lyrics_indicators(self) -> None:
+        """Show lyrics buttons only on tracks that have lyrics."""
+        self._refresh_lyrics_indicators()
+
+    def clear_auto_rip_pending(self) -> None:
+        """Drop a queued auto-rip after the user turns Auto-rip off."""
+        self._auto_rip_pending = False
+
+    def maybe_refetch_artwork(self) -> None:
+        """Re-query covers when artwork sources change."""
+        self._maybe_refetch_artwork()
+
+    def prepare_embed_artwork(self) -> None:
+        """Resize the current cover for embed preview sizes."""
+        self._prepare_embed_artwork()
+
+    def update_cover_size_label(self) -> None:
+        """Refresh the cover size labels under the artwork frame."""
+        self._update_cover_size_label()
+
+    def rebuild_tracks_preserving_selection(self) -> None:
+        """Rebuild track rows after tag-detail changes, keeping check state."""
+        if self._disc is None:
+            return
+        selected = {num: check.get_active() for num, check in self._track_checks.items()}
+        self._rebuild_track_list(self._disc)
+        for num, was in selected.items():
+            if num in self._track_checks:
+                self._track_checks[num].set_active(was)
+
+    def start_lyrics_fetch_if_ready(self) -> None:
+        """Fetch lyrics when an album with useful metadata is loaded."""
+        album = self._album
+        if album is not None and self._meta_cache.has_useful_metadata(album):
+            self._start_lyrics_fetch(album)
+
+    def start_artwork_fetch_if_missing(self) -> None:
+        """Fetch artwork when an album is loaded and no cover is present."""
+        if self._album is not None and self._artwork is None:
+            self._start_artwork_fetch(self._album)
 
     def _deferred_startup(self) -> bool:
         """Run after the first UI frame so the window appears immediately."""
-        device = self.store.get().device or self._device or '/dev/sr0'
+        device = self._current_device()
         self._device = device
         # Album EntryRows must not open in edit mode on launch.
         self._clear_window_focus()
@@ -395,9 +448,6 @@ class Ready2RipWindow(
             menu.unparent()
         if self._ripping and self._rip_engine is not None:
             self._rip_engine.cancel()
-        if self._flash_id is not None:
-            GLib.source_remove(self._flash_id)
-            self._flash_id = None
         if self._banner_tick_id is not None:
             self.remove_tick_callback(self._banner_tick_id)
             self._banner_tick_id = None
@@ -679,29 +729,39 @@ class Ready2RipWindow(
         """Square cover edge (public GTK API only).
 
         Wide: the cover matches the Album list, whose natural height (stock
-        Adwaita rows) is the floor; extra room grows the cover and the rows share
-        it evenly, so the card and the boxed list have the same top and bottom.
-        Stacked: from the content width and visible height as before.
+        Adwaita rows) is the floor; extra width room may grow the cover and the
+        rows share it evenly. Height is ignored so bottom-edge resize does not
+        shift Artwork / Album. Stacked: from content width only.
         """
         content_w = self.content_box.get_width()
         if content_w <= 0:
             default_w, _h = self.get_default_size()
             content_w = max(0, min(self.get_width() or default_w, 920) - 24)
-        win_h = self.get_height() or self.get_default_size()[1]
-        header_h = self.header_bar.get_height() or 47
-        visible_h = max(0, win_h - header_h)
+        stacked = self._art_stacked
         rows = self._visible_album_rows()
+        row_sig = tuple(
+            (id(row), row.get_visible()) for row in getattr(self, '_album_field_rows', [])
+        )
+        cache_key = (content_w, stacked, row_sig)
+        if cache_key == self._cover_edge_cache_key and self._cover_edge_cached is not None:
+            return self._cover_edge_cached
+
         for row in rows:
             row.set_size_request(-1, -1)
-        if self._art_stacked or not rows:
-            return cover_edge(content_w, visible_h, stacked=self._art_stacked)
-        bases = [max(0, row.measure(Gtk.Orientation.VERTICAL, -1)[1]) for row in rows]
-        listbox = rows[0].get_parent()
-        list_h = listbox.measure(Gtk.Orientation.VERTICAL, -1)[1] if listbox else sum(bases)
-        edge = matched_cover_edge(list_h, content_w, visible_h)
-        for row, height in zip(rows, distribute_extra_height(bases, edge - list_h), strict=True):
-            if height != row.measure(Gtk.Orientation.VERTICAL, -1)[1]:
-                row.set_size_request(-1, height)
+        if stacked or not rows:
+            edge = cover_edge(content_w, 0, stacked=stacked)
+        else:
+            bases = [max(0, row.measure(Gtk.Orientation.VERTICAL, -1)[1]) for row in rows]
+            listbox = rows[0].get_parent()
+            list_h = listbox.measure(Gtk.Orientation.VERTICAL, -1)[1] if listbox else sum(bases)
+            edge = matched_cover_edge(list_h, content_w, 0)
+            for row, height in zip(
+                rows, distribute_extra_height(bases, edge - list_h), strict=True
+            ):
+                if height != row.measure(Gtk.Orientation.VERTICAL, -1)[1]:
+                    row.set_size_request(-1, height)
+        self._cover_edge_cache_key = cache_key
+        self._cover_edge_cached = edge
         return edge
 
     def _visible_album_rows(self) -> list[Gtk.Widget]:
@@ -724,8 +784,19 @@ class Ready2RipWindow(
             self._cover_crisp_size = None
             return
         if self._artwork is not None:
-            apply_artwork_to_picture(self.cover_picture, self._artwork, edge=size)
-            self._sync_cover_widgets_to_paintable()
+            art = self._artwork
+            generation = self._art_generation
+            apply_artwork_to_picture(
+                self.cover_picture,
+                art,
+                edge=size,
+                is_current=lambda: (
+                    self._artwork is art
+                    and self._art_generation == generation
+                    and getattr(self, '_cover_display_size', None) == size
+                ),
+                on_applied=self._sync_cover_widgets_to_paintable,
+            )
         else:
             self._apply_blank_cover_paintable(size)
         self._cover_crisp_size = size
@@ -735,6 +806,7 @@ class Ready2RipWindow(
         try:
             width, height, maximized = self.store.load_window_state()
         except Exception:
+            log.debug('Could not restore window state', exc_info=True)
             return
         if width > 0 and height > 0:
             self.set_default_size(max(width, self._MIN_WIDTH), max(height, self._MIN_HEIGHT))
@@ -784,6 +856,7 @@ class Ready2RipWindow(
             width = max(1, int(paintable.get_intrinsic_width()))
             height = max(1, int(paintable.get_intrinsic_height()))
         except Exception:
+            log.debug('Could not read cover paintable size', exc_info=True)
             return
         for widget in (self.cover_overlay, self.cover_picture, self.cover_frame):
             widget.set_size_request(width, height)
@@ -805,11 +878,7 @@ class Ready2RipWindow(
 
     def _apply_blank_cover_paintable(self, size: int) -> None:
         """Hold the cover slot open at *size* when no artwork is loaded."""
-        scale = 1
-        try:
-            scale = max(1, int(self.get_scale_factor()))
-        except Exception:
-            pass
+        scale = widget_scale_factor(self)
         texture = blank_cover_texture(size, scale=scale)
         if texture is not None:
             self.cover_picture.set_paintable(texture)
@@ -818,11 +887,15 @@ class Ready2RipWindow(
     def _setup_progress_styles(self) -> None:
         """Install cover / track / progress CSS and wire the rip progress bar."""
         install_window_styles(self.get_display())
-        self.flash_veil.set_halign(Gtk.Align.FILL)
-        self.flash_veil.set_valign(Gtk.Align.FILL)
-        self.flash_veil.set_hexpand(True)
-        self.flash_veil.set_vexpand(True)
         self._apply_banner_fill()
+
+    def _on_is_active_changed(self, *_args) -> None:
+        """Drop a stale rip-finished notification when the user focuses the app."""
+        if not self.is_active():
+            return
+        app = self.get_application()
+        if app is not None:
+            app.withdraw_notification('rip-finished')
 
     def _setup_cover_menu(self) -> None:
         """Edit Cover menu: osd corner button plus right-click / long-press.
@@ -950,9 +1023,9 @@ class Ready2RipWindow(
 
         if settings.embed_artwork and self._artwork_embed is not None:
             emb = self._artwork_embed
-            self.cover_embed_lossy_label.set_text(f'Additional Format {emb.width}×{emb.height}')
+            self.cover_embed_lossy_label.set_text(f'Portable {emb.width}×{emb.height}')
             self.cover_embed_lossy_label.set_tooltip_text(
-                'Cover size embedded in the Additional Format'
+                'Cover size embedded in the Portable Copy'
             )
             self.cover_embed_lossy_label.set_visible(True)
         else:
@@ -961,9 +1034,9 @@ class Ready2RipWindow(
 
         if settings.embed_artwork_lossless and self._artwork_embed_lossless is not None:
             emb_l = self._artwork_embed_lossless
-            self.cover_embed_lossless_label.set_text(f'Main Format {emb_l.width}×{emb_l.height}')
+            self.cover_embed_lossless_label.set_text(f'Archive {emb_l.width}×{emb_l.height}')
             self.cover_embed_lossless_label.set_tooltip_text(
-                'Cover size embedded in the Main Format'
+                'Cover size embedded in the Archive Format'
             )
             self.cover_embed_lossless_label.set_visible(True)
         else:
@@ -972,174 +1045,6 @@ class Ready2RipWindow(
 
     # —— Settings groups (Preferences dialog) ——
 
-    def _build_calibration_row(self) -> None:
-        """Detect row on Ripping › Device; Sample offset nests inside the expander."""
-        settings = self.store.get()
-        self._setup_row = Adw.ExpanderRow(title='Detect Sample Offset')
-        self._setup_row.set_tooltip_text('Measure this drive’s AccurateRip sample offset')
-
-        # Status checkmark when calibrated (GNOME: symbolic + success).
-        self._setup_ok_icon = Gtk.Image()
-        apply_icon(self._setup_ok_icon, 'emblem-ok-symbolic', display=self.get_display())
-        self._setup_ok_icon.set_valign(Gtk.Align.CENTER)
-        self._setup_ok_icon.add_css_class('success')
-        self._setup_ok_icon.set_visible(False)
-        self._setup_row.add_suffix(self._setup_ok_icon)
-
-        # Action: text button, or compact grey optical icon when complete.
-        self._setup_btn = Gtk.Button(label='Detect…')
-        self._setup_btn.set_valign(Gtk.Align.CENTER)
-        self._setup_btn.connect('clicked', self.present_drive_setup)
-        self._setup_row.add_suffix(self._setup_btn)
-
-        status = (
-            f'Configured for {settings.drive_offset_device or "this drive"}'
-            if settings.drive_offset_configured
-            else 'Not calibrated yet'
-        )
-        self._offset_row = Adw.SpinRow(
-            title='Sample Offset',
-            adjustment=Gtk.Adjustment(
-                value=settings.drive_sample_offset,
-                lower=-2000,
-                upper=2000,
-                step_increment=1,
-                page_increment=10,
-            ),
-            digits=0,
-        )
-        self._offset_row.set_tooltip_text(status)
-        self._offset_row.connect('changed', self._on_offset_changed)
-        self._setup_row.add_row(self._offset_row)
-
-        self._add_pref(self.device_group, self._setup_row)
-        self._update_calibration_row()
-
-    def _update_calibration_row(self) -> None:
-        """Refresh detect expander: title, check, and detect button style."""
-        settings = self.store.get()
-        done = bool(settings.drive_offset_configured)
-        btn = self._setup_btn
-        row = self._setup_row
-
-        for cls in ('suggested-action', 'flat', 'circular', 'ready2rip-setup-icon'):
-            btn.remove_css_class(cls)
-
-        if done:
-            device = settings.drive_offset_device or settings.device or 'this drive'
-            offset = settings.drive_sample_offset
-            row.set_title('Sample Offset Detected')
-            row.set_subtitle(f'{offset:+d} samples')
-            row.set_tooltip_text(f'{offset:+d} samples · {device}')
-            self._setup_ok_icon.set_visible(True)
-            apply_icon(btn, 'media-optical-symbolic', display=self.get_display())
-            btn.add_css_class('flat')
-            btn.add_css_class('circular')
-            btn.add_css_class('ready2rip-setup-icon')
-            btn.set_tooltip_text('Detect the sample offset again')
-            self._offset_row.set_tooltip_text(f'Configured for {device}')
-        else:
-            row.set_title('Detect Sample Offset')
-            row.set_subtitle('')
-            row.set_tooltip_text('Measure this drive’s AccurateRip sample offset')
-            self._setup_ok_icon.set_visible(False)
-            btn.set_icon_name('')
-            btn.set_label('Detect…')
-            btn.add_css_class('suggested-action')
-            btn.set_tooltip_text('Detect the sample offset for this drive')
-            self._offset_row.set_tooltip_text('Not calibrated yet')
-
-    @staticmethod
-    def _add_pref(group: Adw.PreferencesGroup, row: Gtk.Widget) -> None:
-        group.add(row)
-
-    @staticmethod
-    def _set_feature_expander(row: Adw.ExpanderRow, enabled: bool) -> None:
-        """Keep enable-switch expanders in lockstep (no orphan open bodies)."""
-        enabled = bool(enabled)
-        row.set_enable_expansion(enabled)
-        row.set_expanded(enabled)
-
-    @staticmethod
-    def _select_combo(row: Adw.ComboRow, values: list[str], value: str) -> None:
-        try:
-            row.set_selected(values.index(value))
-        except ValueError:
-            row.set_selected(0)
-
-    def _folder_browse_button(self, on_clicked) -> Gtk.Button:
-        btn = Gtk.Button()
-        apply_icon(btn, 'folder-open-symbolic', display=self.get_display())
-        btn.add_css_class('flat')
-        btn.set_valign(Gtk.Align.CENTER)
-        btn.set_tooltip_text('Choose folder')
-        btn.connect('clicked', on_clicked)
-        return btn
-
-    def _make_switch_row(
-        self,
-        *,
-        title: str,
-        active: bool,
-        handler,
-        tooltip: str = '',
-    ) -> Adw.SwitchRow:
-        row = Adw.SwitchRow(title=title, active=active)
-        if tooltip:
-            row.set_tooltip_text(tooltip)
-        row.connect('notify::active', handler)
-        return row
-
-    def _make_feature_expander(
-        self,
-        *,
-        title: str,
-        enabled: bool,
-        handler,
-        tooltip: str = '',
-        subtitle: str = '',
-    ) -> Adw.ExpanderRow:
-        row = Adw.ExpanderRow(title=title)
-        if subtitle:
-            row.set_subtitle(subtitle)
-        if tooltip:
-            row.set_tooltip_text(tooltip)
-        row.set_show_enable_switch(True)
-        self._set_feature_expander(row, enabled)
-        row.connect('notify::enable-expansion', handler)
-        return row
-
-    def _apply_feature_enable(
-        self,
-        row: Adw.ExpanderRow,
-        store_key: str,
-        *,
-        after: Callable[[bool], None] | None = None,
-    ) -> bool:
-        """Persist an enable-switch expander and keep expand state matched."""
-        enabled = bool(row.get_enable_expansion())
-        self.store.update(**{store_key: enabled})
-        if row.get_expanded() != enabled:
-            row.set_expanded(enabled)
-        if after is not None:
-            after(enabled)
-        return enabled
-
-    def _build_options_rows(self) -> None:
-        """Build Ripping / Output preference rows."""
-        settings = self.store.get()
-        ids = [e[0] for e in ENCODERS]
-
-        self._build_drive_settings(settings)
-        self._build_encoding_settings(settings, ids)
-        self._build_files_naming_settings(settings)
-        self._build_ripping_settings(settings)
-
-    def _build_drive_settings(self, settings) -> None:
-        from ready2rip.ui.prefs_drive import build_drive_settings
-
-        build_drive_settings(self, settings)
-
     def _update_overread_row(self) -> None:
         """Refresh Drive → Overread from stored probe + current sample offset."""
         from ready2rip.disc.overread import (
@@ -1147,7 +1052,7 @@ class Ready2RipWindow(
             format_overread_settings_status,
         )
 
-        row = getattr(self, '_overread_row', None)
+        row = getattr(self.prefs, '_overread_row', None)
         if row is None:
             return
         # Rip worker may persist via a different SettingsStore instance.
@@ -1180,7 +1085,7 @@ class Ready2RipWindow(
 
     def _schedule_overread_probe(self) -> None:
         """Background MMC overread probe after offset save (disc preferred)."""
-        device = self.store.get().device or self._device or '/dev/sr0'
+        device = self._current_device()
         store = self.store
 
         def work() -> None:
@@ -1191,534 +1096,22 @@ class Ready2RipWindow(
             except Exception:
                 log.warning('Overread probe failed on %s', device, exc_info=True)
 
-            def done() -> bool:
-                self._update_overread_row()
-                return False
-
-            GLib.idle_add(done)
-
-        threading.Thread(target=work, name='ready2rip-overread', daemon=True).start()
-
-    def _build_encoding_settings(self, settings, ids: list[str]) -> None:
-        from ready2rip.ui.prefs_encoding import build_encoding_settings
-
-        build_encoding_settings(self, settings, ids)
-
-    def _build_files_naming_settings(self, settings) -> None:
-        from ready2rip.ui.prefs_files import build_files_naming_settings
-
-        build_files_naming_settings(self, settings)
-
-    def _build_ripping_settings(self, settings) -> None:
-        from ready2rip.ui.prefs_ripping import build_ripping_settings
-
-        build_ripping_settings(self, settings)
-
-    def _build_metadata_rows(self) -> None:
-        """Build Metadata page: Lookup, Artwork, Lyrics, Tags."""
-        from ready2rip.ui.prefs_metadata import build_metadata_rows
-
-        build_metadata_rows(self, self.store.get())
+        run_in_background(
+            work, lambda _result: self._update_overread_row(), name='ready2rip-overread'
+        )
 
     def sync_options_from_store(self) -> None:
         """Refresh settings widgets from store (e.g. after Drive setup)."""
-        from ready2rip.ui.prefs_sync import sync_options_from_store
+        self.prefs.load()
 
-        sync_options_from_store(self)
-
-    def _primary_encode_format(self) -> str:
-        idx = self._encoder_row.get_selected()
-        if 0 <= idx < len(ENCODERS):
-            return ENCODERS[idx][0]
-        return (self.store.get().encode_format or 'flac').strip().lower()
-
-    def _quality_model_for(self, fmt: str) -> tuple[list[str], int]:
-        """Return (labels, selected_index) for a codec quality combo."""
-        settings = self.store.get()
-        if fmt == 'flac':
-            labels = [label for _level, label in FLAC_LEVELS]
-            selected = self._flac_levels.index(
-                normalize_flac_compression(settings.flac_compression)
-            )
-            return labels, selected
-        if fmt == 'wavpack':
-            labels = [label for _level, label in WAVPACK_LEVELS]
-            try:
-                selected = self._wavpack_levels.index(
-                    normalize_wavpack_level(settings.wavpack_compression)
-                )
-            except ValueError:
-                selected = (
-                    self._wavpack_levels.index('high') if 'high' in self._wavpack_levels else 0
-                )
-            return labels, selected
-        if fmt == 'mp3':
-            labels = [
-                with_default_marker(label, qid == DEFAULT_MP3_QUALITY)
-                for qid, label in MP3_QUALITIES
-            ]
-            selected = self._mp3_qualities.index(normalize_mp3_quality(settings.mp3_quality))
-            return labels, selected
-        if fmt == 'aac':
-            labels = [
-                with_default_marker(label, qid == DEFAULT_AAC_QUALITY)
-                for qid, label in AAC_QUALITIES
-            ]
-            selected = self._aac_qualities.index(normalize_aac_quality(settings.aac_quality))
-            return labels, selected
-        if fmt == 'opus':
-            labels = [
-                with_default_marker(opus_bitrate_label(r), r == DEFAULT_OPUS_BITRATE)
-                for r in self._opus_values
-            ]
-            selected = self._opus_values.index(normalize_opus_bitrate(settings.opus_bitrate))
-            return labels, selected
-        if fmt == 'vorbis':
-            labels = [
-                with_default_marker(label, qid == DEFAULT_VORBIS_QUALITY)
-                for qid, label in VORBIS_QUALITIES
-            ]
-            selected = self._vorbis_qualities.index(
-                normalize_vorbis_quality(settings.vorbis_quality)
-            )
-            return labels, selected
-        return [], 0
-
-    def _fill_quality_combo(
-        self,
-        row: Adw.ComboRow,
-        fmt: str,
-        *,
-        kind_attr: str,
-        handler,
-    ) -> None:
-        if fmt in ('', 'wav', 'aiff', 'alac'):
-            # Hide Quality for PCM / ALAC (no compression choice).
-            row.set_visible(False)
-            row.set_sensitive(False)
-            row.set_subtitle('')
-            setattr(self, kind_attr, None)
-            return
-        row.set_visible(True)
-        row.set_sensitive(True)
-        row.set_title(quality_row_title(fmt))
-        row.set_subtitle('')
-        current_kind = getattr(self, kind_attr)
-        labels, selected = self._quality_model_for(fmt)
-        row.handler_block_by_func(handler)
-        try:
-            if current_kind != fmt:
-                row.set_model(Gtk.StringList.new(labels))
-                setattr(self, kind_attr, fmt)
-            row.set_selected(selected)
-        finally:
-            row.handler_unblock_by_func(handler)
-
-    def _also_encode_format(self) -> str:
-        idx = self._also_format_row.get_selected()
-        if 0 <= idx < len(self._also_formats):
-            return self._also_formats[idx]
-        return normalize_also_encode_format(self.store.get().also_encode_format)
-
-    def _sync_encoding_ui(self) -> None:
-        self._fill_quality_combo(
-            self._quality_row,
-            self._primary_encode_format(),
-            kind_attr='_quality_kind',
-            handler=self._on_quality_changed,
-        )
-        also_on = bool(self._also_encode_row.get_enable_expansion())
-        also_fmt = self._also_encode_format()
-        folder_idx = self._also_folder_row.get_selected()
-        folder_id = (
-            self._also_folders[folder_idx]
-            if 0 <= folder_idx < len(self._also_folders)
-            else 'format_subdir'
-        )
-        show_also_dir = also_on and folder_id == 'custom_folder'
-        # Progressive disclosure: the folder chooser is only for Custom Folder.
-        self._also_directory_row.set_visible(show_also_dir)
-        self._also_directory_row.set_sensitive(show_also_dir)
-        if also_on:
-            self._fill_quality_combo(
-                self._also_quality_row,
-                also_fmt,
-                kind_attr='_also_quality_kind',
-                handler=self._on_also_quality_changed,
-            )
-            self._also_format_row.set_sensitive(True)
-            self._also_quality_row.set_sensitive(True)
-            self._also_folder_row.set_sensitive(True)
-        self._also_format_row.set_subtitle('')
-        # Copy Image disables Additional Format (engine skips companions).
-        self._sync_copy_image_ui()
-
-    def _apply_quality_selection(self, fmt: str, index: int) -> None:
-        if fmt == 'flac' and 0 <= index < len(self._flac_levels):
-            self.store.update(flac_compression=self._flac_levels[index])
-        elif fmt == 'wavpack' and 0 <= index < len(self._wavpack_levels):
-            self.store.update(wavpack_compression=self._wavpack_levels[index])
-        elif fmt == 'mp3' and 0 <= index < len(self._mp3_qualities):
-            self.store.update(mp3_quality=self._mp3_qualities[index])
-        elif fmt == 'aac' and 0 <= index < len(self._aac_qualities):
-            self.store.update(aac_quality=self._aac_qualities[index])
-        elif fmt == 'opus' and 0 <= index < len(self._opus_values):
-            self.store.update(opus_bitrate=self._opus_values[index])
-        elif fmt == 'vorbis' and 0 <= index < len(self._vorbis_qualities):
-            self.store.update(vorbis_quality=self._vorbis_qualities[index])
-
-    def _choose_folder(
-        self,
-        title: str,
-        current: str,
-        on_path: Callable[[str], None],
-    ) -> None:
-        dialog = Gtk.FileDialog(title=title)
-        if hasattr(dialog, 'set_initial_folder'):
-            try:
-                dialog.set_initial_folder(Gio.File.new_for_path(current))
-            except GLib.Error:
-                pass
-
-        def on_done(dlg: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
-            try:
-                folder = dlg.select_folder_finish(result)
-            except GLib.Error:
-                return
-            if folder is None:
-                return
-            path = folder.get_path()
-            if not path:
-                return
-            on_path(path)
-
-        dialog.select_folder(self, None, on_done)
-
-    def _refresh_output_row(self) -> None:
-        """Show the effective output folder; reset only offered for a custom one."""
-        row = getattr(self, '_output_row', None)
-        if row is None:
-            return
-        settings = self.store.get()
-        path = str(settings.resolved_output_directory())
-        is_default = self.store.output_directory_is_default()
-        label = display_output_directory(path)
-        if is_default:
-            row.set_subtitle(f'Music folder · {label}' if label else 'Music folder')
-        else:
-            row.set_subtitle(label)
-        row.set_tooltip_text(path)
-        reset = getattr(self, '_output_reset_button', None)
-        if reset is not None:
-            reset.set_visible(not is_default)
-
-    def _on_reset_output_folder(self, *_args) -> None:
-        # Empty = follow the XDG Music folder (resolved at rip time).
-        self.store.update(output_directory='')
-        self._refresh_output_row()
-        self._refresh_also_directory_row()
-
-    def _on_choose_output_folder(self, *_args) -> None:
-        current = str(self.store.get().resolved_output_directory())
-
-        def on_path(path: str) -> None:
-            # Picking the Music folder itself means "default", not a pinned path.
-            value = '' if path.rstrip('/') == default_output_directory().rstrip('/') else path
-            self.store.update(output_directory=value)
-            self._refresh_output_row()
-            # The lossy row shows the output folder when it follows it.
-            self._refresh_also_directory_row()
-
-        self._choose_folder('Output Folder', current, on_path)
-
-    def _on_device_path_changed(self, row: Adw.EntryRow) -> None:
-        text = row.get_text().strip() or '/dev/sr0'
-        try:
-            text = validate_device_path(text)
-        except ValueError as exc:
-            self._toast(str(exc))
-            row.set_text(self.store.get().device or '/dev/sr0')
-            return
-        if row.get_text() != text:
-            row.set_text(text)
-        self.store.update(device=text)
-        self._device = text
-        # Full TOC probe off the UI thread when the user changes the device path.
-        self._refresh_disc(from_monitor=False)
-
-    def _refresh_naming_preview(self) -> None:
-        section = getattr(self, 'naming_section', None)
-        if section is not None:
-            section.refresh()
-
-    def _on_artist_style_changed(self, row: Adw.ComboRow, *_args) -> None:
-        idx = row.get_selected()
-        if 0 <= idx < len(ARTIST_STYLES):
-            self.store.update(artist_style=ARTIST_STYLES[idx][0])
-            self._refresh_naming_preview()
-
-    def _on_existing_files_changed(self, row: Adw.ComboRow, *_args) -> None:
-        idx = row.get_selected()
-        if 0 <= idx < len(self._existing_files):
-            self.store.update(existing_files=self._existing_files[idx])
-
-    def _on_encoder_changed(self, row: Adw.ComboRow, *_args) -> None:
-        idx = row.get_selected()
-        if 0 <= idx < len(ENCODERS):
-            fmt = ENCODERS[idx][0]
-            self.store.update(encode_format=fmt)
-            self._sync_encoding_ui()
-            self._refresh_naming_preview()
-
-    def _on_quality_changed(self, row: Adw.ComboRow, *_args) -> None:
-        fmt = self._quality_kind or self._primary_encode_format()
-        self._apply_quality_selection(fmt, row.get_selected())
-
-    def _on_also_encode_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
-        self._apply_feature_enable(row, 'also_encode', after=lambda _on: self._sync_encoding_ui())
-
-    def _on_also_format_changed(self, row: Adw.ComboRow, *_args) -> None:
-        idx = row.get_selected()
-        if 0 <= idx < len(self._also_formats):
-            self.store.update(also_encode_format=self._also_formats[idx])
-            self._also_quality_kind = None
-            self._sync_encoding_ui()
-
-    def _on_also_quality_changed(self, row: Adw.ComboRow, *_args) -> None:
-        fmt = self._also_quality_kind or self._also_encode_format()
-        self._apply_quality_selection(fmt, row.get_selected())
-
-    def _on_also_folder_changed(self, row: Adw.ComboRow, *_args) -> None:
-        idx = row.get_selected()
-        if not (0 <= idx < len(self._also_folders)):
-            return
-        folder_id = self._also_folders[idx]
-        self.store.update(also_encode_folder=folder_id)
-        if folder_id == 'custom_folder':
-            remembered = (self._custom_also_directory or '').strip()
-            if remembered:
-                self.store.update(also_encode_directory=remembered)
-            self._refresh_also_directory_row()
-        # Leaving Custom: keep the remembered path so switching back restores it.
-        self._sync_encoding_ui()
-
-    def _refresh_also_directory_row(self) -> None:
-        """Show the Additional Format custom root (or the output folder it follows)."""
-        row = getattr(self, '_also_directory_row', None)
-        if row is None:
-            return
-        settings = self.store.get()
-        raw = (self._custom_also_directory or settings.also_encode_directory or '').strip()
-        output = str(settings.resolved_output_directory())
-        subtitle, pinned = also_encode_directory_subtitle(raw, output)
-        row.set_subtitle(subtitle)
-        row.set_tooltip_text(str(Path(raw).expanduser()) if pinned else output)
-        reset = getattr(self, '_also_directory_reset_button', None)
-        if reset is not None:
-            reset.set_visible(pinned)
-
-    def _on_reset_also_directory(self, *_args) -> None:
-        # Empty = follow the primary output folder (resolved at rip time).
-        self._custom_also_directory = ''
-        self.store.update(also_encode_directory='')
-        self._refresh_also_directory_row()
-
-    def _on_choose_also_directory(self, *_args) -> None:
-        current = str(self.store.get().resolved_also_encode_directory())
-
-        def on_path(path: str) -> None:
-            # Picking the output folder itself means "follow it", not a pinned copy.
-            output = str(self.store.get().resolved_output_directory())
-            value = '' if path.rstrip('/') == output.rstrip('/') else path
-            self._custom_also_directory = value
-            self.store.update(also_encode_directory=value)
-            self._refresh_also_directory_row()
-
-        self._choose_folder('Additional Format Folder', current, on_path)
-
-    def _on_offset_changed(self, row: Adw.SpinRow) -> None:
-        device = self.store.get().device or self._device or '/dev/sr0'
-        self.store.update(
-            drive_sample_offset=int(row.get_value()),
-            drive_offset_configured=True,
-            drive_offset_device=device,
-        )
-        try:
-            Gio.Settings.sync()
-        except Exception:
-            pass
-        self._update_calibration_row()
-        self._update_overread_row()
-        # Re-probe when offset is set/changed (Detect path probes inside save).
-        if not bool(self.store.get().drive_overread_probed):
-            self._schedule_overread_probe()
-
-    def _on_mb_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
-        self._apply_feature_enable(row, 'use_musicbrainz')
-
-    def _on_tag_detail_changed(self, row: Adw.ComboRow, *_args) -> None:
-        from ready2rip.settings import normalize_tag_detail
-
-        idx = int(row.get_selected())
-        details = getattr(self, '_tag_details', ['standard', 'complete'])
-        detail = normalize_tag_detail(details[idx] if 0 <= idx < len(details) else 'standard')
-        self.store.update(tag_detail=detail)
-        # Rebuild so the track credit chevrons match Tag Detail now.
-        if self._disc is not None:
-            selected = {num: check.get_active() for num, check in self._track_checks.items()}
-            self._rebuild_track_list(self._disc)
-            for num, was in selected.items():
-                if num in self._track_checks:
-                    self._track_checks[num].set_active(was)
-
-    def _on_auto_lookup_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(auto_lookup_metadata=row.get_active())
-
-    def _on_rip_mode_changed(self, row: Adw.ComboRow, *_args) -> None:
-        from ready2rip.settings_defs import normalize_rip_mode
-
-        idx = int(row.get_selected())
-        modes = getattr(self, '_rip_modes', ['archival', 'normal', 'burst'])
-        mode = normalize_rip_mode(modes[idx] if 0 <= idx < len(modes) else 'archival')
-        self.store.update(rip_mode=mode)
-        self._sync_rip_mode_sensitivity(mode)
-
-    def _on_htoa_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(rip_htoa=row.get_active())
-
-    def _on_data_tracks_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(rip_data_tracks=row.get_active())
-
-    def _on_copy_image_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(copy_image=row.get_active())
-        self._sync_copy_image_ui()
-        if row.get_active():
-            self._toast('Copy Image is on — the rip writes one continuous disc image')
-
-    def _on_rg_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(apply_replaygain=row.get_active())
-
-    def _on_ripper_tag_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(add_ripper_tag=row.get_active())
-
-    def _on_write_sort_names_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(write_sort_names=row.get_active())
-
-    def _on_fetch_lyrics_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
-        enabled = self._apply_feature_enable(row, 'fetch_lyrics')
-        self._refresh_lyrics_indicators()
-        if not enabled:
-            return
-        # Fetch Lyrics now also covers saving them (Save In picks where).
-        self.store.update(embed_lyrics=True)
-        if self._album is not None and self._meta_cache.has_useful_metadata(self._album):
-            self._start_lyrics_fetch(self._album)
-
-    def _on_lyrics_mode_changed(self, row: Adw.ComboRow, *_args) -> None:
-        idx = row.get_selected()
-        if 0 <= idx < len(self._lyrics_save_modes):
-            self.store.update(lyrics_save_mode=self._lyrics_save_modes[idx])
-
-    def _on_ar_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        enabled = bool(row.get_active())
-        self.store.update(verify_accuraterip=enabled)
-
-    def _sync_rip_mode_sensitivity(self, rip_mode: str) -> None:
-        # Burst fallback only applies to Secure dual-pass retries.
-        self._burst_row.set_sensitive(rip_mode == 'archival')
-
-    def _on_burst_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(burst_fallback=row.get_active())
-
-    def _on_log_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(write_rip_log=row.get_active())
-
-    def _on_cue_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(write_cue_file=row.get_active())
-        if row.get_active():
-            self._toast('Write CUE on — sheet saved with the rip')
-
-    def _on_auto_rip_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(auto_rip=row.get_active())
-        if row.get_active():
-            self._toast('Auto-rip on — insert a disc to start')
-        else:
-            self._auto_rip_pending = False
-
-    def _on_auto_eject_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(auto_eject=row.get_active())
-
-    def _after_embed_toggle(self, _enabled: bool) -> None:
-        if self.store.get().wants_embed_artwork() and self._artwork is not None:
-            self._prepare_embed_artwork()
-        self._update_cover_size_label()
-
-    def _on_embed_lossy_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
-        self._apply_feature_enable(row, 'embed_artwork', after=self._after_embed_toggle)
-
-    def _on_embed_lossless_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
-        self._apply_feature_enable(row, 'embed_artwork_lossless', after=self._after_embed_toggle)
-
-    def _select_art_size_row(
-        self,
-        row: Adw.ComboRow,
-        size: int,
-        *,
-        values: list[int] | None = None,
-    ) -> None:
-        opts = (
-            values
-            or getattr(self, '_art_size_values_lossy', None)
-            or [px for px, _label in ARTWORK_SIZES]
-        )
-        try:
-            row.set_selected(opts.index(int(size)))
-        except ValueError:
-            try:
-                row.set_selected(opts.index(DEFAULT_ARTWORK_MAX_SIZE))
-            except ValueError:
-                row.set_selected(max(0, len(opts) - 1))
-
-    def _on_fetch_art_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
-        def after(enabled: bool) -> None:
-            if enabled and self._album is not None and self._artwork is None:
-                self._start_artwork_fetch(self._album)
-
-        self._apply_feature_enable(row, 'fetch_artwork', after=after)
-
-    def _on_art_itunes_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(artwork_source_itunes=row.get_active())
-        self._maybe_refetch_artwork()
-
-    def _on_art_caa_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(artwork_source_caa=row.get_active())
-        self._maybe_refetch_artwork()
-
-    def _on_art_size_lossy_changed(self, row: Adw.ComboRow, *_args) -> None:
-        idx = row.get_selected()
-        values = self._art_size_values_lossy
-        if 0 <= idx < len(values):
-            self.store.update(artwork_max_size=values[idx])
-            self._refresh_embed_after_size_change(kind='lossy')
-
-    def _on_art_size_lossless_changed(self, row: Adw.ComboRow, *_args) -> None:
-        idx = row.get_selected()
-        values = self._art_size_values_lossless
-        if 0 <= idx < len(values):
-            self.store.update(artwork_max_size_lossless=values[idx])
-            self._refresh_embed_after_size_change(kind='lossless')
-
-    def _refresh_embed_after_size_change(self, *, kind: str) -> None:
-        if self._artwork is None:
-            return
-        self._prepare_embed_artwork()
-        self._update_cover_size_label()
-        emb = self._artwork_embed if kind == 'lossy' else self._artwork_embed_lossless
-        if emb is not None:
-            self._toast(
-                f'{kind.capitalize()} embed size set to {emb.width}×{emb.height} '
-                f'(from {self._artwork.width}×{self._artwork.height} source)'
-            )
+    def __getattr__(self, name: str):
+        """Forward preference rows/helpers to :attr:`prefs`."""
+        if name == 'prefs' or name.startswith('__'):
+            raise AttributeError(name)
+        prefs = self.__dict__.get('prefs')
+        if prefs is not None and hasattr(prefs, name):
+            return getattr(prefs, name)
+        raise AttributeError(f'{type(self).__name__!s} has no attribute {name!r}')
 
     # —— Header actions ——
 
@@ -1779,7 +1172,7 @@ class Ready2RipWindow(
             artist = (album.artist or '').strip()
             title = (album.title or '').strip()
             if artist and title:
-                self.window_title.set_subtitle(f'{artist} - {title}')
+                self.window_title.set_subtitle(f'{artist} · {title}')
             else:
                 self.window_title.set_subtitle(title or artist)
         elif info is not None:
@@ -2021,9 +1414,9 @@ class Ready2RipWindow(
             finally:
                 self._suppress_meta_write = False
         label.set_label(text or empty_display)
-        label.remove_css_class('dim-label')
+        label.remove_css_class('dimmed')
         if not text:
-            label.add_css_class('dim-label')
+            label.add_css_class('dimmed')
         return text
 
     def _sync_track_labels_from_entries(self) -> None:
@@ -2031,9 +1424,9 @@ class Ready2RipWindow(
             title = title_entry.get_text().strip()
             tlab = self._track_title_labels[num]
             tlab.set_label(title or f'Track {num:02d}')
-            tlab.remove_css_class('dim-label')
+            tlab.remove_css_class('dimmed')
             if not title:
-                tlab.add_css_class('dim-label')
+                tlab.add_css_class('dimmed')
 
             self._sync_people_entry_label(
                 self._track_artist_entries[num],
@@ -2070,9 +1463,9 @@ class Ready2RipWindow(
                 if lab is None:
                     continue
                 lab.set_label(text or '—')
-                lab.remove_css_class('dim-label')
+                lab.remove_css_class('dimmed')
                 if not text:
-                    lab.add_css_class('dim-label')
+                    lab.add_css_class('dimmed')
 
     def _on_track_field_changed(self, track_number: int) -> None:
         if self._suppress_meta_write or self._disc is None:

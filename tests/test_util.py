@@ -11,6 +11,7 @@ from ready2rip.util import (
     argv_primary_executable,
     is_safe_http_url,
     path_is_under_appdir,
+    run_tool,
     subprocess_env_for,
     validate_device_path,
 )
@@ -110,3 +111,24 @@ def test_subprocess_env_for_noop_without_appdir(
     monkeypatch.setenv('LD_LIBRARY_PATH', '/opt/foo')
     env = subprocess_env_for(['/bin/bash', '-c', 'true'])
     assert env.get('LD_LIBRARY_PATH') == '/opt/foo'
+
+
+def test_run_tool_captures_text(tmp_path: Path) -> None:
+    script = tmp_path / 'echo.sh'
+    script.write_text('#!/bin/sh\necho hello-stdout\necho hello-stderr >&2\n')
+    script.chmod(0o755)
+    completed = run_tool([str(script)], timeout=5)
+    assert completed.returncode == 0
+    assert 'hello-stdout' in (completed.stdout or '')
+    assert 'hello-stderr' in (completed.stderr or '')
+
+
+def test_run_tool_check_raises(tmp_path: Path) -> None:
+    import subprocess
+
+    script = tmp_path / 'fail.sh'
+    script.write_text('#!/bin/sh\nexit 7\n')
+    script.chmod(0o755)
+    with pytest.raises(subprocess.CalledProcessError) as caught:
+        run_tool([str(script)], check=True, timeout=5)
+    assert caught.value.returncode == 7

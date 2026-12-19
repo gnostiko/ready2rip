@@ -11,23 +11,37 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 METAINFO = ROOT / 'data' / 'io.github.gnostiko.ready2rip.metainfo.xml.in'
 
-_RELEASE_P = re.compile(
-    r'<release\b[^>]*>\s*<description>\s*<p>\s*(.*?)\s*</p>',
+_RELEASE = re.compile(
+    r'<release\b[^>]*>\s*<description>\s*(.*?)\s*</description>',
     re.DOTALL,
 )
+_LI = re.compile(r'<li>\s*(.*?)\s*</li>', re.DOTALL)
+_P = re.compile(r'<p>\s*(.*?)\s*</p>', re.DOTALL)
+
+
+def _plain(fragment: str) -> str:
+    text = re.sub(r'<[^>]+>', '', fragment)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return re.sub(r'^\d+\.\d+\.\d+\s*:\s*', '', text)
 
 
 def main() -> int:
     text = METAINFO.read_text(encoding='utf-8')
-    match = _RELEASE_P.search(text)
+    match = _RELEASE.search(text)
     if not match:
         print('ready2rip release', end='')
         return 0
-    body = re.sub(r'\s+', ' ', match.group(1)).strip()
-    # Drop leading "0.4.21: " style version prefix — the release title already
-    # carries the version.
-    body = re.sub(r'^\d+\.\d+\.\d+\s*:\s*', '', body)
-    print(body, end='')
+    body = match.group(1)
+    items = [_plain(m.group(1)) for m in _LI.finditer(body)]
+    items = [item for item in items if item]
+    if items:
+        print('\n'.join(f'- {item}' for item in items), end='')
+        return 0
+    para = _P.search(body)
+    if not para:
+        print('ready2rip release', end='')
+        return 0
+    print(_plain(para.group(1)), end='')
     return 0
 
 

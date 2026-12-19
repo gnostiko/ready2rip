@@ -3,53 +3,144 @@
 
 from __future__ import annotations
 
-from ready2rip.rip._engine_shared import *  # noqa: F403
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ready2rip.rip._engine_shared import (
+    FRAMES_PER_SECTOR,
+    SECURE_MIN_WAV_RATIO,
+    OverlapStatus,
+    OverreadCapability,
+    ParanoiaStats,
+    ProgressPulse,
+    RipProgress,
+    RipRunContext,
+    RipState,
+    ThreadPoolExecutor,
+    _CrcMismatch,
+    _extract_timeout,
+    _PendingEncode,
+    _track_avoid_span,
+    _TrackExtract,
+    analyze_wav_for_log,
+    attach_mmc_toc,
+    cue_file_type_for_extension,
+    enrich_pregaps,
+    extract_data_tracks,
+    extract_htoa,
+    extraction_speed_x,
+    flush_drive_cache,
+    htoa_display_title,
+    is_digitally_silent,
+    job_extract_mode,
+    local_verify_fail,
+    local_verify_ok,
+    log,
+    multi_file_cue_basename,
+    normalize_existing_files_policy,
+    per_track_overread_read_span,
+    probe_overread,
+    replace,
+    run_secure_test_and_copy,
+    shutil,
+    time,
+    title_for_track,
+    trim_wav_to_expected,
+    wav_pcm_crc,
+    write_multi_file_cue_sheet,
+)
+
+if TYPE_CHECKING:
+    from ready2rip.disc.probe import DiscInfo
+    from ready2rip.rip.engine_types import (
+        ProgressCallback,
+        RipJob,
+        TrackReportFn,
+    )
+    from ready2rip.rip.riplog import RipLog
+    from ready2rip.rip.test_copy import SecureTestCopyResult
 
 # NOTE: This mixin is composed onto RipEngine. Method bodies expect the full
-# RipEngine attribute/helper surface (imports resolved in engine.py).
+# RipEngine attribute/helper surface; shared names are imported from _engine_shared.
+
+
+@dataclass
+class _HtoaExtractState:
+    """Scratch state for one HTOA extract / encode."""
+
+    test_wav: Path
+    copy_wav: Path
+    title: str
+    notes: list[str]
+    log_entry: Any
+    report: Callable
+    mode: str
+    burst_recovered: bool = False
+    dual_pass: bool = False
+    session: SecureTestCopyResult | None = None
+    peak: float | None = None
+    test_crc: str = ''
+    copy_crc: str = ''
+    wav_for_encode: Path | None = None
+    elapsed: float = 0.0
+
+
+@dataclass
+class _TrackPhaseRun:
+    """Overlap-encode state for :meth:`ExtractMixin._rip_tracks_phase`."""
+
+    pending: _PendingEncode | None = None
+    status: OverlapStatus | None = None
+    pool: Any = None
+    album_dir: Path | None = None
+    rg_tracker: Any = None
 
 
 class ExtractMixin:
-    def _rip_htoa_unit(
-        self,
-        *,
-        job: RipJob,
-        htoa_info,
-        tmp_path: Path,
-        embed_art: EmbedArtworkSet,
-        defeat_cache: bool,
-        rip_log: RipLog | None,
-        report: Callable,
-    ) -> tuple[bool, Path | None, list[Path], list[str]]:
-        """Test & copy HTOA; skip if digitally silent.
-
-        Returns ``(ok, primary_path, all_paths, notes)``.
-        """
-        notes: list[str] = []
-        test_wav = tmp_path / 'htoa_test.wav'
-        copy_wav = tmp_path / 'htoa_copy.wav'
-        title = htoa_display_title()
-
-        log_entry = None
-        if rip_log is not None:
-            log_entry = rip_log.begin_track(0, title=title)
-
-        htoa_mode = job_extract_mode(job)
-        htoa_burst_recovered = False
-        mode = htoa_mode
-
-        def _htoa_extract(dest: Path, *, pass_mode: str) -> None:
-            extract_htoa(
-                job.device,
-                htoa_info,
-                dest,
-                mode=pass_mode,
-                sample_offset=job.sample_offset,
-                overread=job.overread,
+    def _htoa_unit_report(self, ctx: RipRunContext) -> Callable:
+        def report(state, sub, msg):
+            ctx.report(
+                0,
+                state,
+                index=ctx.unit_index,
+                sub=sub,
+                message=msg,
+                total_units=ctx.total_units,
             )
 
+        return report
+
+    def _htoa_extract_wav(
+        self,
+        ctx: RipRunContext,
+        htoa_info,
+        dest: Path,
+        *,
+        pass_mode: str,
+    ) -> None:
+        job = ctx.job
+        extract_htoa(
+            job.device,
+            htoa_info,
+            dest,
+            mode=pass_mode,
+            sample_offset=job.sample_offset,
+            overread=job.overread,
+        )
+
+    def _htoa_extract_first_pass(
+        self,
+        ctx: RipRunContext,
+        htoa_info,
+        state: _HtoaExtractState,
+    ) -> bool:
+        """Extract the first HTOA WAV, with optional burst fallback."""
+        job = ctx.job
+        htoa_mode = job_extract_mode(job)
         try:
-            report(
+            state.report(
                 RipState.RIPPING,
                 0.05,
                 (
@@ -58,73 +149,74 @@ class ExtractMixin:
                     else f'Extracting HTOA ({htoa_info.duration_label})…'
                 ),
             )
-            _htoa_extract(test_wav, pass_mode=htoa_mode)
+            self._htoa_extract_wav(ctx, htoa_info, state.test_wav, pass_mode=htoa_mode)
             if htoa_mode == 'burst':
-                mode = 'burst'
-                notes.append('HTOA extracted in burst mode')
+                state.mode = 'burst'
+                state.notes.append('HTOA extracted in burst mode')
+            return True
         except Exception as exc:
             if job.burst_mode:
-                notes.append(f'HTOA extract failed: {exc}')
-                if log_entry is not None:
-                    log_entry.status = 'FAILED'
-                    log_entry.notes.append(str(exc))
-                return False, None, [], notes
+                state.notes.append(f'HTOA extract failed: {exc}')
+                if state.log_entry is not None:
+                    state.log_entry.status = 'FAILED'
+                    state.log_entry.notes.append(str(exc))
+                return False
             if job.burst_fallback:
                 try:
-                    _htoa_extract(test_wav, pass_mode='burst')
-                    mode = 'burst'
-                    htoa_burst_recovered = True
-                    notes.append(f'Secure HTOA extract failed ({exc}); recovered in burst mode')
+                    self._htoa_extract_wav(ctx, htoa_info, state.test_wav, pass_mode='burst')
+                    state.mode = 'burst'
+                    state.burst_recovered = True
+                    state.notes.append(
+                        f'Secure HTOA extract failed ({exc}); recovered in burst mode'
+                    )
+                    return True
                 except Exception as exc2:
-                    notes.append(f'HTOA extract failed: {exc2}')
-                    if log_entry is not None:
-                        log_entry.status = 'FAILED'
-                        log_entry.notes.append(str(exc2))
-                    return False, None, [], notes
-            else:
-                notes.append(f'HTOA extract failed: {exc}')
-                if log_entry is not None:
-                    log_entry.status = 'FAILED'
-                    log_entry.notes.append(str(exc))
-                return False, None, [], notes
+                    state.notes.append(f'HTOA extract failed: {exc2}')
+                    if state.log_entry is not None:
+                        state.log_entry.status = 'FAILED'
+                        state.log_entry.notes.append(str(exc2))
+                    return False
+            state.notes.append(f'HTOA extract failed: {exc}')
+            if state.log_entry is not None:
+                state.log_entry.status = 'FAILED'
+                state.log_entry.notes.append(str(exc))
+            return False
 
-        if is_digitally_silent(test_wav):
-            notes.append(
-                f'HTOA pregap is digitally silent ({htoa_info.length_sectors} sectors) — not saved'
-            )
-            if log_entry is not None:
-                log_entry.status = 'SKIPPED (silence)'
-                log_entry.notes.append('Digitally silent pregap')
-            try:
-                test_wav.unlink(missing_ok=True)
-            except OSError:
-                pass
-            return False, None, [], notes
+    def _htoa_skip_if_silent(
+        self,
+        htoa_info,
+        state: _HtoaExtractState,
+    ) -> bool:
+        if not is_digitally_silent(state.test_wav):
+            return False
+        state.notes.append(
+            f'HTOA pregap is digitally silent ({htoa_info.length_sectors} sectors) — not saved'
+        )
+        if state.log_entry is not None:
+            state.log_entry.status = 'SKIPPED (silence)'
+            state.log_entry.notes.append('Digitally silent pregap')
+        try:
+            state.test_wav.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return True
 
-        notes.append(f'Non-silent HTOA detected ({htoa_info.duration_label}) — ripping')
-
-        # Mirror Copy Image: first-pass burst skips CRC theater (no burst↔secure compare).
-        if htoa_burst_recovered:
-            mode = 'burst'
-            if not job.burst_mode:
-                notes.append(
-                    'HTOA extracted in burst mode (secure mode failed; disc may be scratched)'
-                )
-
-        dual_pass = False
-        session: SecureTestCopyResult | None = None
-        peak: float | None = None
-        test_crc = ''
-        copy_crc = ''
+    def _htoa_test_and_copy(
+        self,
+        ctx: RipRunContext,
+        htoa_info,
+        state: _HtoaExtractState,
+    ) -> None:
+        """Secure dual-pass HTOA, or single-pass CRC/peak when dual-pass is skipped."""
+        job = ctx.job
         t0 = time.monotonic()
-
-        if job.test_and_copy and not job.burst_mode and mode != 'burst':
-            dual_pass = True
+        if job.test_and_copy and not job.burst_mode and state.mode != 'burst':
+            state.dual_pass = True
 
             def _htoa_flush() -> None:
-                if not defeat_cache:
+                if not ctx.defeat_cache:
                     return
-                report(RipState.RIPPING, 0.25, 'Defeating drive cache before HTOA copy…')
+                state.report(RipState.RIPPING, 0.25, 'Defeating drive cache before HTOA copy…')
                 flush_drive_cache(
                     job.device,
                     job.disc_info,
@@ -133,38 +225,39 @@ class ExtractMixin:
                 )
 
             def _extract_test(dest: Path) -> str:
-                _htoa_extract(dest, pass_mode='secure')
+                self._htoa_extract_wav(ctx, htoa_info, dest, pass_mode='secure')
                 return 'secure'
 
             def _extract_copy(dest: Path) -> str:
-                report(RipState.RIPPING, 0.35, 'Copying HTOA…')
-                _htoa_extract(dest, pass_mode='secure')
+                state.report(RipState.RIPPING, 0.35, 'Copying HTOA…')
+                self._htoa_extract_wav(ctx, htoa_info, dest, pass_mode='secure')
                 return 'secure'
 
             def _extract_burst(dest: Path) -> str:
-                _htoa_extract(dest, pass_mode='burst')
+                self._htoa_extract_wav(ctx, htoa_info, dest, pass_mode='burst')
                 return 'burst'
 
             session = run_secure_test_and_copy(
-                test_wav=test_wav,
-                copy_wav=copy_wav,
+                test_wav=state.test_wav,
+                copy_wav=state.copy_wav,
                 max_retries=max(0, int(job.test_copy_max_retries)),
                 burst_fallback=bool(job.burst_fallback),
                 extract_test=_extract_test,
                 extract_copy=_extract_copy,
                 extract_burst=_extract_burst if job.burst_fallback else None,
-                flush=_htoa_flush if defeat_cache else None,
+                flush=_htoa_flush if ctx.defeat_cache else None,
                 is_cancelled=lambda: self._cancelled,
                 unlink=self._unlink_quiet,
                 reuse_initial_test=True,
                 compute_peak=True,
                 label='HTOA',
             )
+            state.session = session
             if session.burst_recovered:
-                mode = 'burst'
-                htoa_burst_recovered = True
+                state.mode = 'burst'
+                state.burst_recovered = True
                 if session.error and 'recovered in burst' in session.error:
-                    notes.append(session.error)
+                    state.notes.append(session.error)
             elif not session.matched:
                 raise RuntimeError(
                     f'HTOA test/copy CRC mismatch '
@@ -174,31 +267,38 @@ class ExtractMixin:
             else:
                 for line in session.attempt_log:
                     if 'CRC match' in line and 'pass 1:' not in line:
-                        # "pass N: CRC match …" — N-1 is the retry count.
                         try:
                             pass_n = int(line.split(':', 1)[0].split()[-1])
                         except ValueError:
                             pass_n = 0
                         if pass_n > 1:
-                            notes.append(f'HTOA test/copy CRC matched on retry {pass_n - 1}')
-            test_crc = session.test_crc
-            copy_crc = session.copy_crc
-            peak = session.peak
-            wav_for_encode = copy_wav if copy_wav.is_file() else test_wav
+                            state.notes.append(f'HTOA test/copy CRC matched on retry {pass_n - 1}')
+            state.test_crc = session.test_crc
+            state.copy_crc = session.copy_crc
+            state.peak = session.peak
+            state.wav_for_encode = state.copy_wav if state.copy_wav.is_file() else state.test_wav
         else:
-            wav_for_encode = test_wav
-            copy_crc, peak = analyze_wav_for_log(test_wav)
-            test_crc = '' if mode == 'burst' else copy_crc
+            state.wav_for_encode = state.test_wav
+            state.copy_crc, state.peak = analyze_wav_for_log(state.test_wav)
+            state.test_crc = '' if state.mode == 'burst' else state.copy_crc
+        state.elapsed = time.monotonic() - t0
 
-        elapsed = time.monotonic() - t0
-        safe_title = ''.join(c if c not in '<>:"/\\|?*' else '_' for c in title)
+    def _htoa_encode_outputs(
+        self,
+        ctx: RipRunContext,
+        htoa_info,
+        state: _HtoaExtractState,
+    ) -> tuple[bool, Path | None, list[Path], list[str]]:
+        job = ctx.job
+        assert state.wav_for_encode is not None
+        safe_title = ''.join(c if c not in '<>:"/\\|?*' else '_' for c in state.title)
         dests = self._destinations_for_track(job, 1, filename=f'00 - {safe_title}')
         self._ensure_destination_dirs(dests)
         n_targets = max(1, len(dests))
 
         def _htoa_progress(t_i: int, enc_fmt: str, _out_path: Path) -> None:
             enc_frac = 0.7 + (0.15 * (t_i / n_targets))
-            report(
+            state.report(
                 RipState.ENCODING,
                 enc_frac,
                 f'Encoding HTOA to {enc_fmt.upper()}'
@@ -207,70 +307,113 @@ class ExtractMixin:
             )
 
         htoa_outputs = self._encode_wav_to_destinations(
-            wav_for_encode,
+            state.wav_for_encode,
             dests,
             job,
             track_number=0,
-            embed_art=embed_art,
+            embed_art=ctx.embed_art,
             disc_track_count=job.disc_track_count or 0,
-            retitle=title,
+            retitle=state.title,
             write_cover=True,
             on_progress=_htoa_progress,
         )
         primary_out = htoa_outputs[0] if htoa_outputs else None
-
         if primary_out is None:
-            self._unlink_quiet(test_wav, copy_wav)
-            return False, None, [], notes
+            self._unlink_quiet(state.test_wav, state.copy_wav)
+            return False, None, [], state.notes
 
-        if log_entry is not None:
-            intentional_burst = bool(job.burst_mode)
+        if state.log_entry is not None:
+            session = state.session
             extracted = _TrackExtract(
-                mode=mode,
-                test_crc=test_crc if dual_pass and not htoa_burst_recovered else '',
-                copy_crc=copy_crc or test_crc,
-                peak=peak,
-                elapsed=elapsed,
+                mode=state.mode,
+                test_crc=state.test_crc if state.dual_pass and not state.burst_recovered else '',
+                copy_crc=state.copy_crc or state.test_crc,
+                peak=state.peak,
+                elapsed=state.elapsed,
                 stats=ParanoiaStats(),
                 matched=bool(
-                    dual_pass
+                    state.dual_pass
                     and session is not None
                     and session.matched
-                    and not htoa_burst_recovered
+                    and not state.burst_recovered
                 ),
-                copy_wav=wav_for_encode,
-                test_wav=test_wav,
-                dual_pass=dual_pass and not htoa_burst_recovered,
+                copy_wav=state.wav_for_encode,
+                test_wav=state.test_wav,
+                dual_pass=state.dual_pass and not state.burst_recovered,
                 test_mode=(session.test_mode if session is not None else ''),
                 copy_mode=(
                     session.copy_mode
                     if session is not None
-                    else ('burst' if mode == 'burst' else mode)
+                    else ('burst' if state.mode == 'burst' else state.mode)
                 ),
                 attempt_log=list(session.attempt_log) if session is not None else [],
                 expected_wav_bytes=44 + int(htoa_info.length_sectors) * 2352,
             )
             self._apply_extract_to_log(
-                log_entry,
+                state.log_entry,
                 extracted=extracted,
                 sectors=int(htoa_info.length_sectors),
                 expected_bytes=extracted.expected_wav_bytes,
                 test_and_copy=bool(job.test_and_copy and not job.burst_mode),
-                intentional_burst=intentional_burst,
-                rip_log=rip_log,
+                intentional_burst=bool(job.burst_mode),
+                rip_log=ctx.rip_log,
             )
-            self._fill_log_entry_outputs(log_entry, dests, htoa_outputs)
-            log_entry.notes.append('Hidden Track One Audio (non-silent pregap)')
+            self._fill_log_entry_outputs(state.log_entry, dests, htoa_outputs)
+            state.log_entry.notes.append('Hidden Track One Audio (non-silent pregap)')
 
-        self._unlink_quiet(test_wav, copy_wav)
+        self._unlink_quiet(state.test_wav, state.copy_wav)
         saved = ', '.join(p.name for p in htoa_outputs)
-        notes.append(f'HTOA saved: {saved}')
-        report(
+        state.notes.append(f'HTOA saved: {saved}')
+        state.report(
             RipState.DONE,
             1.0,
             f'Finished HTOA → {primary_out.name}',
         )
-        return True, primary_out, htoa_outputs, notes
+        return True, primary_out, htoa_outputs, state.notes
+
+    def _rip_htoa_unit(
+        self,
+        ctx: RipRunContext,
+        htoa_info,
+        *,
+        report: Callable | None = None,
+    ) -> tuple[bool, Path | None, list[Path], list[str]]:
+        """Test & copy HTOA; skip if digitally silent.
+
+        Returns ``(ok, primary_path, all_paths, notes)``.
+        """
+        assert ctx.tmp_path is not None
+        if report is None:
+            report = self._htoa_unit_report(ctx)
+        title = htoa_display_title()
+        log_entry = None
+        if ctx.rip_log is not None:
+            log_entry = ctx.rip_log.begin_track(0, title=title)
+        state = _HtoaExtractState(
+            test_wav=ctx.tmp_path / 'htoa_test.wav',
+            copy_wav=ctx.tmp_path / 'htoa_copy.wav',
+            title=title,
+            notes=[],
+            log_entry=log_entry,
+            report=report,
+            mode=job_extract_mode(ctx.job),
+        )
+        if not self._htoa_extract_first_pass(ctx, htoa_info, state):
+            return False, None, [], state.notes
+        if self._htoa_skip_if_silent(htoa_info, state):
+            return False, None, [], state.notes
+
+        state.notes.append(f'Non-silent HTOA detected ({htoa_info.duration_label}) — ripping')
+        # Mirror Copy Image: first-pass burst skips CRC theater (no burst↔secure compare).
+        if state.burst_recovered:
+            state.mode = 'burst'
+            if not ctx.job.burst_mode:
+                state.notes.append(
+                    'HTOA extracted in burst mode (secure mode failed; disc may be scratched)'
+                )
+
+        self._htoa_test_and_copy(ctx, htoa_info, state)
+        return self._htoa_encode_outputs(ctx, htoa_info, state)
 
     def _write_track_cue(
         self,
@@ -455,121 +598,38 @@ class ExtractMixin:
                     all_paths.append(copied)
         return pairs, all_paths
 
-    def _rip_tracks_phase(
+    def _tracks_finish_pending(
         self,
+        ctx: RipRunContext,
+        run: _TrackPhaseRun,
         *,
-        job: RipJob,
-        tracks: list[int],
-        tmp_path: Path,
-        album_dir: Path | None,
-        embed_art: EmbedArtworkSet,
-        defeat_cache: bool,
-        expected_sizes: dict[int, int],
-        ar_verifier: AccurateRipVerifier | None,
-        disc_track_count: int,
-        unit_index: float,
-        total_units: float,
-        report: TrackReportFn,
-        outputs: list[Path],
-        track_output_pairs: list[tuple[int, Path]],
-        ar_results: list[AccurateRipResult],
-        notes: list[str],
-        burst_tracks: list[int],
-        test_copy_mismatches: list[int],
-        rip_log: RipLog | None,
-        skipped_unverified: list[int] | None = None,
+        abandon: bool = False,
     ) -> Path | None:
-        """Process every selected track with secure test & copy.
-
-        Encode of track N overlaps extraction of track N+1 (drive-bound rip
-        with CPU-bound encode). AccurateRip uses one PCM load per track.
-        """
-        skipped_unverified = skipped_unverified if skipped_unverified is not None else []
-        pending: _PendingEncode | None = None
-        # Encode of track N runs while track N+1 is extracted; merge both
-        # stages into one status line instead of letting them alternate.
-        status = OverlapStatus(report)
-        report = status
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix='r2r-enc') as pool:
-
-            def finish_pending(*, abandon: bool = False) -> Path | None:
-                nonlocal pending, album_dir
-                if pending is None:
-                    return album_dir
-                job_pending = pending
-                pending = None
-                self._encode_pending = None
-                if abandon or self._cancelled:
-                    written: list[Path] | None = None
-                    try:
-                        written = job_pending.future.result(timeout=120)
-                    except Exception:
-                        written = None
-                    if written:
-                        # Encode finished — keep outputs (later-track failure or
-                        # cancel after a completed encode both leave a useful rip).
-                        primary_out: Path | None = None
-                        for dest, out_path in zip(job_pending.dests, written, strict=True):
-                            outputs.append(out_path)
-                            if dest.primary:
-                                track_output_pairs.append((job_pending.track_no, out_path))
-                                if primary_out is None:
-                                    primary_out = out_path
-                                    album_dir = dest.meta_dir
-                        self._unlink_quiet(job_pending.test_wav, job_pending.copy_wav)
-                        if job_pending.log_entry is not None and primary_out is not None:
-                            self._fill_log_entry_outputs(
-                                job_pending.log_entry,
-                                job_pending.dests,
-                                written,
-                            )
-                            if job_pending.log_entry.status != 'finished with errors':
-                                job_pending.log_entry.status = 'OK'
-                        return album_dir
-                    # Incomplete / failed encode — remove any partial outputs.
-                    for dest in job_pending.dests:
-                        try:
-                            dest.out_path.unlink(missing_ok=True)
-                        except OSError:
-                            pass
-                    self._unlink_quiet(job_pending.test_wav, job_pending.copy_wav)
-                    return album_dir
-
-                # Blocking join — keep the banner honest while the encoder
-                # finishes (extract of the next track already completed).
-                def _wait_encode_tick(
-                    *,
-                    _tn=job_pending.track_no,
-                    _idx=job_pending.idx,
-                ) -> None:
-                    report(
-                        _tn,
-                        RipState.ENCODING,
-                        index=_idx,
-                        sub=0.95,
-                        message=f'Finishing encode for track {_tn}…',
-                        total_units=total_units,
-                        nudge=True,
-                    )
-
-                if not job_pending.future.done():
-                    report(
-                        job_pending.track_no,
-                        RipState.ENCODING,
-                        index=job_pending.idx,
-                        sub=0.95,
-                        message=(f'Finishing encode for track {job_pending.track_no}…'),
-                        total_units=total_units,
-                    )
-                    with ProgressPulse(_wait_encode_tick):
-                        written = job_pending.future.result()
-                else:
-                    written = job_pending.future.result()
-                primary_out = None
+        """Join the overlapped encode worker and publish finished outputs."""
+        job = ctx.job
+        report = run.status
+        assert report is not None
+        album_dir = run.album_dir
+        if run.pending is None:
+            ctx.album_dir = album_dir
+            return album_dir
+        job_pending = run.pending
+        run.pending = None
+        self._encode_pending = None
+        if abandon or self._cancelled:
+            written: list[Path] | None = None
+            try:
+                written = job_pending.future.result(timeout=120)
+            except Exception:
+                written = None
+            if written:
+                primary_out: Path | None = None
                 for dest, out_path in zip(job_pending.dests, written, strict=True):
-                    outputs.append(out_path)
+                    ctx.outputs.append(out_path)
+                    if run.rg_tracker is not None:
+                        run.rg_tracker.submit(out_path)
                     if dest.primary:
-                        track_output_pairs.append((job_pending.track_no, out_path))
+                        ctx.track_output_pairs.append((job_pending.track_no, out_path))
                         if primary_out is None:
                             primary_out = out_path
                             album_dir = dest.meta_dir
@@ -582,311 +642,488 @@ class ExtractMixin:
                     )
                     if job_pending.log_entry.status != 'finished with errors':
                         job_pending.log_entry.status = 'OK'
-                done_extra = ''
-                if job_pending.extracted.mode == 'burst':
-                    done_extra = ' (burst)'
-                elif job.test_and_copy and job_pending.extracted.copy_crc:
-                    done_extra = f' (test=copy CRC {job_pending.extracted.copy_crc})'
-                if len(job_pending.dests) > 1:
-                    done_extra = f'{done_extra} · {len(job_pending.dests)} encodes'
-                report(
-                    job_pending.track_no,
-                    RipState.DONE,
-                    index=job_pending.idx,
-                    sub=1.0,
-                    message=f'Finished track {job_pending.track_no}{done_extra}',
-                    total_units=total_units,
-                )
+                run.album_dir = album_dir
+                ctx.album_dir = album_dir
                 return album_dir
+            self._unlink_quiet(job_pending.test_wav, job_pending.copy_wav)
+            run.album_dir = album_dir
+            ctx.album_dir = album_dir
+            return album_dir
 
-            for i, track_no in enumerate(tracks):
-                if self._cancelled:
-                    finish_pending(abandon=True)
-                    return album_dir
+        def _wait_encode_tick(
+            *,
+            _tn=job_pending.track_no,
+            _idx=job_pending.idx,
+        ) -> None:
+            report(
+                _tn,
+                RipState.ENCODING,
+                index=_idx,
+                sub=0.95,
+                message=f'Finishing encode for track {_tn}…',
+                total_units=ctx.total_units,
+                nudge=True,
+            )
 
-                idx = unit_index + i
-                toc_track = self._toc_track(job.disc_info, track_no)
-                sectors = toc_track.length_sectors if toc_track else 0
-
-                log_entry = None
-                if rip_log is not None:
-                    log_entry = rip_log.begin_track(
-                        track_no,
-                        title=title_for_track(job.album, track_no),
-                    )
-
-                test_wav = tmp_path / f'track{track_no:02d}_test.wav'
-                copy_wav = tmp_path / f'track{track_no:02d}_copy.wav'
-                expected = expected_sizes.get(track_no)
-
-                # Skip-existing: avoid extract when every destination is present.
-                # Re-verify from the existing primary lossless when possible so
-                # the album cannot "succeed" with unverified leftover files.
-                early_dests = self._destinations_for_track(job, track_no)
-                if (
-                    normalize_existing_files_policy(job.existing_files) == 'skip'
-                    and not early_dests
-                ):
-                    finish_pending()
-                    re_ok = self._reverify_existing_track(
-                        job=job,
-                        track_no=track_no,
-                        tmp_path=tmp_path,
-                        ar_verifier=ar_verifier,
-                        ar_results=ar_results,
-                        log_entry=log_entry,
-                        idx=idx,
-                        total_units=total_units,
-                        report=report,
-                        outputs=outputs,
-                        track_output_pairs=track_output_pairs,
-                        notes=notes,
-                    )
-                    if not re_ok:
-                        if track_no not in skipped_unverified:
-                            skipped_unverified.append(track_no)
-                        notes.append(
-                            f'Skipped track {track_no} (exists; not re-verified — non-archival)'
-                        )
-                        if log_entry is not None:
-                            log_entry.status = 'skipped (exists, unverified)'
-                    else:
-                        notes.append(f'Skipped track {track_no} (exists; re-verified from file)')
-                        if log_entry is not None:
-                            log_entry.status = 'skipped (exists, re-verified)'
-                    # AR re-verify already reported; local path needs an icon here.
-                    skip_verify = None
-                    if re_ok and ar_verifier is None:
-                        skip_verify = local_verify_ok(
-                            track_no, message=f'Track {track_no} already present'
-                        )
-                    elif not re_ok:
-                        skip_verify = local_verify_fail(
-                            track_no,
-                            f'Track {track_no} exists but was not re-verified',
-                        )
-                    report(
-                        track_no,
-                        RipState.DONE,
-                        index=idx,
-                        sub=1.0,
-                        message=(
-                            f'Skipped track {track_no} (exists'
-                            + ('; re-verified)' if re_ok else '; unverified)')
-                        ),
-                        total_units=total_units,
-                        verify_result=skip_verify,
-                    )
-                    continue
-
-                # Extract overlaps the previous track's encode.
-                extracted = self._extract_track_secure(
-                    job=job,
-                    track_no=track_no,
-                    test_wav=test_wav,
-                    copy_wav=copy_wav,
-                    expected=expected,
-                    sectors=sectors,
-                    defeat_cache=defeat_cache,
-                    idx=idx,
-                    total_units=total_units,
-                    report=report,
-                    notes=notes,
-                )
-                if self._cancelled:
-                    finish_pending(abandon=True)
-                    return album_dir
-                if job.test_and_copy and not job.burst_mode and not extracted.matched:
-                    if track_no not in test_copy_mismatches:
-                        test_copy_mismatches.append(track_no)
-                    accept_burst = (
-                        extracted.mode == 'burst'
-                        and job.burst_fallback
-                        and extracted.copy_wav.is_file()
-                    )
-                    if not accept_burst:
-                        finish_pending(abandon=True)
-                        fail_msg = extracted.error or (
-                            f'Test & copy CRC mismatch on track {track_no} '
-                            f'(secure retries exhausted; enable Burst '
-                            f'Fallback to allow insecure recovery)'
-                        )
-                        from ready2rip.verify_mark import attach_crc_verified
-
-                        fail_verify = attach_crc_verified(
-                            local_verify_fail(track_no, fail_msg), False
-                        )
-                        report(
-                            track_no,
-                            RipState.DONE,
-                            index=idx,
-                            sub=1.0,
-                            message=fail_msg,
-                            total_units=total_units,
-                            verify_result=fail_verify,
-                        )
-                        raise _CrcMismatch(track_no, fail_msg)
-
-                if extracted.mode == 'burst' and track_no not in burst_tracks:
-                    burst_tracks.append(track_no)
-
-                self._apply_extract_to_log(
-                    log_entry,
-                    extracted=extracted,
-                    sectors=sectors,
-                    expected_bytes=expected,
-                    test_and_copy=job.test_and_copy,
-                    intentional_burst=bool(job.burst_mode),
-                    rip_log=rip_log,
-                )
-
-                def _verify_tick(*, _tn=track_no, _idx=idx) -> None:
-                    report(
-                        _tn,
-                        RipState.VERIFYING,
-                        index=_idx,
-                        sub=0.84,
-                        message=f'Verifying track {_tn}…',
-                        total_units=total_units,
-                        nudge=True,
-                    )
-
-                with ProgressPulse(_verify_tick):
-                    self._verify_track_databases(
-                        extracted.copy_wav,
-                        track_no,
-                        ar_verifier=ar_verifier,
-                        ar_results=ar_results,
-                        log_entry=log_entry,
-                        idx=idx,
-                        total_units=total_units,
-                        report=report,
-                    )
-
-                # Local green when AR is off; re-attach AR on DONE so coalescing
-                # cannot drop the VERIFYING verify_result mid-rip.
-                from ready2rip.verify_mark import attach_crc_verified
-
-                done_verify = None
-                if ar_verifier is None:
-                    done_verify = local_verify_ok(track_no, message=f'Track {track_no} ripped OK')
-                else:
-                    for r in reversed(ar_results):
-                        if int(r.track_number) == int(track_no):
-                            done_verify = r
-                            break
-                crc_now = log_entry.crc_verified if log_entry is not None else None
-                attach_crc_verified(done_verify, crc_now)
-                report(
-                    track_no,
-                    RipState.DONE,
-                    index=idx,
-                    sub=1.0,
-                    message=f'Ripped track {track_no}',
-                    total_units=total_units,
-                    verify_result=done_verify,
-                )
-
-                if self._cancelled:
-                    finish_pending(abandon=True)
-                    return album_dir
-
-                # Previous encode must finish before we start another (one WAV
-                # encode worker); extract of this track already overlapped it.
-                finish_pending()
-                if self._cancelled:
-                    return album_dir
-
-                dests = self._destinations_for_track(job, track_no)
-                if not dests:
-                    # Skip-existing after extract: destinations appeared; keep
-                    # the just-verified WAV results (already in ar_results).
-                    notes.append(
-                        f'Skipped encode for track {track_no} '
-                        '(output already exists; extract was verified)'
-                    )
-                    if log_entry is not None:
-                        log_entry.status = 'skipped (exists, verified from extract)'
-                    # Attach existing primary path so the album still lists a file.
-                    probe = replace(job, existing_files='overwrite')
-                    existing = self._destinations_for_track(probe, track_no)
-                    if existing:
-                        primary = next((d for d in existing if d.primary), existing[0])
-                        if primary.out_path.is_file():
-                            outputs.append(primary.out_path)
-                            if primary.primary:
-                                track_output_pairs.append((track_no, primary.out_path))
-                                album_dir = primary.meta_dir
-                            if log_entry is not None:
-                                log_entry.output_path = primary.out_path
-                                log_entry.filename = primary.out_path.name
-                    self._unlink_quiet(extracted.test_wav, extracted.copy_wav)
-                    report(
-                        track_no,
-                        RipState.DONE,
-                        index=idx,
-                        sub=1.0,
-                        message=f'Skipped encode track {track_no} (exists)',
-                        total_units=total_units,
-                    )
-                    continue
-
-                self._ensure_destination_dirs(dests)
-                n_targets = max(1, len(dests))
-                pending_label = (
-                    f'Encoding track {track_no}'
-                    + (f' ({n_targets} formats)' if n_targets > 1 else '')
-                    + '…'
-                )
-                report(
-                    track_no,
-                    RipState.ENCODING,
-                    index=idx,
-                    sub=0.90,
-                    message=pending_label,
-                    total_units=total_units,
-                )
-
-                def _encode_activity(msg: str, *, _tn=track_no, _idx=idx) -> None:
-                    status.background(
-                        _tn,
-                        RipState.ENCODING,
-                        index=_idx,
-                        sub=0.92,
-                        message=msg,
-                        total_units=total_units,
-                        nudge=True,
-                    )
-
-                future = pool.submit(
-                    self._encode_wav_to_destinations,
-                    extracted.copy_wav,
-                    dests,
-                    job,
-                    track_number=track_no,
-                    embed_art=embed_art,
-                    disc_track_count=disc_track_count,
-                    write_cover=True,
-                    on_progress=None,
-                    on_activity=_encode_activity,
-                )
-                pending = _PendingEncode(
-                    future=future,
-                    track_no=track_no,
-                    idx=idx,
-                    dests=dests,
-                    extracted=extracted,
-                    test_wav=extracted.test_wav,
-                    copy_wav=extracted.copy_wav,
-                    log_entry=log_entry,
-                )
-                self._encode_pending = pending
-                status.encode_started(track_no, pending_label)
-                future.add_done_callback(lambda _f, _tn=track_no: status.encode_finished(_tn))
-
-            finish_pending(abandon=self._cancelled)
-
+        if not job_pending.future.done():
+            report(
+                job_pending.track_no,
+                RipState.ENCODING,
+                index=job_pending.idx,
+                sub=0.95,
+                message=(f'Finishing encode for track {job_pending.track_no}…'),
+                total_units=ctx.total_units,
+            )
+            with ProgressPulse(_wait_encode_tick):
+                written = job_pending.future.result()
+        else:
+            written = job_pending.future.result()
+        primary_out = None
+        for dest, out_path in zip(job_pending.dests, written, strict=True):
+            ctx.outputs.append(out_path)
+            if run.rg_tracker is not None:
+                run.rg_tracker.submit(out_path)
+            if dest.primary:
+                ctx.track_output_pairs.append((job_pending.track_no, out_path))
+                if primary_out is None:
+                    primary_out = out_path
+                    album_dir = dest.meta_dir
+        self._unlink_quiet(job_pending.test_wav, job_pending.copy_wav)
+        if job_pending.log_entry is not None and primary_out is not None:
+            self._fill_log_entry_outputs(
+                job_pending.log_entry,
+                job_pending.dests,
+                written,
+            )
+            if job_pending.log_entry.status != 'finished with errors':
+                job_pending.log_entry.status = 'OK'
+        done_extra = ''
+        if job_pending.extracted.mode == 'burst':
+            done_extra = ' (burst)'
+        elif job.test_and_copy and job_pending.extracted.copy_crc:
+            done_extra = f' (test=copy CRC {job_pending.extracted.copy_crc})'
+        if len(job_pending.dests) > 1:
+            done_extra = f'{done_extra} · {len(job_pending.dests)} encodes'
+        report(
+            job_pending.track_no,
+            RipState.DONE,
+            index=job_pending.idx,
+            sub=1.0,
+            message=f'Finished track {job_pending.track_no}{done_extra}',
+            total_units=ctx.total_units,
+        )
+        run.album_dir = album_dir
+        ctx.album_dir = album_dir
         return album_dir
+
+    def _tracks_skip_existing(
+        self,
+        ctx: RipRunContext,
+        run: _TrackPhaseRun,
+        *,
+        track_no: int,
+        idx: float,
+        log_entry,
+    ) -> bool:
+        """Skip extract when every destination exists; re-verify when possible."""
+        job = ctx.job
+        report = run.status
+        assert report is not None
+        assert ctx.tmp_path is not None
+        early_dests = self._destinations_for_track(job, track_no)
+        if not (normalize_existing_files_policy(job.existing_files) == 'skip' and not early_dests):
+            return False
+        self._tracks_finish_pending(ctx, run)
+        re_ok = self._reverify_existing_track(
+            job=job,
+            track_no=track_no,
+            tmp_path=ctx.tmp_path,
+            ar_verifier=ctx.ar_verifier,
+            ar_results=ctx.ar_results,
+            log_entry=log_entry,
+            idx=idx,
+            total_units=ctx.total_units,
+            report=report,
+            outputs=ctx.outputs,
+            track_output_pairs=ctx.track_output_pairs,
+            notes=ctx.notes,
+        )
+        if not re_ok:
+            if track_no not in ctx.skipped_unverified:
+                ctx.skipped_unverified.append(track_no)
+            ctx.notes.append(f'Skipped track {track_no} (exists; not re-verified — non-archival)')
+            if log_entry is not None:
+                log_entry.status = 'skipped (exists, unverified)'
+        else:
+            ctx.notes.append(f'Skipped track {track_no} (exists; re-verified from file)')
+            if log_entry is not None:
+                log_entry.status = 'skipped (exists, re-verified)'
+        skip_verify = None
+        if re_ok and ctx.ar_verifier is None:
+            skip_verify = local_verify_ok(track_no, message=f'Track {track_no} already present')
+        elif not re_ok:
+            skip_verify = local_verify_fail(
+                track_no,
+                f'Track {track_no} exists but was not re-verified',
+            )
+        report(
+            track_no,
+            RipState.DONE,
+            index=idx,
+            sub=1.0,
+            message=(
+                f'Skipped track {track_no} (exists'
+                + ('; re-verified)' if re_ok else '; unverified)')
+            ),
+            total_units=ctx.total_units,
+            verify_result=skip_verify,
+        )
+        return True
+
+    def _tracks_reject_mismatch(
+        self,
+        ctx: RipRunContext,
+        run: _TrackPhaseRun,
+        *,
+        track_no: int,
+        idx: float,
+        extracted: _TrackExtract,
+    ) -> None:
+        job = ctx.job
+        report = run.status
+        assert report is not None
+        if track_no not in ctx.test_copy_mismatches:
+            ctx.test_copy_mismatches.append(track_no)
+        accept_burst = (
+            extracted.mode == 'burst' and job.burst_fallback and extracted.copy_wav.is_file()
+        )
+        if accept_burst:
+            return
+        self._tracks_finish_pending(ctx, run, abandon=True)
+        fail_msg = extracted.error or (
+            f'Test & copy CRC mismatch on track {track_no} '
+            f'(secure retries exhausted; enable Burst '
+            f'Fallback to allow insecure recovery)'
+        )
+        from ready2rip.verify_mark import attach_crc_verified
+
+        fail_verify = attach_crc_verified(local_verify_fail(track_no, fail_msg), False)
+        report(
+            track_no,
+            RipState.DONE,
+            index=idx,
+            sub=1.0,
+            message=fail_msg,
+            total_units=ctx.total_units,
+            verify_result=fail_verify,
+        )
+        raise _CrcMismatch(track_no, fail_msg)
+
+    def _tracks_verify_and_report(
+        self,
+        ctx: RipRunContext,
+        run: _TrackPhaseRun,
+        *,
+        track_no: int,
+        idx: float,
+        extracted: _TrackExtract,
+        log_entry,
+        sectors: int,
+        expected: int | None,
+    ) -> None:
+        job = ctx.job
+        report = run.status
+        assert report is not None
+        if extracted.mode == 'burst' and track_no not in ctx.burst_tracks:
+            ctx.burst_tracks.append(track_no)
+
+        self._apply_extract_to_log(
+            log_entry,
+            extracted=extracted,
+            sectors=sectors,
+            expected_bytes=expected,
+            test_and_copy=job.test_and_copy,
+            intentional_burst=bool(job.burst_mode),
+            rip_log=ctx.rip_log,
+        )
+
+        def _verify_tick(*, _tn=track_no, _idx=idx) -> None:
+            report(
+                _tn,
+                RipState.VERIFYING,
+                index=_idx,
+                sub=0.84,
+                message=f'Verifying track {_tn}…',
+                total_units=ctx.total_units,
+                nudge=True,
+            )
+
+        with ProgressPulse(_verify_tick):
+            self._verify_track_databases(
+                extracted.copy_wav,
+                track_no,
+                ar_verifier=ctx.ar_verifier,
+                ar_results=ctx.ar_results,
+                log_entry=log_entry,
+                idx=idx,
+                total_units=ctx.total_units,
+                report=report,
+            )
+
+        from ready2rip.verify_mark import attach_crc_verified
+
+        done_verify = None
+        if ctx.ar_verifier is None:
+            done_verify = local_verify_ok(track_no, message=f'Track {track_no} ripped OK')
+        else:
+            for r in reversed(ctx.ar_results):
+                if int(r.track_number) == int(track_no):
+                    done_verify = r
+                    break
+        crc_now = log_entry.crc_verified if log_entry is not None else None
+        attach_crc_verified(done_verify, crc_now)
+        report(
+            track_no,
+            RipState.DONE,
+            index=idx,
+            sub=1.0,
+            message=f'Ripped track {track_no}',
+            total_units=ctx.total_units,
+            verify_result=done_verify,
+        )
+
+    def _tracks_skip_encode_existing(
+        self,
+        ctx: RipRunContext,
+        run: _TrackPhaseRun,
+        *,
+        track_no: int,
+        idx: float,
+        extracted: _TrackExtract,
+        log_entry,
+    ) -> bool:
+        job = ctx.job
+        report = run.status
+        assert report is not None
+        dests = self._destinations_for_track(job, track_no)
+        if dests:
+            return False
+        ctx.notes.append(
+            f'Skipped encode for track {track_no} (output already exists; extract was verified)'
+        )
+        if log_entry is not None:
+            log_entry.status = 'skipped (exists, verified from extract)'
+        probe = replace(job, existing_files='overwrite')
+        existing = self._destinations_for_track(probe, track_no)
+        if existing:
+            primary = next((d for d in existing if d.primary), existing[0])
+            if primary.out_path.is_file():
+                ctx.outputs.append(primary.out_path)
+                if primary.primary:
+                    ctx.track_output_pairs.append((track_no, primary.out_path))
+                    run.album_dir = primary.meta_dir
+                    ctx.album_dir = run.album_dir
+                if log_entry is not None:
+                    log_entry.output_path = primary.out_path
+                    log_entry.filename = primary.out_path.name
+        self._unlink_quiet(extracted.test_wav, extracted.copy_wav)
+        report(
+            track_no,
+            RipState.DONE,
+            index=idx,
+            sub=1.0,
+            message=f'Skipped encode track {track_no} (exists)',
+            total_units=ctx.total_units,
+        )
+        return True
+
+    def _tracks_queue_encode(
+        self,
+        ctx: RipRunContext,
+        run: _TrackPhaseRun,
+        *,
+        track_no: int,
+        idx: float,
+        extracted: _TrackExtract,
+        log_entry,
+    ) -> None:
+        job = ctx.job
+        report = run.status
+        status = run.status
+        assert report is not None and status is not None and run.pool is not None
+        dests = self._destinations_for_track(job, track_no)
+        self._ensure_destination_dirs(dests)
+        n_targets = max(1, len(dests))
+        pending_label = (
+            f'Encoding track {track_no}'
+            + (f' ({n_targets} formats)' if n_targets > 1 else '')
+            + '…'
+        )
+        report(
+            track_no,
+            RipState.ENCODING,
+            index=idx,
+            sub=0.90,
+            message=pending_label,
+            total_units=ctx.total_units,
+        )
+
+        def _encode_activity(msg: str, *, _tn=track_no, _idx=idx) -> None:
+            status.background(
+                _tn,
+                RipState.ENCODING,
+                index=_idx,
+                sub=0.92,
+                message=msg,
+                total_units=ctx.total_units,
+                nudge=True,
+            )
+
+        future = run.pool.submit(
+            self._encode_wav_to_destinations,
+            extracted.copy_wav,
+            dests,
+            job,
+            track_number=track_no,
+            embed_art=ctx.embed_art,
+            disc_track_count=ctx.disc_track_count,
+            write_cover=True,
+            on_progress=None,
+            on_activity=_encode_activity,
+        )
+        pending = _PendingEncode(
+            future=future,
+            track_no=track_no,
+            idx=idx,
+            dests=dests,
+            extracted=extracted,
+            test_wav=extracted.test_wav,
+            copy_wav=extracted.copy_wav,
+            log_entry=log_entry,
+        )
+        run.pending = pending
+        self._encode_pending = pending
+        status.encode_started(track_no, pending_label)
+        future.add_done_callback(lambda _f, _tn=track_no: status.encode_finished(_tn))
+
+    def _tracks_process_one(
+        self,
+        ctx: RipRunContext,
+        run: _TrackPhaseRun,
+        *,
+        track_no: int,
+        idx: float,
+    ) -> bool:
+        """Extract, verify, and queue encode for one track.
+
+        Returns False when the phase should stop (cancel).
+        """
+        job = ctx.job
+        report = run.status
+        assert report is not None
+        assert ctx.tmp_path is not None
+        toc_track = self._toc_track(job.disc_info, track_no)
+        sectors = toc_track.length_sectors if toc_track else 0
+
+        log_entry = None
+        if ctx.rip_log is not None:
+            log_entry = ctx.rip_log.begin_track(
+                track_no,
+                title=title_for_track(job.album, track_no),
+            )
+
+        test_wav = ctx.tmp_path / f'track{track_no:02d}_test.wav'
+        copy_wav = ctx.tmp_path / f'track{track_no:02d}_copy.wav'
+        expected = ctx.expected_sizes.get(track_no)
+
+        if self._tracks_skip_existing(ctx, run, track_no=track_no, idx=idx, log_entry=log_entry):
+            return True
+
+        extracted = self._extract_track_secure(
+            job=job,
+            track_no=track_no,
+            test_wav=test_wav,
+            copy_wav=copy_wav,
+            expected=expected,
+            sectors=sectors,
+            defeat_cache=ctx.defeat_cache,
+            idx=idx,
+            total_units=ctx.total_units,
+            report=report,
+            notes=ctx.notes,
+        )
+        if self._cancelled:
+            self._tracks_finish_pending(ctx, run, abandon=True)
+            return False
+        if job.test_and_copy and not job.burst_mode and not extracted.matched:
+            self._tracks_reject_mismatch(ctx, run, track_no=track_no, idx=idx, extracted=extracted)
+
+        self._tracks_verify_and_report(
+            ctx,
+            run,
+            track_no=track_no,
+            idx=idx,
+            extracted=extracted,
+            log_entry=log_entry,
+            sectors=sectors,
+            expected=expected,
+        )
+
+        if self._cancelled:
+            self._tracks_finish_pending(ctx, run, abandon=True)
+            return False
+
+        self._tracks_finish_pending(ctx, run)
+        if self._cancelled:
+            return False
+
+        if self._tracks_skip_encode_existing(
+            ctx,
+            run,
+            track_no=track_no,
+            idx=idx,
+            extracted=extracted,
+            log_entry=log_entry,
+        ):
+            return True
+
+        self._tracks_queue_encode(
+            ctx,
+            run,
+            track_no=track_no,
+            idx=idx,
+            extracted=extracted,
+            log_entry=log_entry,
+        )
+        return True
+
+    def _rip_tracks_phase(self, ctx: RipRunContext) -> Path | None:
+        """Process every selected track with secure test & copy.
+
+        Encode of track N overlaps extraction of track N+1 (drive-bound rip
+        with CPU-bound encode). AccurateRip uses one PCM load per track.
+        """
+        assert ctx.tmp_path is not None
+        status = OverlapStatus(ctx.report)
+        run = _TrackPhaseRun(
+            status=status,
+            album_dir=ctx.album_dir,
+            rg_tracker=ctx.rg_tracker,
+        )
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix='r2r-enc') as pool:
+            run.pool = pool
+            for i, track_no in enumerate(ctx.tracks):
+                if self._cancelled:
+                    self._tracks_finish_pending(ctx, run, abandon=True)
+                    ctx.album_dir = run.album_dir
+                    return run.album_dir
+                if not self._tracks_process_one(
+                    ctx, run, track_no=track_no, idx=ctx.unit_index + i
+                ):
+                    return run.album_dir
+            self._tracks_finish_pending(ctx, run, abandon=self._cancelled)
+
+        return run.album_dir
 
     def _extract_track_secure(
         self,

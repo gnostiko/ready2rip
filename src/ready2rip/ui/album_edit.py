@@ -235,6 +235,23 @@ def _place_artist(grid: Gtk.Grid, title: Gtk.Widget, artist: Gtk.Widget, *, belo
         artist.remove_css_class('ready2rip-track-artist-below')
     grid.set_row_spacing(6 if below else 0)
     artist._r2r_below = below
+    _sync_artist_below_dimming(artist, below=below)
+
+
+def _sync_artist_below_dimming(artist: Gtk.Widget, *, below: bool) -> None:
+    """Under-title artist uses stock ``.dimmed``; restore empty-state dimming beside Title."""
+    label = artist.get_first_child()
+    if not isinstance(label, Gtk.Label):
+        return
+    if below:
+        label.add_css_class('dimmed')
+        return
+    entry = label.get_next_sibling()
+    empty = isinstance(entry, Gtk.Entry) and not (entry.get_text() or '').strip()
+    if empty or label.get_label() in ('', '—'):
+        label.add_css_class('dimmed')
+    else:
+        label.remove_css_class('dimmed')
 
 
 def apply_track_column_layout(window: Ready2RipWindow) -> None:
@@ -289,7 +306,7 @@ def track_caption(
 ) -> Gtk.Label:
     label = Gtk.Label(label=text)
     label.add_css_class('caption')
-    label.add_css_class('dim-label')
+    label.add_css_class('dimmed')
     for name in extra_classes:
         label.add_css_class(name)
     label.set_xalign(xalign)
@@ -323,7 +340,7 @@ def make_track_field(
     label.set_ellipsize(Pango.EllipsizeMode.END)
     label.set_valign(Gtk.Align.BASELINE)
     if not value:
-        label.add_css_class('dim-label')
+        label.add_css_class('dimmed')
 
     entry = Gtk.Entry()
     entry.set_text(value)
@@ -367,7 +384,7 @@ def make_track_column_header(
     select_all.set_tooltip_text('Select all tracks')
     select_all.connect('toggled', window._on_select_all_toggled)
     window._track_select_all = select_all
-    num_ph = track_caption('#', 'ready2rip-track-num', xalign=0.5)
+    num_ph = track_caption('#', 'ready2rip-track-num', 'numeric', xalign=0.5)
     align_track_row_baseline(select_all, num_ph, lead)
     lead.append(select_all)
     lead.append(num_ph)
@@ -409,7 +426,7 @@ def make_track_column_header(
     window._track_lyrics_header = lyrics_h
     meta.append(lyrics_h)
 
-    dur_h = track_caption('Time', 'ready2rip-track-dur', xalign=1.0)
+    dur_h = track_caption('Time', 'ready2rip-track-dur', 'numeric', xalign=1.0)
     window._track_dur_size.add_widget(dur_h)
     meta.append(dur_h)
 
@@ -493,7 +510,8 @@ def make_track_edit_row(
     num = Gtk.Label(label=f'{number:02d}')
     num.add_css_class('ready2rip-track-text')
     num.add_css_class('ready2rip-track-num')
-    num.add_css_class('dim-label')
+    num.add_css_class('numeric')
+    num.add_css_class('dimmed')
     num.set_xalign(0.5)
     align_track_row_baseline(check, num, lead)
     lead.append(check)
@@ -539,6 +557,8 @@ def make_track_edit_row(
     dur = Gtk.Label(label=duration_label)
     dur.add_css_class('ready2rip-track-text')
     dur.add_css_class('ready2rip-track-dur')
+    dur.add_css_class('numeric')
+    dur.add_css_class('dimmed')
     dur.set_xalign(1.0)
     dur.set_valign(Gtk.Align.BASELINE)
     window._track_dur_size.add_widget(dur)
@@ -706,7 +726,7 @@ def attach_track_extras_panel(
         cell.set_hexpand(True)
         caption = Gtk.Label(label=title)
         caption.add_css_class('caption')
-        caption.add_css_class('dim-label')
+        caption.add_css_class('dimmed')
         caption.set_xalign(0.0)
         if key == 'composer':
             placeholder = 'Composer One; Composer Two'

@@ -3,10 +3,25 @@
 
 from __future__ import annotations
 
-from ready2rip.rip._engine_shared import *  # noqa: F403
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ready2rip.rip._engine_shared import (
+    find_cdparanoia,
+    log,
+    run_paranoia_streaming,
+    subprocess,
+    subprocess_env_for,
+    wav_size_minimum,
+)
+
+if TYPE_CHECKING:
+    from ready2rip.disc.overread import OverreadCapability
+    from ready2rip.rip.paranoia_stats import ParanoiaStats
 
 # NOTE: This mixin is composed onto RipEngine. Method bodies expect the full
-# RipEngine attribute/helper surface (imports resolved in engine.py).
+# RipEngine attribute/helper surface; shared names are imported from _engine_shared.
 
 
 class ParanoiaMixin:
@@ -194,7 +209,7 @@ class ParanoiaMixin:
     ) -> None:
         code, stderr = self._run_capture(cmd, what=what, timeout=timeout)
         if self._cancelled:
-            return
+            raise RuntimeError('Rip cancelled')
         if code != 0:
             detail = (stderr or '').strip() or f'exit {code}'
             if len(detail) > 400:
@@ -242,8 +257,10 @@ class ParanoiaMixin:
                 try:
                     proc.communicate(timeout=5)
                 except Exception:
-                    pass
+                    log.debug('Could not reap timed-out %s process', what, exc_info=True)
                 raise RuntimeError(f'{what} timed out after {timeout}s') from None
+            if self._cancelled:
+                raise RuntimeError('Rip cancelled')
             code = proc.returncode if proc is not None else -1
             return (code if code is not None else -1), stdout or '', stderr or ''
         except OSError as exc:

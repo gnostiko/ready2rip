@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Destination / naming / maintenance preference rows for the main window."""
+"""Destination / naming / maintenance preference rows for the Preferences dialog."""
 
 from __future__ import annotations
 
@@ -17,46 +17,46 @@ from ready2rip.settings import (
 )
 
 if TYPE_CHECKING:
-    from ready2rip.window import Ready2RipWindow
+    from ready2rip.ui.prefs_controller import PreferencesController
 
 
-def build_files_naming_settings(window: Ready2RipWindow, settings: Any) -> None:
+def build_files_naming_settings(prefs: PreferencesController, settings: Any) -> None:
     """Populate Destination, Naming, and Maintenance groups."""
     # HIG: show the chosen folder as a row subtitle and pick it with the file
     # chooser (portal-aware) instead of a free-text path entry. Empty setting =
     # the Music folder; a reset button appears only for a custom folder.
-    window._output_row = Adw.ActionRow(title='Output Folder')
-    window._output_row.set_use_markup(False)  # paths may contain & or <
-    window._output_row.add_css_class('property')
+    prefs._output_row = Adw.ActionRow(title='Output Folder')
+    prefs._output_row.set_use_markup(False)  # paths may contain & or <
+    prefs._output_row.add_css_class('property')
     reset = Gtk.Button(icon_name='edit-undo-symbolic')
     reset.set_tooltip_text('Use Music Folder')
     reset.update_property([Gtk.AccessibleProperty.LABEL], ['Use Music Folder'])
     reset.add_css_class('flat')
     reset.set_valign(Gtk.Align.CENTER)
-    reset.connect('clicked', window._on_reset_output_folder)
-    window._output_reset_button = reset
-    window._output_row.add_suffix(reset)
-    browse = window._folder_browse_button(window._on_choose_output_folder)
+    reset.connect('clicked', prefs._on_reset_output_folder)
+    prefs._output_reset_button = reset
+    prefs._output_row.add_suffix(reset)
+    browse = prefs.folder_browse_button(prefs._on_choose_output_folder)
     browse.update_property([Gtk.AccessibleProperty.LABEL], ['Choose Output Folder'])
-    window._output_row.add_suffix(browse)
-    window._output_row.set_activatable_widget(browse)
-    window._refresh_output_row()
-    window._add_pref(window.destination_group, window._output_row)
+    prefs._output_row.add_suffix(browse)
+    prefs._output_row.set_activatable_widget(browse)
+    prefs._refresh_output_row()
+    prefs.add_pref(prefs.window.destination_group, prefs._output_row)
 
-    window._existing_files = [sid for sid, _label in EXISTING_FILE_POLICIES]
-    window._existing_files_row = Adw.ComboRow(title='Existing Files')
-    window._existing_files_row.set_model(
+    prefs._existing_files = [sid for sid, _label in EXISTING_FILE_POLICIES]
+    prefs._existing_files_row = Adw.ComboRow(title='Existing Files')
+    prefs._existing_files_row.set_model(
         Gtk.StringList.new([label for _sid, label in EXISTING_FILE_POLICIES])
     )
-    window._existing_files_row.set_tooltip_text('What to do when an output file already exists')
-    window._select_combo(
-        window._existing_files_row,
-        window._existing_files,
+    prefs._existing_files_row.set_tooltip_text('What to do when an output file already exists')
+    prefs.select_combo(
+        prefs._existing_files_row,
+        prefs._existing_files,
         normalize_existing_files_policy(settings.existing_files),
     )
-    window._existing_files_row.connect('notify::selected', window._on_existing_files_changed)
-    window._add_pref(window.destination_group, window._existing_files_row)
+    prefs._existing_files_row.connect('notify::selected', prefs._on_existing_files_changed)
+    prefs.add_pref(prefs.window.destination_group, prefs._existing_files_row)
 
     from ready2rip.ui.prefs_naming import NamingSection
 
-    window.naming_section = NamingSection(window, settings)
+    prefs.window.naming_section = NamingSection(prefs.window, settings)

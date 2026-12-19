@@ -10,7 +10,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ready2rip.util import subprocess_env_for
+from ready2rip.util import run_tool
 
 log = logging.getLogger(__name__)
 
@@ -65,14 +65,7 @@ def _fill_from_udev(info: DriveInfo) -> None:
         return
     try:
         udev_cmd = [udevadm, 'info', '--query=property', f'--name={info.device}']
-        completed = subprocess.run(
-            udev_cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            env=subprocess_env_for(udev_cmd),
-        )
+        completed = run_tool(udev_cmd, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return
 
@@ -180,14 +173,7 @@ def _fill_from_cd_drive(info: DriveInfo) -> None:
         return
     try:
         cd_drive_cmd = [cd_drive, '-q', info.device]
-        completed = subprocess.run(
-            cd_drive_cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env=subprocess_env_for(cd_drive_cmd),
-        )
+        completed = run_tool(cd_drive_cmd, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return
     text = (completed.stdout or '') + '\n' + (completed.stderr or '')
@@ -209,14 +195,7 @@ def _fill_from_cdparanoia(info: DriveInfo) -> None:
         return
     try:
         cp_cmd = [cdparanoia, '-Q', '-d', info.device]
-        completed = subprocess.run(
-            cp_cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            env=subprocess_env_for(cp_cmd),
-        )
+        completed = run_tool(cp_cmd, timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         return
     text = (completed.stderr or '') + '\n' + (completed.stdout or '')

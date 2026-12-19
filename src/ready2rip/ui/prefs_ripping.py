@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Ripping / verify preference rows for the main window."""
+"""Ripping / verify preference rows for the Preferences dialog."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from ready2rip.settings_defs import RIP_MODES, normalize_rip_mode
 from ready2rip.ui.prefs_common import info_button
 
 if TYPE_CHECKING:
-    from ready2rip.window import Ready2RipWindow
+    from ready2rip.ui.prefs_controller import PreferencesController
 
 # Each option is described once, in its group's header ⓘ popover: no row
 # tooltips or subtitles, and never a group description.
@@ -42,15 +42,16 @@ EXTRAS_HELP = (
 )
 
 
-def build_ripping_settings(window: Ready2RipWindow, settings: Any) -> None:
-    """Populate verify / extras / automation groups on *window*."""
+def build_ripping_settings(prefs: PreferencesController, settings: Any) -> None:
+    """Populate verify / extras / automation groups on *prefs*."""
+    window = prefs.window
     mode = normalize_rip_mode(settings.rip_mode)
-    window._rip_modes = [mid for mid, _label in RIP_MODES]
-    window._rip_mode_row = Adw.ComboRow(title='Rip Mode')
-    window._rip_mode_row.set_model(Gtk.StringList.new([label for _mid, label in RIP_MODES]))
-    window._select_combo(window._rip_mode_row, window._rip_modes, mode)
-    window._rip_mode_row.connect('notify::selected', window._on_rip_mode_changed)
-    window._add_pref(window.verify_group, window._rip_mode_row)
+    prefs._rip_modes = [mid for mid, _label in RIP_MODES]
+    prefs._rip_mode_row = Adw.ComboRow(title='Rip Mode')
+    prefs._rip_mode_row.set_model(Gtk.StringList.new([label for _mid, label in RIP_MODES]))
+    prefs.select_combo(prefs._rip_mode_row, prefs._rip_modes, mode)
+    prefs._rip_mode_row.connect('notify::selected', prefs._on_rip_mode_changed)
+    prefs.add_pref(window.verify_group, prefs._rip_mode_row)
 
     display = window.get_display()
     window.verify_group.set_header_suffix(
@@ -60,73 +61,88 @@ def build_ripping_settings(window: Ready2RipWindow, settings: Any) -> None:
         info_button(display, EXTRAS_HELP, 'About Extras', markup=True)
     )
 
-    switches: list[tuple[str, Adw.PreferencesGroup, str, bool, object]] = [
+    # (attr, group, title, active, store_key or None, custom_handler or None)
+    switches: list[tuple[str, Adw.PreferencesGroup, str, bool, str | None, object | None]] = [
         (
             '_ar_row',
             window.verify_group,
             'AccurateRip',
             settings.verify_accuraterip,
-            window._on_ar_toggled,
+            None,
+            prefs._on_ar_toggled,
         ),
         (
             '_burst_row',
             window.verify_group,
             'Burst Fallback',
             settings.burst_fallback,
-            window._on_burst_toggled,
+            'burst_fallback',
+            None,
         ),
         (
             '_copy_image_row',
             window.extras_group,
             'Copy Image',
             settings.copy_image,
-            window._on_copy_image_toggled,
+            None,
+            prefs._on_copy_image_toggled,
         ),
         (
             '_htoa_row',
             window.extras_group,
             'Hidden Track (HTOA)',
             settings.rip_htoa,
-            window._on_htoa_toggled,
+            'rip_htoa',
+            None,
         ),
         (
             '_data_tracks_row',
             window.extras_group,
             'Data Tracks',
             settings.rip_data_tracks,
-            window._on_data_tracks_toggled,
+            'rip_data_tracks',
+            None,
         ),
         (
             '_log_row',
             window.extras_group,
             'Write Log',
             settings.write_rip_log,
-            window._on_log_toggled,
+            'write_rip_log',
+            None,
         ),
         (
             '_cue_row',
             window.extras_group,
             'Write CUE Sheet',
             settings.write_cue_file,
-            window._on_cue_toggled,
+            'write_cue_file',
+            None,
         ),
         (
             '_auto_rip_row',
             window.automation_group,
             'Auto-Rip',
             settings.auto_rip,
-            window._on_auto_rip_toggled,
+            None,
+            prefs._on_auto_rip_toggled,
         ),
         (
             '_auto_eject_row',
             window.automation_group,
             'Auto-Eject',
             settings.auto_eject,
-            window._on_auto_eject_toggled,
+            'auto_eject',
+            None,
         ),
     ]
-    for attr, group, title, active, handler in switches:
-        row = window._make_switch_row(title=title, active=active, handler=handler)
-        setattr(window, attr, row)
-        window._add_pref(group, row)
-    window._sync_rip_mode_sensitivity(mode)
+    for attr, group, title, active, store_key, handler in switches:
+        row = prefs.make_switch_row(
+            title=title,
+            active=active,
+            store_key=store_key,
+            handler=handler,
+        )
+        setattr(prefs, attr, row)
+        prefs.add_pref(group, row)
+    prefs._sync_rip_mode_sensitivity(mode)

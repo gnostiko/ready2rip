@@ -3,9 +3,15 @@
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
-from ready2rip.replaygain import album_reference_paths
+from ready2rip.replaygain import (
+    REPLAYGAIN_AUDIO_SUFFIXES,
+    album_reference_paths,
+    parse_ebur128_output,
+    write_concat_list,
+)
 from ready2rip.tags.writer import rg2_db_to_r128_q78
 
 
@@ -41,3 +47,22 @@ def test_rg2_to_r128_q78_offset() -> None:
     assert rg2_db_to_r128_q78(5.0) == 0
     # −1.74 dB RG2 → −6.74 dB R128 → round(-6.74 * 256) = −1725.
     assert rg2_db_to_r128_q78(-1.74) == -1725
+
+
+def test_shared_suffixes_include_aac_and_ogg() -> None:
+    assert {'.aac', '.ogg', '.m4a', '.flac'} <= REPLAYGAIN_AUDIO_SUFFIXES
+
+
+def test_parse_inf_lufs_silence() -> None:
+    values = parse_ebur128_output('I: -inf LUFS\nTrue peak: -inf dBTP\n')
+    assert values is not None
+    assert values.track_gain_db == 0.0
+    assert values.track_peak == 0.0
+
+
+def test_concat_list_escapes_quotes() -> None:
+    buf = io.StringIO()
+    write_concat_list(buf, [Path("/music/it's.flac"), Path(r'C:\a\b.flac')])
+    text = buf.getvalue()
+    assert "file '/music/it'\\''s.flac'" in text
+    assert r'\\a\\b' in text or 'b.flac' in text

@@ -13,9 +13,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from gi.repository import Gtk
 
-# Adwaita ease-out cubic.
-_EASE = 'cubic-bezier(0.33, 1, 0.68, 1)'
-
 
 def window_css() -> str:
     """App CSS aligned with Adwaita / GNOME HIG spacing.
@@ -24,204 +21,164 @@ def window_css() -> str:
     Cover size is set via widget size_request, not CSS, so resize does not
     force a stylesheet reload.
     """
-    return f"""
-.ready2rip-art-group {{
+    return """
+.ready2rip-art-group {
     margin: 0;
-}}
-.ready2rip-art-group list.boxed-list {{
+}
+.ready2rip-art-group list.boxed-list {
     background-color: transparent;
     box-shadow: none;
     border-radius: 0;
-}}
-.ready2rip-art-group row {{
+}
+.ready2rip-art-group row {
     padding: 0;
     min-height: 0;
     background-color: transparent;
     box-shadow: none;
     border: none;
-}}
+}
 .ready2rip-art-group row:hover,
 .ready2rip-art-group row:active,
-.ready2rip-art-group row:selected {{
+.ready2rip-art-group row:selected {
     background-color: transparent;
     box-shadow: none;
-}}
+}
 
-.ready2rip-cover-frame {{
+.ready2rip-cover-frame {
     /* Keep Adwaita's .card radius (12px, same as the boxed list beside it);
        the frame clips the picture with overflow: hidden (set in code). */
     border-radius: 12px;
-}}
-.ready2rip-cover-frame.ready2rip-cover-empty {{
-    background-color: alpha(@window_fg_color, 0.06);
-}}
-.ready2rip-cover-picture {{
+}
+.ready2rip-cover-frame.ready2rip-cover-empty {
+    background-color: color-mix(in srgb, var(--window-fg-color) 6%, transparent);
+}
+.ready2rip-cover-picture {
     border-radius: 12px;
-}}
-image.ready2rip-cover-placeholder {{
-    color: alpha(@window_fg_color, 0.35);
-}}
-label.ready2rip-cover-bubble {{
-    background-color: alpha(black, 0.55);
-    color: white;
+}
+image.ready2rip-cover-placeholder {
+    color: color-mix(in srgb, var(--window-fg-color) 35%, transparent);
+}
+/* Background/foreground from libadwaita .osd (incl. High Contrast). */
+label.ready2rip-cover-bubble {
     border-radius: 999px;
     padding: 3px 10px;
     min-height: 22px;
-}}
-.ready2rip-album-locked {{
+}
+.ready2rip-album-locked {
     /* Keep text readable while ripping; do not grey EntryRows. */
     opacity: 1;
-}}
+}
 /* Album uses stock AdwEntryRow metrics (header min-height 50px, 12px
    side margins). Avoid compact overrides that fight Adwaita. */
 
-.ready2rip-rip-bar {{
-    background-color: @window_bg_color;
+.ready2rip-rip-bar {
+    background-color: var(--window-bg-color);
     min-height: 48px;
-}}
+}
 
-.ready2rip-flash-veil {{
-    background-color: @success_bg_color;
-    opacity: 0;
-    transition: opacity 200ms {_EASE};
-}}
-.ready2rip-flash-veil.error {{
-    background-color: @error_bg_color;
-}}
-.ready2rip-flash-veil.visible {{
-    opacity: 0.34;
-}}
-
-button.ready2rip-setup-icon {{
+button.ready2rip-setup-icon {
     opacity: 0.55;
-}}
-button.ready2rip-setup-icon:hover {{
+}
+button.ready2rip-setup-icon:hover {
     opacity: 1;
-}}
+}
 
 /* Find Release: cover thumbnails (Adwaita 6px radius for small images). */
-.ready2rip-release-thumb {{
+.ready2rip-release-thumb {
     border-radius: 6px;
-    background-color: alpha(currentColor, 0.08);
-}}
-
-/* Keyboard Shortcuts fallback: same metrics as Adwaita's shortcut > .keycap. */
-label.ready2rip-keycap {{
-    min-width: 20px;
-    min-height: 25px;
-    padding: 2px 6px;
-    border-radius: 6px;
-    font-size: smaller;
-}}
+    background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
 
 /* Match AdwActionRow / AdwEntryRow: 12px side inset, 50px header band. */
-.ready2rip-track-row {{
+.ready2rip-track-row {
     padding: 0 12px;
     min-height: 50px;
-}}
-.ready2rip-track-header {{
+}
+.ready2rip-track-header {
     opacity: 0.85;
-}}
-.ready2rip-track-header .ready2rip-track-row {{
+}
+.ready2rip-track-header .ready2rip-track-row {
     padding: 0 12px;
     min-height: 50px;
-}}
-.ready2rip-track-lead {{
+}
+.ready2rip-track-lead {
     min-width: 3.6em;
-}}
+}
 /* Drop Adwaita check padding so the indicator shares the row text baseline. */
-.ready2rip-track-lead checkbutton {{
+.ready2rip-track-lead checkbutton {
     margin: 0;
     padding: 0;
     min-height: 0;
     min-width: 0;
-}}
-.ready2rip-track-text {{
+}
+.ready2rip-track-text {
     padding: 0;
-}}
-.ready2rip-track-num {{
+}
+.ready2rip-track-num {
     min-width: 2em;
-    font-feature-settings: "tnum";
-    opacity: 0.7;
-}}
+}
 /* Title and Artist are the flexible columns: they ellipsize and give way
    first, so Time and Verify never clip. */
 .ready2rip-track-title,
-.ready2rip-track-artist {{
+.ready2rip-track-artist {
     min-width: 40px;
-}}
-.ready2rip-track-composer {{
+}
+.ready2rip-track-composer {
     min-width: 72px;
-}}
-/* Compact width: artist sits under the title as secondary text (HIG: vary
-   colour / size between text elements in one row). */
-.ready2rip-track-artist-below > label {{
-    opacity: 0.55;
-}}
-.ready2rip-track-extras-slot {{
+}
+.ready2rip-track-extras-slot {
     min-width: 1.5em;
-}}
-button.ready2rip-track-extras-toggle {{
+}
+button.ready2rip-track-extras-toggle {
     padding: 0;
     min-height: 24px;
     min-width: 24px;
-}}
+}
 button.ready2rip-track-extras-toggle:checked,
-button.ready2rip-track-extras-toggle:checked:hover {{
-    background: alpha(currentColor, 0.08);
+button.ready2rip-track-extras-toggle:checked:hover {
+    background: color-mix(in srgb, currentColor 8%, transparent);
     box-shadow: none;
-}}
-button.ready2rip-track-extras-toggle image.ready2rip-track-extras-arrow {{
+}
+button.ready2rip-track-extras-toggle image.ready2rip-track-extras-arrow {
     opacity: 0.55;
-}}
+}
 /* Lyrics indicator: a small dim glyph before Time; empty when a track has none. */
-.ready2rip-track-lyrics {{
+.ready2rip-track-lyrics {
     min-width: 24px;
     min-height: 24px;
-}}
+}
 .ready2rip-track-lyrics-button,
-.ready2rip-track-lyrics-button > button {{
+.ready2rip-track-lyrics-button > button {
     padding: 0;
     min-height: 24px;
     min-width: 24px;
-}}
-.ready2rip-track-lyrics-button image.ready2rip-track-lyrics-icon {{
+}
+.ready2rip-track-lyrics-button image.ready2rip-track-lyrics-icon {
     opacity: 0.55;
-}}
+}
 .ready2rip-track-lyrics-button:hover image.ready2rip-track-lyrics-icon,
 .ready2rip-track-lyrics-button:checked image.ready2rip-track-lyrics-icon,
-.ready2rip-track-lyrics-button > button:checked image.ready2rip-track-lyrics-icon {{
+.ready2rip-track-lyrics-button > button:checked image.ready2rip-track-lyrics-icon {
     opacity: 1;
-}}
+}
 /* Trailing column after Time: center caption/icon toward the row edge. */
-.ready2rip-track-status {{
+.ready2rip-track-status {
     min-width: 4em;
     min-height: 24px;
-}}
-.ready2rip-track-status-icon {{
+}
+.ready2rip-track-status-icon {
     min-width: 16px;
     min-height: 16px;
-}}
-.ready2rip-track-status-ok {{
-    color: @success_color;
-}}
-.ready2rip-track-status-warning {{
-    color: @warning_color;
-}}
-.ready2rip-track-status-error {{
-    color: @error_color;
-}}
-.ready2rip-track-credits-panel {{
+}
+.ready2rip-track-credits-panel {
     padding: 6px 12px 12px 12px;
-}}
-.ready2rip-track-dur {{
+}
+.ready2rip-track-dur {
     min-width: 3em;
-    font-feature-settings: "tnum";
-    opacity: 0.65;
-}}
-entry.ready2rip-track-entry {{
+}
+entry.ready2rip-track-entry {
     min-height: 34px;
-}}
+}
 """
 
 

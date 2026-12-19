@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
+
+log = logging.getLogger(__name__)
 
 
 class ProgressPulse:
@@ -33,12 +36,12 @@ class ProgressPulse:
             try:
                 self._on_tick()
             except Exception:
-                pass
+                log.debug('Progress pulse tick failed', exc_info=True)
             while not self._stop.wait(self._interval):
                 try:
                     self._on_tick()
                 except Exception:
-                    pass
+                    log.debug('Progress pulse tick failed', exc_info=True)
 
         self._thread = threading.Thread(target=_loop, name='r2r-progress-pulse', daemon=True)
         self._thread.start()

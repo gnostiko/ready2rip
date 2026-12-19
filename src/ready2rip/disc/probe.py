@@ -8,7 +8,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field, replace
 
-from ready2rip.util import find_cdparanoia, subprocess_env_for
+from ready2rip.util import find_cdparanoia, run_tool
 
 log = logging.getLogger(__name__)
 
@@ -103,17 +103,9 @@ def probe_disc(device: str = '/dev/sr0') -> DiscInfo | None:
         # Keep TOC probe bounded. Always run off the GTK thread — cdparanoia can
         # block for several seconds while the drive spins up.
         probe_cmd = [cdparanoia, '-Q', '-d', device]
-        completed = subprocess.run(
-            probe_cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=20,
-            # Start a new session so a timed-out probe does not leave orphans
-            # holding the device open.
-            start_new_session=True,
-            env=subprocess_env_for(probe_cmd),
-        )
+        # Start a new session so a timed-out probe does not leave orphans
+        # holding the device open.
+        completed = run_tool(probe_cmd, timeout=20, start_new_session=True)
     except (OSError, subprocess.TimeoutExpired):
         return None
 

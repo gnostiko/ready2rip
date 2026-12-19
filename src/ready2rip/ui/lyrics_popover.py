@@ -37,7 +37,7 @@ def build_lyrics_popover(view: LyricsView | None, number: int) -> Gtk.Popover:
 
     if view is None:
         empty = Gtk.Label(label='No lyrics', xalign=0.0)
-        empty.add_css_class('dim-label')
+        empty.add_css_class('dimmed')
         empty.set_margin_start(12)
         empty.set_margin_end(12)
         box.append(empty)
@@ -54,7 +54,7 @@ def build_lyrics_popover(view: LyricsView | None, number: int) -> Gtk.Popover:
     title.set_selectable(False)
     caption = Gtk.Label(label=view.caption, xalign=0.0)
     caption.add_css_class('caption')
-    caption.add_css_class('dim-label')
+    caption.add_css_class('dimmed')
     header.append(title)
     header.append(caption)
     box.append(header)

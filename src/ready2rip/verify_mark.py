@@ -33,9 +33,9 @@ ICON_OK = 'emblem-ok-symbolic'
 ICON_WARNING = 'dialog-warning-symbolic'
 ICON_ERROR = 'window-close-symbolic'
 
-CSS_OK = 'ready2rip-track-status-ok'
-CSS_WARNING = 'ready2rip-track-status-warning'
-CSS_ERROR = 'ready2rip-track-status-error'
+CSS_OK = 'success'
+CSS_WARNING = 'warning'
+CSS_ERROR = 'error'
 
 # CSS classes the Verify icon may carry; always stripped before re-applying.
 VERIFY_STATUS_CSS = (CSS_OK, CSS_WARNING, CSS_ERROR)

@@ -13,12 +13,12 @@
 
     <!-- Main window geometry (saved on close, restored on launch). -->
     <key name="window-width" type="i">
-      <default>900</default>
+      <default>920</default>
       <summary>Main window width</summary>
     </key>
 
     <key name="window-height" type="i">
-      <default>640</default>
+      <default>720</default>
       <summary>Main window height</summary>
     </key>
 
@@ -49,10 +49,10 @@
         <choice value="alac"/>
       </choices>
       <default>'flac'</default>
-      <summary>Encoder / output format (lossless only)</summary>
+      <summary>Archive Format (lossless only)</summary>
       <description>
-        The first rip is always lossless (FLAC, WAV, AIFF, WavPack, or ALAC).
-        Use Additional Format for MP3, AAC, Opus, or Ogg Vorbis companions.
+        The Archive Format is always lossless (FLAC, WAV, AIFF, WavPack, or ALAC).
+        Use Portable Copy for MP3, AAC, Opus, or Ogg Vorbis companions.
       </description>
     </key>
 
@@ -153,7 +153,7 @@
 
     <key name="also-encode" type="b">
       <default>false</default>
-      <summary>Additional Format: also save a smaller copy from the same rip</summary>
+      <summary>Portable Copy: also save a smaller copy from the same rip</summary>
     </key>
 
     <key name="also-encode-format" type="s">
@@ -164,7 +164,7 @@
         <choice value="vorbis"/>
       </choices>
       <default>'mp3'</default>
-      <summary>Format when Additional Format is on</summary>
+      <summary>Format when Portable Copy is on</summary>
     </key>
 
     <key name="also-encode-folder" type="s">
@@ -174,12 +174,12 @@
         <choice value="custom_folder"/>
       </choices>
       <default>'format_subdir'</default>
-      <summary>Where additional encodes are written</summary>
+      <summary>Where the Portable Copy is written</summary>
     </key>
 
     <key name="also-encode-directory" type="s">
       <default>''</default>
-      <summary>Output root for additional encodes when a custom folder is selected</summary>
+      <summary>Output root for the Portable Copy when a custom folder is selected</summary>
     </key>
 
     <key name="embed-artwork" type="b">

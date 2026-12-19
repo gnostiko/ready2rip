@@ -33,7 +33,6 @@ class ChooseReleaseDialog(Adw.Dialog):
         super().__init__(**kwargs)
         self.set_title('Choose Release')
         self.set_content_width(560)
-        self.set_content_height(520)
         self._candidates = list(candidates)
         self._disc_track_count = max(0, int(disc_track_count or 0))
         self._chosen: ReleaseCandidate | None = None
@@ -55,6 +54,10 @@ class ChooseReleaseDialog(Adw.Dialog):
         self.set_default_widget(self._apply_btn)
 
         scroll = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
+        # Size to the match list; cap so a long result set scrolls instead of
+        # forcing a tall empty dialog for two or three releases.
+        scroll.set_propagate_natural_height(True)
+        scroll.set_max_content_height(520)
         clamp = Adw.Clamp(maximum_size=520, tightening_threshold=400)
         if self._disc_track_count > 0:
             description = (
@@ -98,7 +101,7 @@ class ChooseReleaseDialog(Adw.Dialog):
                 badge = Gtk.Label(label=text, valign=Gtk.Align.CENTER)
                 badge.add_css_class('caption-heading')
                 badge.add_css_class(
-                    {'success': 'success', 'warning': 'warning'}.get(style, 'dim-label')
+                    {'success': 'success', 'warning': 'warning'}.get(style, 'dimmed')
                 )
                 tip = match_tooltip(cand, self._disc_track_count)
                 if tip:

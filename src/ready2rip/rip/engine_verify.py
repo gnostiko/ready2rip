@@ -3,10 +3,36 @@
 
 from __future__ import annotations
 
-from ready2rip.rip._engine_shared import *  # noqa: F403
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ready2rip.rip._engine_shared import (
+    AccurateRipConfidence,
+    AccurateRipResult,
+    RipState,
+    analyze_pcm_for_log,
+    image_track_pcm_from_view,
+    load_cdda_pcm,
+    local_verify_ok,
+    log,
+    open_cdda_wav_mmap,
+    replace,
+    shutil,
+    subprocess,
+    subprocess_env_for,
+    title_for_track,
+)
+
+if TYPE_CHECKING:
+    from ready2rip.accuraterip import AccurateRipVerifier
+    from ready2rip.disc.probe import DiscInfo
+    from ready2rip.rip.engine_types import RipJob, TrackReportFn
+    from ready2rip.rip.paranoia_stats import ParanoiaStats
+    from ready2rip.rip.riplog import RipLog, TrackLogEntry
 
 # NOTE: This mixin is composed onto RipEngine. Method bodies expect the full
-# RipEngine attribute/helper surface (imports resolved in engine.py).
+# RipEngine attribute/helper surface; shared names are imported from _engine_shared.
 
 
 class VerifyMixin:

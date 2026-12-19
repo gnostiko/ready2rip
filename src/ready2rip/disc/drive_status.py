@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 
-from ready2rip.util import subprocess_env_for
+from ready2rip.util import run_tool
 
 log = logging.getLogger(__name__)
 
@@ -136,14 +136,7 @@ def _eject_via_cli(device: str) -> tuple[bool, str]:
         return False, ''
     try:
         eject_cmd = [eject_bin, '--', device]
-        completed = subprocess.run(
-            eject_cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=subprocess_env_for(eject_cmd),
-        )
+        completed = run_tool(eject_cmd, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)
     if completed.returncode == 0:

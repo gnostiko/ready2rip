@@ -8,8 +8,10 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
+from typing import Any
 
 from gi.repository import Gio, GLib
 
@@ -172,10 +174,20 @@ __all__ = [
     'rip_log_mp3_quality',
     'rip_log_vorbis_quality',
     'rip_log_wavpack_level',
+    'sync_gsettings',
     'with_default_marker',
 ]
 
 log = logging.getLogger(__name__)
+
+
+def sync_gsettings() -> None:
+    """Flush pending GSettings writes when a backend is available."""
+    try:
+        Gio.Settings.sync()
+    except Exception:
+        log.debug('Could not sync GSettings', exc_info=True)
+
 
 SCHEMA_ID = 'io.github.gnostiko.ready2rip'
 _SCHEMA_XML = 'io.github.gnostiko.ready2rip.gschema.xml'
@@ -238,26 +250,46 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'auto_eject': ('auto-eject', 'bool'),
 }
 
+# attr → normalizer applied after a raw GSettings read (special loaders skip this).
+SETTINGS_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
+    'encode_format': normalize_encode_format,
+    'flac_compression': normalize_flac_compression,
+    'wavpack_compression': normalize_wavpack_level,
+    'opus_bitrate': normalize_opus_bitrate,
+    'vorbis_quality': normalize_vorbis_quality,
+    'also_encode_format': normalize_also_encode_format,
+    'also_encode_folder': normalize_also_encode_folder,
+    'lyrics_save_mode': normalize_lyrics_save_mode,
+    'artwork_max_size': normalize_artwork_max_size,
+    'filename_template': migrate_filename_template,
+    'album_folder_template': migrate_album_folder_template,
+    'artist_style': normalize_artist_style,
+    'existing_files': normalize_existing_files_policy,
+}
+
 
 def _get_bool(settings: Gio.Settings, key: str, default: bool) -> bool:
     """Read a boolean key; fall back if the installed schema is older."""
     try:
         return settings.get_boolean(key)
-    except Exception:
+    except Exception as exc:
+        log.debug('Falling back for boolean key %s: %s', key, exc)
         return default
 
 
 def _get_string(settings: Gio.Settings, key: str, default: str) -> str:
     try:
         return settings.get_string(key) or default
-    except Exception:
+    except Exception as exc:
+        log.debug('Falling back for string key %s: %s', key, exc)
         return default
 
 
 def _get_int(settings: Gio.Settings, key: str, default: int) -> int:
     try:
         return int(settings.get_int(key))
-    except Exception:
+    except Exception as exc:
+        log.debug('Falling back for integer key %s: %s', key, exc)
         return default
 
 
@@ -272,14 +304,15 @@ def _settings_has_non_window_user_value(settings: Gio.Settings) -> bool:
         try:
             if settings.get_user_value(key) is not None:
                 return True
-        except Exception:
+        except Exception as exc:
+            log.debug('Could not read user value for %s: %s', key, exc)
             continue
     # Legacy Detailed Credits may be set without appearing in the active map path.
     try:
         if settings.get_user_value('rich-credits') is not None:
             return True
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug('Could not read user value for rich-credits: %s', exc)
     return False
 
 
@@ -289,8 +322,8 @@ def _load_tag_detail(settings: Gio.Settings) -> str:
         user = settings.get_user_value('tag-detail')
         if user is not None:
             return normalize_tag_detail(user.get_string())
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug('Could not read tag-detail user value: %s', exc)
     value = DEFAULT_TAG_DETAIL
     try:
         rich_user = settings.get_user_value('rich-credits')
@@ -301,12 +334,13 @@ def _load_tag_detail(settings: Gio.Settings) -> str:
             value = 'complete'
         else:
             value = DEFAULT_TAG_DETAIL
-    except Exception:
+    except Exception as exc:
+        log.debug('Could not infer tag-detail from legacy settings: %s', exc)
         value = DEFAULT_TAG_DETAIL
     try:
         settings.set_string('tag-detail', value)
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug('Could not persist tag-detail %r: %s', value, exc)
     return value
 
 
@@ -316,8 +350,8 @@ def _load_artwork_max_size_lossless(settings: Gio.Settings) -> int:
         user = settings.get_user_value('artwork-max-size-lossless')
         if user is not None:
             return normalize_artwork_max_size_lossless(int(user.get_int32()))
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug('Could not read artwork-max-size-lossless user value: %s', exc)
     # First run after the split: pin a copy of the old shared size so later
     # lossy changes do not drag lossless along.
     seeded = normalize_artwork_max_size_lossless(
@@ -325,8 +359,8 @@ def _load_artwork_max_size_lossless(settings: Gio.Settings) -> int:
     )
     try:
         settings.set_int('artwork-max-size-lossless', int(seeded))
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug('Could not persist artwork-max-size-lossless %s: %s', seeded, exc)
     return seeded
 
 
@@ -336,14 +370,14 @@ def _load_mp3_quality(settings: Gio.Settings) -> str:
         user_q = settings.get_user_value('mp3-quality')
         if user_q is not None:
             return normalize_mp3_quality(user_q.get_string())
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug('Could not read mp3-quality user value: %s', exc)
     try:
         user_br = settings.get_user_value('mp3-bitrate')
         if user_br is not None:
             return mp3_quality_from_bitrate(int(user_br.get_int32()))
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug('Could not read mp3-bitrate user value: %s', exc)
     # Nothing stored: the schema default (V0). The legacy bitrate key's own
     # default is 320, so reading it here would turn a fresh install into CBR.
     return DEFAULT_MP3_QUALITY
@@ -355,18 +389,167 @@ def _load_aac_quality(settings: Gio.Settings) -> str:
         user_q = settings.get_user_value('aac-quality')
         if user_q is not None:
             return normalize_aac_quality(user_q.get_string())
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug('Could not read aac-quality user value: %s', exc)
     try:
         user_br = settings.get_user_value('aac-bitrate')
         if user_br is not None:
             return aac_quality_from_bitrate(int(user_br.get_int32()))
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug('Could not read aac-bitrate user value: %s', exc)
     try:
         return aac_quality_from_bitrate(settings.get_int('aac-bitrate'))
-    except Exception:
+    except Exception as exc:
+        log.debug('Falling back for aac-bitrate: %s', exc)
         return DEFAULT_AAC_QUALITY
+
+
+def _load_rip_mode(settings: Gio.Settings) -> str:
+    """Read rip-mode; fall back to legacy burst/test-and-copy bools."""
+    return migrate_rip_mode_from_legacy(
+        burst_mode=_get_bool(settings, 'burst-mode', False),
+        test_and_copy=_get_bool(settings, 'test-and-copy', True),
+        stored=_get_string(settings, 'rip-mode', ''),
+    )
+
+
+# Keys that need a custom reader (legacy migration or multi-key logic).
+_SPECIAL_LOADERS: dict[str, Callable[[Gio.Settings], Any]] = {
+    'mp3_quality': _load_mp3_quality,
+    'aac_quality': _load_aac_quality,
+    'tag_detail': _load_tag_detail,
+    'artwork_max_size_lossless': _load_artwork_max_size_lossless,
+    'rip_mode': _load_rip_mode,
+}
+
+
+def _read_setting(settings: Gio.Settings, gkey: str, kind: str, default: Any) -> Any:
+    """Read one GSettings key by kind with a safe fallback."""
+    if kind == 'string':
+        return _get_string(settings, gkey, str(default) if default is not None else '')
+    if kind == 'int':
+        return _get_int(settings, gkey, int(default) if default is not None else 0)
+    if kind == 'bool':
+        return _get_bool(settings, gkey, bool(default))
+    raise ValueError(f'Unknown settings kind {kind!r} for {gkey}')
+
+
+def _snapshot_from_gsettings(settings: Gio.Settings) -> AppSettings:
+    """Build an AppSettings snapshot from SETTINGS_KEY_MAP + normalizers."""
+    defaults = AppSettings()
+    values: dict[str, Any] = {}
+    for attr, (gkey, kind) in SETTINGS_KEY_MAP.items():
+        loader = _SPECIAL_LOADERS.get(attr)
+        if loader is not None:
+            values[attr] = loader(settings)
+            continue
+        raw = _read_setting(settings, gkey, kind, getattr(defaults, attr))
+        if attr == 'device' and not str(raw or '').strip():
+            raw = '/dev/sr0'
+        normalizer = SETTINGS_NORMALIZERS.get(attr)
+        values[attr] = normalizer(raw) if normalizer is not None else raw
+    aq = str(values.get('aac_quality') or '')
+    if aq.startswith('cbr') and aq[3:].isdigit():
+        values['aac_bitrate'] = int(aq[3:])
+    return AppSettings(**values)
+
+
+def _migrate(settings: Gio.Settings | None, snap: AppSettings) -> AppSettings:
+    """Repair legacy values, align derived flags, and persist migrations."""
+    if settings is not None:
+        raw_out = snap.output_directory
+        fixed_out = repair_doubled_output_directory(raw_out)
+        if fixed_out != raw_out.strip():
+            if fixed_out == default_output_directory():
+                fixed_out = ''  # empty → follow the Music folder
+            log.warning('Repaired doubled output-directory %r → %r', raw_out, fixed_out)
+            try:
+                settings.set_string('output-directory', fixed_out)
+            except Exception as exc:
+                log.debug('Could not persist repaired output-directory: %s', exc)
+            snap.output_directory = fixed_out
+        raw_also = snap.also_encode_directory
+        fixed_also = repair_doubled_output_directory(raw_also)
+        if fixed_also != raw_also.strip():
+            log.warning('Repaired doubled also-encode-directory %r → %r', raw_also, fixed_also)
+            try:
+                settings.set_string('also-encode-directory', fixed_also)
+            except Exception as exc:
+                log.debug('Could not persist repaired also-encode-directory: %s', exc)
+            snap.also_encode_directory = fixed_also
+
+    # Keep derived extract flags aligned with rip_mode.
+    snap.rip_mode, snap.burst_mode, snap.test_and_copy = derive_extract_flags(snap.rip_mode)
+
+    if settings is not None:
+        try:
+            stored_mode = (settings.get_string('rip-mode') or '').strip().lower()
+        except Exception as exc:
+            log.debug('Could not read rip-mode for migration: %s', exc)
+            stored_mode = ''
+        if snap.rip_mode != stored_mode:
+            try:
+                settings.set_string('rip-mode', snap.rip_mode)
+            except Exception as exc:
+                log.debug('Could not persist migrated rip-mode: %s', exc)
+        try:
+            if settings.get_boolean('burst-mode') != snap.burst_mode:
+                settings.set_boolean('burst-mode', snap.burst_mode)
+            if settings.get_boolean('test-and-copy') != snap.test_and_copy:
+                settings.set_boolean('test-and-copy', snap.test_and_copy)
+        except Exception as exc:
+            log.debug('Could not persist derived extract flags: %s', exc)
+        try:
+            stored_folder = (settings.get_string('album-folder-template') or '').strip()
+            if snap.album_folder_template != stored_folder:
+                settings.set_string('album-folder-template', snap.album_folder_template)
+            stored_name = (settings.get_string('filename-template') or '').strip()
+            if snap.filename_template != stored_name:
+                settings.set_string('filename-template', snap.filename_template)
+        except Exception as exc:
+            log.debug('Could not persist migrated naming templates: %s', exc)
+        try:
+            stored_fmt = (settings.get_string('encode-format') or '').strip().lower()
+        except Exception as exc:
+            log.debug('Could not read encode-format for migration: %s', exc)
+            stored_fmt = ''
+        if snap.encode_format != stored_fmt:
+            try:
+                settings.set_string('encode-format', snap.encode_format)
+            except Exception as exc:
+                log.debug('Could not persist migrated encode-format: %s', exc)
+        try:
+            stored_also = (settings.get_string('also-encode-format') or '').strip().lower()
+        except Exception as exc:
+            log.debug('Could not read also-encode-format for migration: %s', exc)
+            stored_also = ''
+        if stored_also == 'qaac' or snap.also_encode_format != stored_also:
+            try:
+                settings.set_string('also-encode-format', snap.also_encode_format)
+            except Exception as exc:
+                log.debug('Could not persist migrated also-encode-format: %s', exc)
+
+    # Migrate removed / odd artwork presets (lossy still caps at 800).
+    prior_lossy = int(snap.artwork_max_size)
+    prior_lossless = int(snap.artwork_max_size_lossless)
+    snap.artwork_max_size = normalize_artwork_max_size(snap.artwork_max_size)
+    snap.artwork_max_size_lossless = normalize_artwork_max_size_lossless(
+        snap.artwork_max_size_lossless
+    )
+    if settings is not None and snap.artwork_max_size != prior_lossy:
+        try:
+            settings.set_int('artwork-max-size', int(snap.artwork_max_size))
+        except Exception as exc:
+            log.debug('Could not persist artwork-max-size: %s', exc)
+    if settings is not None and snap.artwork_max_size_lossless != prior_lossless:
+        try:
+            settings.set_int(
+                'artwork-max-size-lossless',
+                int(snap.artwork_max_size_lossless),
+            )
+        except Exception as exc:
+            log.debug('Could not persist artwork-max-size-lossless: %s', exc)
+    return snap
 
 
 def default_music_directory() -> Path:
@@ -447,10 +630,11 @@ def display_output_directory(path: str, *, home: str | None = None, host_path=No
 def also_encode_directory_subtitle(
     raw: str, output_path: str, *, home: str | None = None, host_path=None
 ) -> tuple[str, bool]:
-    """Subtitle for the Additional Format folder row and whether a folder is pinned.
+    """Subtitle for the Portable Copy folder row and whether a folder is pinned.
 
-    Empty *raw* follows the primary output folder (``resolved_also_encode_directory``).
-    The subtitle names that role and the path, with no parentheses.
+    Empty *raw* follows the Archive Format output folder
+    (``resolved_also_encode_directory``). The subtitle names that role and the
+    path, with no parentheses.
     """
     value = (raw or '').strip()
     if value:
@@ -695,181 +879,9 @@ class SettingsStore:
         if s is None:
             snap = replace(self._memory)
         else:
-            snap = AppSettings(
-                device=s.get_string('device') or '/dev/sr0',
-                output_directory=s.get_string('output-directory') or '',
-                encode_format=normalize_encode_format(_get_string(s, 'encode-format', 'flac')),
-                flac_compression=normalize_flac_compression(s.get_int('flac-compression')),
-                wavpack_compression=normalize_wavpack_level(
-                    _get_string(s, 'wavpack-compression', DEFAULT_WAVPACK_LEVEL)
-                ),
-                mp3_quality=_load_mp3_quality(s),
-                aac_quality=(aq := _load_aac_quality(s)),
-                aac_bitrate=(
-                    int(aq[3:])
-                    if aq.startswith('cbr') and aq[3:].isdigit()
-                    else _get_int(s, 'aac-bitrate', 256)
-                ),
-                opus_bitrate=normalize_opus_bitrate(s.get_int('opus-bitrate')),
-                vorbis_quality=normalize_vorbis_quality(
-                    _get_string(s, 'vorbis-quality', DEFAULT_VORBIS_QUALITY)
-                ),
-                also_encode=_get_bool(s, 'also-encode', False),
-                also_encode_format=normalize_also_encode_format(
-                    _get_string(s, 'also-encode-format', 'mp3')
-                ),
-                also_encode_folder=normalize_also_encode_folder(
-                    _get_string(s, 'also-encode-folder', 'format_subdir')
-                ),
-                also_encode_directory=_get_string(s, 'also-encode-directory', ''),
-                apply_replaygain=s.get_boolean('apply-replaygain'),
-                add_ripper_tag=_get_bool(s, 'add-ripper-tag', True),
-                write_sort_names=_get_bool(s, 'write-sort-names', True),
-                tag_detail=_load_tag_detail(s),
-                fetch_lyrics=_get_bool(s, 'fetch-lyrics', False),
-                embed_lyrics=_get_bool(s, 'embed-lyrics', True),
-                lyrics_save_mode=normalize_lyrics_save_mode(
-                    _get_string(s, 'lyrics-save-mode', DEFAULT_LYRICS_SAVE_MODE)
-                ),
-                embed_artwork=s.get_boolean('embed-artwork'),
-                embed_artwork_lossless=_get_bool(s, 'embed-artwork-lossless', False),
-                fetch_artwork=s.get_boolean('fetch-artwork'),
-                artwork_source_itunes=_get_bool(s, 'artwork-source-itunes', True),
-                artwork_source_caa=_get_bool(s, 'artwork-source-caa', True),
-                artwork_max_size=normalize_artwork_max_size(
-                    _get_int(s, 'artwork-max-size', DEFAULT_ARTWORK_MAX_SIZE)
-                ),
-                artwork_max_size_lossless=_load_artwork_max_size_lossless(s),
-                use_musicbrainz=s.get_boolean('use-musicbrainz'),
-                auto_lookup_metadata=s.get_boolean('auto-lookup-metadata'),
-                filename_template=migrate_filename_template(s.get_string('filename-template')),
-                album_folder_template=migrate_album_folder_template(
-                    s.get_string('album-folder-template')
-                ),
-                artist_style=normalize_artist_style(
-                    _get_string(s, 'artist-style', DEFAULT_ARTIST_STYLE)
-                ),
-                m4a_feat_artists=_get_bool(s, 'm4a-feat-artists', False),
-                verify_accuraterip=s.get_boolean('verify-accuraterip'),
-                drive_sample_offset=s.get_int('drive-sample-offset'),
-                drive_offset_configured=s.get_boolean('drive-offset-configured'),
-                drive_offset_device=s.get_string('drive-offset-device'),
-                drive_overread_lead_in=_get_bool(s, 'drive-overread-lead-in', False),
-                drive_overread_lead_out=_get_bool(s, 'drive-overread-lead-out', False),
-                drive_overread_probed=_get_bool(s, 'drive-overread-probed', False),
-                drive_overread_device=_get_string(s, 'drive-overread-device', ''),
-                rip_mode=migrate_rip_mode_from_legacy(
-                    burst_mode=_get_bool(s, 'burst-mode', False),
-                    test_and_copy=_get_bool(s, 'test-and-copy', True),
-                    stored=_get_string(s, 'rip-mode', ''),
-                ),
-                burst_mode=_get_bool(s, 'burst-mode', False),
-                burst_fallback=s.get_boolean('burst-fallback'),
-                write_rip_log=s.get_boolean('write-rip-log'),
-                write_cue_file=_get_bool(s, 'write-cue-file', True),
-                test_and_copy=_get_bool(s, 'test-and-copy', True),
-                rip_htoa=_get_bool(s, 'rip-htoa', True),
-                rip_data_tracks=_get_bool(s, 'rip-data-tracks', True),
-                copy_image=_get_bool(s, 'copy-image', False),
-                existing_files=normalize_existing_files_policy(
-                    _get_string(s, 'existing-files', DEFAULT_EXISTING_FILES_POLICY)
-                ),
-                auto_rip=_get_bool(s, 'auto-rip', False),
-                auto_eject=_get_bool(s, 'auto-eject', False),
-            )
+            snap = _snapshot_from_gsettings(s)
 
-        if s is not None:
-            raw_out = snap.output_directory
-            fixed_out = repair_doubled_output_directory(raw_out)
-            if fixed_out != raw_out.strip():
-                if fixed_out == default_output_directory():
-                    fixed_out = ''  # empty → follow the Music folder
-                log.warning('Repaired doubled output-directory %r → %r', raw_out, fixed_out)
-                try:
-                    s.set_string('output-directory', fixed_out)
-                except Exception:
-                    pass
-                snap.output_directory = fixed_out
-            # Same corruption hit the Additional Format custom folder entry.
-            raw_also = snap.also_encode_directory
-            fixed_also = repair_doubled_output_directory(raw_also)
-            if fixed_also != raw_also.strip():
-                log.warning('Repaired doubled also-encode-directory %r → %r', raw_also, fixed_also)
-                try:
-                    s.set_string('also-encode-directory', fixed_also)
-                except Exception:
-                    pass
-                snap.also_encode_directory = fixed_also
-
-        # Empty output_directory means Music via resolved_output_directory().
-
-        # Keep derived extract flags aligned with rip_mode.
-        snap.rip_mode, snap.burst_mode, snap.test_and_copy = derive_extract_flags(snap.rip_mode)
-
-        # Persist migrated naming defaults / primary format when legacy.
-        if s is not None:
-            try:
-                stored_mode = (s.get_string('rip-mode') or '').strip().lower()
-            except Exception:
-                stored_mode = ''
-            if snap.rip_mode != stored_mode:
-                try:
-                    s.set_string('rip-mode', snap.rip_mode)
-                except Exception:
-                    pass
-            # Mirror derived legacy keys so older readers stay consistent.
-            try:
-                if s.get_boolean('burst-mode') != snap.burst_mode:
-                    s.set_boolean('burst-mode', snap.burst_mode)
-                if s.get_boolean('test-and-copy') != snap.test_and_copy:
-                    s.set_boolean('test-and-copy', snap.test_and_copy)
-            except Exception:
-                pass
-            stored_folder = (s.get_string('album-folder-template') or '').strip()
-            if snap.album_folder_template != stored_folder:
-                s.set_string('album-folder-template', snap.album_folder_template)
-            stored_name = (s.get_string('filename-template') or '').strip()
-            if snap.filename_template != stored_name:
-                s.set_string('filename-template', snap.filename_template)
-            try:
-                stored_fmt = (s.get_string('encode-format') or '').strip().lower()
-            except Exception:
-                stored_fmt = ''
-            if snap.encode_format != stored_fmt:
-                try:
-                    s.set_string('encode-format', snap.encode_format)
-                except Exception:
-                    pass
-            try:
-                stored_also = (s.get_string('also-encode-format') or '').strip().lower()
-            except Exception:
-                stored_also = ''
-            if stored_also == 'qaac' or snap.also_encode_format != stored_also:
-                try:
-                    s.set_string('also-encode-format', snap.also_encode_format)
-                except Exception:
-                    pass
-
-        # Migrate removed / odd artwork presets (lossy still caps at 800).
-        prior_lossy = int(snap.artwork_max_size)
-        prior_lossless = int(snap.artwork_max_size_lossless)
-        snap.artwork_max_size = normalize_artwork_max_size(snap.artwork_max_size)
-        snap.artwork_max_size_lossless = normalize_artwork_max_size_lossless(
-            snap.artwork_max_size_lossless
-        )
-        if s is not None and snap.artwork_max_size != prior_lossy:
-            try:
-                s.set_int('artwork-max-size', int(snap.artwork_max_size))
-            except Exception:
-                pass
-        if s is not None and snap.artwork_max_size_lossless != prior_lossless:
-            try:
-                s.set_int(
-                    'artwork-max-size-lossless',
-                    int(snap.artwork_max_size_lossless),
-                )
-            except Exception:
-                pass
+        snap = _migrate(s, snap)
         return self._cache_snapshot(snap)
 
     def output_directory_is_default(self) -> bool:
@@ -878,8 +890,8 @@ class SettingsStore:
         if self._settings is not None:
             try:
                 stored = (self._settings.get_string('output-directory') or '').strip()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug('Could not read output-directory: %s', exc)
         return not stored or stored == default_output_directory()
 
     def _has_key(self, key: str) -> bool:
@@ -888,7 +900,8 @@ class SettingsStore:
             return False
         try:
             return bool(s.props.settings_schema.has_key(key))
-        except Exception:
+        except Exception as exc:
+            log.debug('Could not check schema key %s: %s', key, exc)
             return False
 
     def load_window_state(self) -> tuple[int, int, bool]:
@@ -988,8 +1001,8 @@ class SettingsStore:
                 if attr == 'aac_quality' and value.startswith('cbr') and value[3:].isdigit():
                     try:
                         s.set_int('aac-bitrate', int(value[3:]))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log.debug('Could not persist aac-bitrate from %r: %s', value, exc)
                 s.set_string(gkey, str(value))
             elif kind == 'int':
                 s.set_int(gkey, int(value))

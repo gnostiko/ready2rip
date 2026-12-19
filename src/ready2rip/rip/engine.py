@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""RipEngine: mixin composition for extract, encode, verify, and copy-image."""
+
 from __future__ import annotations
 
 import logging
@@ -14,7 +17,11 @@ from ready2rip.accuraterip import (
 from ready2rip.disc.htoa import (
     detect_htoa,
 )
-from ready2rip.replaygain import apply_replaygain
+from ready2rip.replaygain import (
+    REPLAYGAIN_AUDIO_SUFFIXES,
+    ReplayGainTracker,
+    apply_replaygain,
+)
 from ready2rip.rip.artwork_prep import prepare_artwork as _prepare_artwork
 from ready2rip.rip.encode_dest import (
     is_lossless_extension,
@@ -51,9 +58,9 @@ from ready2rip.rip.engine_verify import VerifyMixin
 from ready2rip.rip.job_extract import sync_job_extract_flags
 from ready2rip.rip.outcome import (
     evaluate_archival,
-    finish_result,
     format_done_message,
 )
+from ready2rip.rip.paranoia_run import stop_process
 from ready2rip.rip.plan import (
     ENCODE_EXTENSIONS,
     unique_album_dirs,
@@ -67,6 +74,7 @@ from ready2rip.rip.progress_pulse import ProgressPulse
 from ready2rip.rip.riplog import (
     RipLog,
 )
+from ready2rip.rip.run_context import RipRunContext
 from ready2rip.rip.tmpdir import rip_scratch_dir
 from ready2rip.tags.writer import TagWriter
 from ready2rip.util import find_cdparanoia, validate_device_path
@@ -98,19 +106,10 @@ class RipEngine(
             procs = list(self._procs)
         for proc in procs:
             if proc.poll() is None:
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
-        # Best-effort: drop in-flight encode outputs. finish_pending(abandon)
-        # also cleans up after the worker exits.
-        pending = self._encode_pending
-        if pending is not None:
-            for dest in pending.dests:
-                try:
-                    dest.out_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                stop_process(proc)
+        # Do not unlink encode destinations here — the worker may still be
+        # finishing a prior track already in ``outputs``. finish_pending(abandon)
+        # waits for the worker, then drops only unfinished work.
 
     def run(self, job: RipJob, on_progress: ProgressCallback | None = None) -> RipResult:
         self._cancelled = False
@@ -161,15 +160,52 @@ class RipEngine(
         if job.copy_image:
             return self._run_copy_image(job, base, fmt, on_progress, layout_notes=layout_notes)
 
-        # Work units: optional HTOA (track 0) + selected audio tracks.
-        outputs: list[Path] = []
-        ar_results: list[AccurateRipResult] = []
+        ctx_or_err = self._stage_setup_destinations(
+            job, tracks, layout_notes=layout_notes, on_progress=on_progress
+        )
+        if isinstance(ctx_or_err, RipResult):
+            return ctx_or_err
+        ctx = ctx_or_err
+
+        try:
+            with rip_scratch_dir(job.output_directory) as tmp_path:
+                ctx.tmp_path = tmp_path
+                self._stage_htoa(ctx)
+                self._stage_tracks(ctx)
+                if self._cancelled:
+                    ctx.close_rg_tracker()
+                    return ctx.cancelled()
+                self._stage_data_tracks(ctx)
+                self._stage_replaygain(ctx)
+                self._stage_cue(ctx)
+        except Exception as exc:
+            # Cancel kills cd-paranoia / aborts reads mid-flight, so whatever
+            # raised is the cancel itself — report it as one, not as a failure.
+            was_cancelled = self._cancelled
+            ctx.close_rg_tracker()
+            if was_cancelled:
+                log.info('Rip cancelled (%s)', exc)
+                return ctx.cancelled()
+            log.exception('Rip failed')
+            return ctx.failed(exc)
+
+        if self._cancelled:
+            ctx.close_rg_tracker()
+            return ctx.cancelled()
+
+        ctx.close_rg_tracker()
+        return self._stage_finish(ctx, on_progress=on_progress)
+
+    def _stage_setup_destinations(
+        self,
+        job: RipJob,
+        tracks: list[int],
+        *,
+        layout_notes: list[str],
+        on_progress: ProgressCallback | None,
+    ) -> RipRunContext | RipResult:
+        """Create output folders, artwork, AR verifier, and progress reporter."""
         notes: list[str] = list(layout_notes)
-        burst_tracks: list[int] = []
-        skipped_unverified: list[int] = []
-        test_copy_mismatches: list[int] = []
-        cover_path: Path | None = None
-        htoa_ripped = False
         expected_sizes = _expected_wav_sizes(job.disc_info)
 
         rip_log: RipLog | None = None
@@ -177,7 +213,6 @@ class RipEngine(
             rip_log = RipLog()
             rip_log.configure_from_job(job)
 
-        # --- All destination album folders + artwork before disc reads ---
         first_for_paths = tracks[0] if tracks else 1
         try:
             dests0 = self._destinations_for_track(job, first_for_paths)
@@ -187,7 +222,6 @@ class RipEngine(
                 success=False,
                 error=f'Cannot create output folder(s): {exc}',
             )
-        # Cover art at the album meta root; log beside the primary encode.
         meta_dir0 = dests0[0].meta_dir
         primary_audio_dir = dests0[0].album_dir
         album_dir = primary_audio_dir
@@ -197,7 +231,6 @@ class RipEngine(
             if rip_log is not None:
                 rip_log.notes.append(target_note)
 
-        # Sector-weighted work units so long tracks move the banner more.
         htoa_info = detect_htoa(job.disc_info) if job.rip_htoa else None
         data_tracks = (
             list(job.disc_info.data_tracks)
@@ -292,8 +325,6 @@ class RipEngine(
             if rip_log is not None:
                 rip_log.notes.append(f'Cover art saved before rip: {cover_path}')
 
-        # AccurateRip setup. Sample offset is applied at extract time via
-        # cdparanoia -O; both verifiers hash the offset-corrected WAV as-is.
         ar_verifier: AccurateRipVerifier | None = None
         if job.verify_accuraterip and job.disc_info is not None:
             ar_verifier = AccurateRipVerifier(sample_offset=0)
@@ -324,304 +355,241 @@ class RipEngine(
         if ar_verifier is not None:
             ar_verifier.set_total_tracks(disc_track_count)
 
-        # Defeat drive audio cache between archival test and copy passes.
         defeat_cache = bool(job.defeat_audio_cache)
         if defeat_cache and job.test_and_copy and not job.burst_mode:
             notes.append('Cache defeat enabled between test and copy')
 
-        unit_index = 0.0
-        htoa_path: Path | None = None
-        htoa_paths: list[Path] = []
-        # (track_number, path) for multi-file CUE generation after encode.
-        track_output_pairs: list[tuple[int, Path]] = []
-        data_output_pairs: list[tuple[int, Path]] = []
+        rg_tracker: ReplayGainTracker | None = None
+        if job.apply_replaygain:
+            rg_tracker = ReplayGainTracker(
+                run_ffmpeg=self._run_capture_text,
+                is_cancelled=lambda: self._cancelled,
+            )
 
-        try:
-            with rip_scratch_dir(job.output_directory) as tmp_path:
-                # --- HTOA ---
-                if htoa_info is not None and not self._cancelled:
-                    report(
-                        0,
-                        RipState.RIPPING,
-                        index=unit_index,
-                        sub=0.0,
-                        message=htoa_info.message,
-                        total_units=total_units,
-                    )
-                    htoa_ok, htoa_path, htoa_paths, htoa_notes = self._rip_htoa_unit(
-                        job=job,
-                        htoa_info=htoa_info,
-                        tmp_path=tmp_path,
-                        embed_art=embed_art,
-                        defeat_cache=defeat_cache,
-                        rip_log=rip_log,
-                        report=lambda state, sub, msg: report(
-                            0,
-                            state,
-                            index=unit_index,
-                            sub=sub,
-                            message=msg,
-                            total_units=total_units,
-                        ),
-                    )
-                    notes.extend(htoa_notes)
-                    if htoa_ok and htoa_paths:
-                        outputs.extend(htoa_paths)
-                        htoa_ripped = True
-                        if htoa_path is None:
-                            htoa_path = htoa_paths[0]
-                        if any('burst' in n.lower() for n in htoa_notes):
-                            if 0 not in burst_tracks:
-                                burst_tracks.append(0)
-                    elif not htoa_ok and any(
-                        'silent' in n.lower() or 'SKIPPED' in n for n in htoa_notes
-                    ):
-                        # Digitally silent pregap — not an archival failure.
-                        pass
-                    elif not htoa_ok:
-                        raise RuntimeError(
-                            next(
-                                (
-                                    n
-                                    for n in htoa_notes
-                                    if 'fail' in n.lower() or 'mismatch' in n.lower()
-                                ),
-                                'HTOA extract failed',
-                            )
-                        )
-                    unit_index += 1.0
+        return RipRunContext(
+            job=job,
+            report=report,
+            rip_log=rip_log,
+            notes=notes,
+            album_dir=album_dir,
+            cover_path=cover_path,
+            primary_audio_dir=primary_audio_dir,
+            embed_art=embed_art,
+            tracks=tracks,
+            defeat_cache=defeat_cache,
+            expected_sizes=expected_sizes,
+            ar_verifier=ar_verifier,
+            disc_track_count=disc_track_count,
+            total_units=total_units,
+            htoa_info=htoa_info,
+            rg_tracker=rg_tracker,
+        )
 
-                # --- Regular tracks ---
-                # Secure test&copy (retry on CRC mismatch). Failed tracks are
-                # recovered individually in burst mode; other tracks stay secure.
-                try:
-                    album_dir = self._rip_tracks_phase(
-                        job=job,
-                        tracks=tracks,
-                        tmp_path=tmp_path,
-                        album_dir=album_dir,
-                        embed_art=embed_art,
-                        defeat_cache=defeat_cache,
-                        expected_sizes=expected_sizes,
-                        ar_verifier=ar_verifier,
-                        disc_track_count=disc_track_count,
-                        unit_index=unit_index,
-                        total_units=total_units,
-                        report=report,
-                        outputs=outputs,
-                        track_output_pairs=track_output_pairs,
-                        ar_results=ar_results,
-                        notes=notes,
-                        burst_tracks=burst_tracks,
-                        test_copy_mismatches=test_copy_mismatches,
-                        rip_log=rip_log,
-                        skipped_unverified=skipped_unverified,
-                    )
-                except _CrcMismatch as crc_exc:
-                    if crc_exc.track_number not in test_copy_mismatches:
-                        test_copy_mismatches.append(crc_exc.track_number)
-                    raise RuntimeError(crc_exc.message) from crc_exc
-                if self._cancelled:
-                    return finish_result(
-                        success=False,
-                        cancelled=True,
-                        error='Cancelled',
-                        outputs=outputs,
-                        album_dir=album_dir,
-                        ar_results=ar_results,
-                        notes=notes,
-                        burst_tracks=burst_tracks,
-                        rip_log=rip_log,
-                        cover_path=cover_path,
-                        htoa_ripped=htoa_ripped,
-                        test_copy_mismatches=test_copy_mismatches,
-                        log_dir=primary_audio_dir,
-                        archival_ok=False,
-                    )
-
-                data_index = float(len(tracks) + (1 if htoa_info else 0))
-                album_dirs = unique_album_dirs(outputs, album_dir)
-                data_output_pairs, data_paths = self._rip_data_tracks(
-                    job,
-                    album_dirs,
-                    notes=notes,
-                    rip_log=rip_log,
-                    report=lambda state, sub, msg: report(
-                        0,
-                        state,
-                        index=data_index,
-                        sub=sub,
-                        message=msg,
-                        total_units=total_units,
-                    ),
+    def _stage_htoa(self, ctx: RipRunContext) -> None:
+        """Extract and encode Hidden Track One Audio when present."""
+        htoa_info = ctx.htoa_info
+        if htoa_info is None or self._cancelled:
+            return
+        assert ctx.tmp_path is not None
+        report = ctx.report
+        unit_index = ctx.unit_index
+        total_units = ctx.total_units
+        report(
+            0,
+            RipState.RIPPING,
+            index=unit_index,
+            sub=0.0,
+            message=htoa_info.message,
+            total_units=total_units,
+        )
+        htoa_ok, htoa_path, htoa_paths, htoa_notes = self._rip_htoa_unit(
+            ctx,
+            htoa_info,
+            report=lambda state, sub, msg: report(
+                0,
+                state,
+                index=unit_index,
+                sub=sub,
+                message=msg,
+                total_units=total_units,
+            ),
+        )
+        ctx.notes.extend(htoa_notes)
+        if htoa_ok and htoa_paths:
+            ctx.outputs.extend(htoa_paths)
+            if ctx.rg_tracker is not None:
+                for hp in htoa_paths:
+                    ctx.rg_tracker.submit(hp)
+            ctx.htoa_ripped = True
+            ctx.htoa_paths = list(htoa_paths)
+            ctx.htoa_path = htoa_path if htoa_path is not None else htoa_paths[0]
+            if any('burst' in n.lower() for n in htoa_notes):
+                if 0 not in ctx.burst_tracks:
+                    ctx.burst_tracks.append(0)
+        elif not htoa_ok and any('silent' in n.lower() or 'SKIPPED' in n for n in htoa_notes):
+            # Digitally silent pregap — not an archival failure.
+            pass
+        elif not htoa_ok:
+            raise RuntimeError(
+                next(
+                    (n for n in htoa_notes if 'fail' in n.lower() or 'mismatch' in n.lower()),
+                    'HTOA extract failed',
                 )
-                outputs.extend(data_paths)
+            )
+        ctx.unit_index += 1.0
 
-                # ReplayGain on the complete audio set
-                if job.apply_replaygain and outputs and not self._cancelled:
-                    loud_msg = 'Analyzing ReplayGain (track + album)…'
-                    report(
-                        tracks[-1] if tracks else 0,
-                        RipState.REPLAYGAIN,
-                        index=total_units - 1,
-                        sub=1.0,
-                        message=loud_msg,
-                        total_units=total_units,
-                    )
-                    audio_for_rg = [
-                        p
-                        for p in outputs
-                        if p.suffix.lower()
-                        in {
-                            '.flac',
-                            '.wv',
-                            '.mp3',
-                            '.m4a',
-                            '.opus',
-                            '.ogg',
-                            '.wav',
-                            '.aiff',
-                            '.aif',
-                        }
-                    ]
+    def _stage_tracks(self, ctx: RipRunContext) -> None:
+        """Secure test&copy / encode for every selected audio track."""
+        try:
+            ctx.album_dir = self._rip_tracks_phase(ctx)
+        except _CrcMismatch as crc_exc:
+            if crc_exc.track_number not in ctx.test_copy_mismatches:
+                ctx.test_copy_mismatches.append(crc_exc.track_number)
+            raise RuntimeError(crc_exc.message) from crc_exc
 
-                    def _rg_pulse(*, _msg=loud_msg) -> None:
-                        report(
-                            tracks[-1] if tracks else 0,
-                            RipState.REPLAYGAIN,
-                            index=total_units - 1,
-                            sub=1.0,
-                            message=_msg,
-                            total_units=total_units,
-                            nudge=True,
-                        )
+    def _stage_data_tracks(self, ctx: RipRunContext) -> None:
+        """Copy mixed-mode / CD-Extra data tracks into album folders."""
+        job = ctx.job
+        htoa_info = ctx.htoa_info
+        data_index = float(len(ctx.tracks) + (1 if htoa_info else 0))
+        album_dirs = unique_album_dirs(ctx.outputs, ctx.album_dir)
+        data_output_pairs, data_paths = self._rip_data_tracks(
+            job,
+            album_dirs,
+            notes=ctx.notes,
+            rip_log=ctx.rip_log,
+            report=lambda state, sub, msg: ctx.report(
+                0,
+                state,
+                index=data_index,
+                sub=sub,
+                message=msg,
+                total_units=ctx.total_units,
+            ),
+        )
+        ctx.data_output_pairs = data_output_pairs
+        ctx.outputs.extend(data_paths)
 
-                    with ProgressPulse(_rg_pulse):
-                        rg_notes = apply_replaygain(
-                            audio_for_rg or outputs,
-                            write_rg_tags=job.apply_replaygain,
-                        )
-                    notes.extend(rg_notes)
-                    if rip_log is not None:
-                        rip_log.replaygain_notes.extend(rg_notes)
+    def _stage_replaygain(self, ctx: RipRunContext) -> None:
+        """Album ReplayGain pass + tag writes after all encodes."""
+        job = ctx.job
+        if not job.apply_replaygain or not ctx.outputs or self._cancelled:
+            return
+        loud_msg = 'Analyzing ReplayGain (album + tags)…'
+        ctx.report(
+            ctx.tracks[-1] if ctx.tracks else 0,
+            RipState.REPLAYGAIN,
+            index=ctx.total_units - 1,
+            sub=1.0,
+            message=loud_msg,
+            total_units=ctx.total_units,
+        )
+        audio_for_rg = [p for p in ctx.outputs if p.suffix.lower() in REPLAYGAIN_AUDIO_SUFFIXES]
 
-                # Multi-file CUE for lossless encodes only (FLAC / WAV).
-                if job.write_cue_file and track_output_pairs and not self._cancelled:
-                    by_group: dict[tuple[Path, str], list[tuple[int, Path]]] = defaultdict(list)
-                    for track_no, path in track_output_pairs:
-                        by_group[(path.parent, path.suffix.lower())].append((track_no, path))
-                    htoa_by_dir: dict[Path, Path] = {}
-                    if htoa_ripped:
-                        for hp in htoa_paths or ([htoa_path] if htoa_path is not None else []):
-                            htoa_by_dir[hp.parent] = hp
-                    wrote_cue = False
-                    for (cue_album_dir, cue_ext), pairs in by_group.items():
-                        # ALAC primary uses .m4a (AAC also-encode is never in pairs).
-                        if not is_lossless_extension(cue_ext) and cue_ext != '.m4a':
-                            continue
-                        try:
-                            cue_path = self._write_track_cue(
-                                job,
-                                album_dir=cue_album_dir,
-                                track_files=pairs,
-                                htoa_path=htoa_by_dir.get(cue_album_dir),
-                                ext=cue_ext,
-                                data_files=[
-                                    (n, cue_album_dir / p.name)
-                                    for n, p in data_output_pairs
-                                    if (cue_album_dir / p.name).is_file()
-                                ],
-                            )
-                            if cue_path is not None:
-                                wrote_cue = True
-                                outputs.append(cue_path)
-                                notes.append(f'CUE sheet: {cue_path.name}')
-                                if rip_log is not None:
-                                    rip_log.notes.append(f'CUE sheet (multi-file): {cue_path.name}')
-                        except Exception as cue_exc:
-                            log.warning('Failed to write multi-file CUE: %s', cue_exc)
-                            notes.append(f'CUE sheet warning: {cue_exc}')
-                    if not wrote_cue:
-                        skip_note = 'CUE sheet skipped (lossless encode only)'
-                        notes.append(skip_note)
-                        if rip_log is not None:
-                            rip_log.notes.append(skip_note)
+        def _rg_pulse(*, _msg=loud_msg) -> None:
+            ctx.report(
+                ctx.tracks[-1] if ctx.tracks else 0,
+                RipState.REPLAYGAIN,
+                index=ctx.total_units - 1,
+                sub=1.0,
+                message=_msg,
+                total_units=ctx.total_units,
+                nudge=True,
+            )
 
-        except Exception as exc:
-            # Cancel kills cd-paranoia / aborts reads mid-flight, so whatever
-            # raised is the cancel itself — report it as one, not as a failure.
-            was_cancelled = self._cancelled
-            if was_cancelled:
-                log.info('Rip cancelled (%s)', exc)
+        with ProgressPulse(_rg_pulse):
+            if ctx.rg_tracker is not None:
+                rg_notes = ctx.rg_tracker.finish(
+                    audio_for_rg or ctx.outputs,
+                    write_rg_tags=job.apply_replaygain,
+                )
+                ctx.rg_tracker = None
             else:
-                log.exception('Rip failed')
-            return finish_result(
-                success=False,
-                cancelled=was_cancelled,
-                error='Cancelled' if was_cancelled else str(exc),
-                outputs=outputs,
-                album_dir=album_dir,
-                ar_results=ar_results,
-                notes=notes,
-                burst_tracks=burst_tracks,
-                rip_log=rip_log,
-                cover_path=cover_path,
-                htoa_ripped=htoa_ripped,
-                test_copy_mismatches=test_copy_mismatches,
-                log_dir=primary_audio_dir,
-                archival_ok=False,
-            )
+                rg_notes = apply_replaygain(
+                    audio_for_rg or ctx.outputs,
+                    write_rg_tags=job.apply_replaygain,
+                    run_ffmpeg=self._run_capture_text,
+                    is_cancelled=lambda: self._cancelled,
+                )
+        ctx.notes.extend(rg_notes)
+        if ctx.rip_log is not None:
+            ctx.rip_log.replaygain_notes.extend(rg_notes)
 
-        if self._cancelled:
-            return finish_result(
-                success=False,
-                cancelled=True,
-                error='Cancelled',
-                outputs=outputs,
-                album_dir=album_dir,
-                ar_results=ar_results,
-                notes=notes,
-                burst_tracks=burst_tracks,
-                rip_log=rip_log,
-                cover_path=cover_path,
-                htoa_ripped=htoa_ripped,
-                test_copy_mismatches=test_copy_mismatches,
-                log_dir=primary_audio_dir,
-                archival_ok=False,
-            )
+    def _stage_cue(self, ctx: RipRunContext) -> None:
+        """Write multi-file CUE sheets for lossless (and ALAC) encodes."""
+        job = ctx.job
+        if not job.write_cue_file or not ctx.track_output_pairs or self._cancelled:
+            return
+        by_group: dict[tuple[Path, str], list[tuple[int, Path]]] = defaultdict(list)
+        for track_no, path in ctx.track_output_pairs:
+            by_group[(path.parent, path.suffix.lower())].append((track_no, path))
+        htoa_by_dir: dict[Path, Path] = {}
+        if ctx.htoa_ripped:
+            for hp in ctx.htoa_paths or ([ctx.htoa_path] if ctx.htoa_path is not None else []):
+                htoa_by_dir[hp.parent] = hp
+        wrote_cue = False
+        for (cue_album_dir, cue_ext), pairs in by_group.items():
+            # ALAC primary uses .m4a (AAC also-encode is never in pairs).
+            if not is_lossless_extension(cue_ext) and cue_ext != '.m4a':
+                continue
+            try:
+                cue_path = self._write_track_cue(
+                    job,
+                    album_dir=cue_album_dir,
+                    track_files=pairs,
+                    htoa_path=htoa_by_dir.get(cue_album_dir),
+                    ext=cue_ext,
+                    data_files=[
+                        (n, cue_album_dir / p.name)
+                        for n, p in ctx.data_output_pairs
+                        if (cue_album_dir / p.name).is_file()
+                    ],
+                )
+                if cue_path is not None:
+                    wrote_cue = True
+                    ctx.outputs.append(cue_path)
+                    ctx.notes.append(f'CUE sheet: {cue_path.name}')
+                    if ctx.rip_log is not None:
+                        ctx.rip_log.notes.append(f'CUE sheet (multi-file): {cue_path.name}')
+            except Exception as cue_exc:
+                log.warning('Failed to write multi-file CUE: %s', cue_exc)
+                ctx.notes.append(f'CUE sheet warning: {cue_exc}')
+        if not wrote_cue:
+            skip_note = 'CUE sheet skipped (lossless encode only)'
+            ctx.notes.append(skip_note)
+            if ctx.rip_log is not None:
+                ctx.rip_log.notes.append(skip_note)
 
+    def _stage_finish(
+        self,
+        ctx: RipRunContext,
+        *,
+        on_progress: ProgressCallback | None,
+    ) -> RipResult:
+        """Evaluate archival tiers and emit the final Done progress event."""
+        job = ctx.job
         fail_reasons, tiers = evaluate_archival(
             job,
-            ar_results=ar_results,
-            burst_tracks=burst_tracks,
-            notes=notes,
-            skipped_unverified=skipped_unverified,
-            ar_lookup_error=(ar_verifier.fetch_error if ar_verifier is not None else None),
+            ar_results=ctx.ar_results,
+            burst_tracks=ctx.burst_tracks,
+            notes=ctx.notes,
+            skipped_unverified=ctx.skipped_unverified,
+            ar_lookup_error=(ctx.ar_verifier.fetch_error if ctx.ar_verifier is not None else None),
         )
         done_msg = format_done_message(
             job=job,
-            outputs=outputs,
+            outputs=ctx.outputs,
             tiers=tiers,
-            ar_results=ar_results,
-            burst_tracks=burst_tracks,
-            htoa_ripped=htoa_ripped,
-            data_count=len(data_output_pairs),
-            test_copy_mismatches=test_copy_mismatches,
+            ar_results=ctx.ar_results,
+            burst_tracks=ctx.burst_tracks,
+            htoa_ripped=ctx.htoa_ripped,
+            data_count=len(ctx.data_output_pairs),
+            test_copy_mismatches=ctx.test_copy_mismatches,
         )
 
         error = '; '.join(fail_reasons) if fail_reasons else None
-        result = finish_result(
-            success=tiers.archival_ok,
-            outputs=outputs,
-            album_dir=album_dir,
-            ar_results=ar_results,
-            notes=notes,
-            burst_tracks=burst_tracks,
-            rip_log=rip_log,
-            cover_path=cover_path,
-            htoa_ripped=htoa_ripped,
-            test_copy_mismatches=test_copy_mismatches,
-            log_dir=primary_audio_dir,
+        result = ctx.finish(
+            tiers.archival_ok,
             error=error,
             secure_ok=tiers.secure_ok,
             db_verified=tiers.db_verified,
@@ -630,12 +598,12 @@ class RipEngine(
         )
         if result.log_path is not None:
             done_msg = f'{done_msg} · log saved'
-            notes.append(f'Rip log: {result.log_path}')
+            ctx.notes.append(f'Rip log: {result.log_path}')
 
         if on_progress is not None:
             on_progress(
                 RipProgress(
-                    track_number=tracks[-1] if tracks else 0,
+                    track_number=ctx.tracks[-1] if ctx.tracks else 0,
                     state=RipState.DONE,
                     fraction=1.0,
                     message=done_msg,

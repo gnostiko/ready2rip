@@ -3,7 +3,26 @@
 
 from __future__ import annotations
 
-from ready2rip.ui._window_shared import *  # noqa: F403
+from typing import TYPE_CHECKING
+
+from ready2rip.ui._window_shared import (
+    DriveSetupDialog,
+    DriveTrayState,
+    GLib,
+    apply_icon,
+    empty_tray_copy,
+    identifiers_from_disc,
+    log,
+    needs_drive_setup,
+    probe_disc,
+    query_drive_status,
+)
+from ready2rip.ui.async_util import run_in_background
+
+if TYPE_CHECKING:
+    from ready2rip.disc.discid_util import DiscIdentifiers
+    from ready2rip.disc.drive_status import DriveStatus
+    from ready2rip.disc.probe import DiscInfo
 
 # NOTE: Composed onto Ready2RipWindow — methods use self and mixin globals.
 
@@ -22,13 +41,13 @@ class DriveMonitorMixin:
         self._probe_in_flight = True
         # Keep the empty-state page honest while the worker reads the drive.
         if self.stack.get_visible_child_name() == 'empty':
-            self.status_page.set_title('Reading disc')
+            self.status_page.set_title('Reading Disc')
             self.status_page.set_description(
                 f'Reading the table of contents on {device}…\n'
                 'This can take a few seconds after you insert a CD.'
             )
 
-        def work() -> None:
+        def work():
             status: DriveStatus | None = None
             info: DiscInfo | None = None
             ids: DiscIdentifiers | None = None
@@ -47,37 +66,36 @@ class DriveMonitorMixin:
             except Exception as exc:
                 log.exception('Background disc probe failed (%s)', reason)
                 err = str(exc)
+            return status, info, ids, err
 
-            def finish() -> bool:
-                self._probe_in_flight = False
-                if generation != self._probe_generation:
-                    return GLib.SOURCE_REMOVE
-                try:
-                    if err is not None or status is None:
-                        self.status_page.set_title('Drive probe failed')
-                        self.status_page.set_description(
-                            f'{err or "Unknown error"}\n'
-                            'Check the Device path in Preferences › Ripping.'
-                        )
-                    else:
-                        self._apply_probe_result(
-                            device,
-                            status,
-                            info,
-                            ids,
-                            from_monitor=from_monitor,
-                        )
-                    if reason == 'startup':
-                        self._start_drive_monitor()
-                except Exception:
-                    log.exception('Disc probe UI update failed (%s)', reason)
-                    if reason == 'startup':
-                        self._start_drive_monitor()
-                return GLib.SOURCE_REMOVE
+        def on_done(result) -> None:
+            # Always clear the in-flight flag, even for superseded generations.
+            self._probe_in_flight = False
+            if generation != self._probe_generation:
+                return
+            status, info, ids, err = result
+            try:
+                if err is not None or status is None:
+                    self.status_page.set_title('Drive probe failed')
+                    self.status_page.set_description(
+                        f'{err or "Unknown error"}\nCheck the Device path in Preferences › Ripping.'
+                    )
+                else:
+                    self._apply_probe_result(
+                        device,
+                        status,
+                        info,
+                        ids,
+                        from_monitor=from_monitor,
+                    )
+                if reason == 'startup':
+                    self._start_drive_monitor()
+            except Exception:
+                log.exception('Disc probe UI update failed (%s)', reason)
+                if reason == 'startup':
+                    self._start_drive_monitor()
 
-            GLib.idle_add(finish)
-
-        threading.Thread(target=work, daemon=True, name=f'ready2rip-probe-{reason}').start()
+        run_in_background(work, on_done, name=f'ready2rip-probe-{reason}')
 
     def _drive_poll_interval_ms(self) -> int:
         """Poll faster while waiting for a disc; back off when stable."""
@@ -115,31 +133,28 @@ class DriveMonitorMixin:
         """Schedule a non-blocking tray check (never ioctl/cdparanoia on GTK thread)."""
         if self._ripping or self._probe_in_flight or self._poll_in_flight:
             return
-        device = self.store.get().device or self._device or '/dev/sr0'
+        device = self._current_device()
         self._device = device
         self._poll_generation += 1
         generation = self._poll_generation
         self._poll_in_flight = True
 
-        def work() -> None:
+        def work():
             try:
-                status = query_drive_status(device)
+                return query_drive_status(device)
             except Exception as exc:
                 log.debug('Drive poll failed: %s', exc)
-                status = None
+                return None
 
-            def finish() -> bool:
-                self._poll_in_flight = False
-                if generation != self._poll_generation:
-                    return GLib.SOURCE_REMOVE
-                if status is None or self._ripping or self._probe_in_flight:
-                    return GLib.SOURCE_REMOVE
-                self._handle_drive_poll_result(device, status, force_refresh=force_refresh)
-                return GLib.SOURCE_REMOVE
+        def on_done(status) -> None:
+            self._poll_in_flight = False
+            if generation != self._poll_generation:
+                return
+            if status is None or self._ripping or self._probe_in_flight:
+                return
+            self._handle_drive_poll_result(device, status, force_refresh=force_refresh)
 
-            GLib.idle_add(finish)
-
-        threading.Thread(target=work, daemon=True, name='ready2rip-drive-poll').start()
+        run_in_background(work, on_done, name='ready2rip-drive-poll')
 
     def _handle_drive_poll_result(
         self,
@@ -255,15 +270,22 @@ class DriveMonitorMixin:
 
         # Short grace so lookup can start; don't wait the full lookup.
         delay = 1200 if settings.auto_lookup_metadata else 400
-        GLib.timeout_add(delay, _start)
+        if getattr(self, '_auto_rip_id', None) is not None:
+            GLib.source_remove(self._auto_rip_id)
+            self._auto_rip_id = None
+
+        def _start_tracked() -> bool:
+            self._auto_rip_id = None
+            return _start()
+
+        self._auto_rip_id = GLib.timeout_add(delay, _start_tracked)
 
     def _refresh_disc(self, *, from_monitor: bool = False) -> None:
         """Kick off a background probe (never blocks the GTK main loop)."""
-        settings = self.store.get()
-        device = settings.device or self._device or '/dev/sr0'
+        device = self._current_device()
         self._device = device
         if not from_monitor and self.stack.get_visible_child_name() == 'empty':
-            self.status_page.set_title('Looking for a disc')
+            self.status_page.set_title('Looking for a Disc')
             self.status_page.set_description(f'Looking for an audio CD on {device}…')
         self._start_async_probe(
             device,

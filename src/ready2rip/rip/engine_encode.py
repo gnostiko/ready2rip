@@ -3,10 +3,55 @@
 
 from __future__ import annotations
 
-from ready2rip.rip._engine_shared import *  # noqa: F403
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+from ready2rip.rip._engine_shared import (
+    VERIFIED_LOSSLESS_FORMATS,
+    AlbumMetadata,
+    EncodeDest,
+    Path,
+    ProgressPulse,
+    ThreadPoolExecutor,
+    _prepare_artwork,
+    _retag_title,
+    aac_encode_argv,
+    aiff_encode_argv,
+    alac_encode_argv,
+    apply_existing_files_policy,
+    artist_style_for_container,
+    as_completed,
+    audio_dir_for_format,
+    build_output_paths,
+    encode_format_list,
+    encoder_tag_for_format,
+    flac_encode_argv,
+    is_lossless_format,
+    log,
+    lyrics_mode_writes_sidecar,
+    lyrics_mode_writes_tags,
+    missing_encoder_message,
+    mp3_encode_argv,
+    opus_ffmpeg_argv,
+    os,
+    parse_pcm_md5,
+    pcm_md5_argv,
+    place_wav_output,
+    replace,
+    ripper_tag_value,
+    tempfile,
+    track_meta_for,
+    vorbis_encode_argv,
+    wav_pcm_md5,
+    wavpack_ffmpeg_argv,
+    write_lyrics_sidecar,
+)
+
+if TYPE_CHECKING:
+    from ready2rip.rip.engine_types import EmbedArtworkSet, RipJob
 
 # NOTE: This mixin is composed onto RipEngine. Method bodies expect the full
-# RipEngine attribute/helper surface (imports resolved in engine.py).
+# RipEngine attribute/helper surface; shared names are imported from _engine_shared.
 
 
 class EncodeMixin:
@@ -170,9 +215,12 @@ class EncodeMixin:
     ) -> list[Path]:
         """Encode *wav_path* to the destination(s); return output paths in order.
 
-        Tags and optional embedded art are applied after each encode. Folder
-        cover is written once per album directory when missing. When
-        *tag_as_image* is True, tags are album-level (no track/ISRC).
+        Each destination is written as a same-directory temp file (correct
+        extension), then tagged / artwork-embedded there; ``os.replace`` moves
+        it into place only after those steps succeed so a prior good file is
+        never clobbered by a partial encode. Lyrics sidecars are written next
+        to the published track path after that replace. When *tag_as_image* is
+        True, tags are album-level (no track/ISRC).
         """
         # Compressed encodes first so a final WAV dest can rename the temp.
         compressed = [d for d in dests if d.format != 'wav']
@@ -182,6 +230,8 @@ class EncodeMixin:
         n = max(1, len(ordered))
         covered: set[Path] = set()
         wav_left = len(wav_dests)
+        # dest id → temp path still awaiting tag + atomic replace.
+        temps: dict[int, Path] = {}
 
         for dest in ordered:
             dest.album_dir.mkdir(parents=True, exist_ok=True)
@@ -203,118 +253,166 @@ class EncodeMixin:
                 _prepare_artwork(job, cover_dir)
                 covered.add(cover_dir)
 
+        def _cleanup_temps() -> None:
+            for tmp in list(temps.values()):
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            temps.clear()
+
         def _run_encode(dest: EncodeDest) -> EncodeDest:
             if self._cancelled:
                 raise RuntimeError('Rip cancelled')
-            self._encode(dest.format, wav_path, dest.out_path, job)
+            tmp = _encode_temp_path(dest.out_path)
+            try:
+                self._encode(dest.format, wav_path, tmp, job)
+                if self._cancelled:
+                    raise RuntimeError('Rip cancelled')
+                temps[id(dest)] = tmp
+            except Exception:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
             return dest
 
-        # Parallel primary + also-encode (read-only wav_path; tag serially after).
-        if len(compressed) > 1:
-            label = f'Encoding track {track_number}…' if track_number > 0 else 'Encoding…'
+        try:
+            # Parallel primary + also-encode (read-only wav_path; tag serially after).
+            if len(compressed) > 1:
+                label = f'Encoding track {track_number}…' if track_number > 0 else 'Encoding…'
 
-            def _enc_tick() -> None:
-                if on_activity is not None:
-                    on_activity(label)
-
-            with ProgressPulse(_enc_tick):
-                workers = min(len(compressed), 2)
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    futs = {pool.submit(_run_encode, d): (i, d) for i, d in enumerate(compressed)}
-                    try:
-                        for fut in as_completed(futs):
-                            if self._cancelled:
-                                for pending in futs:
-                                    pending.cancel()
-                                raise RuntimeError('Rip cancelled')
-                            dest = fut.result()
-                            i, _ = futs[fut]
-                            if on_progress is not None:
-                                on_progress(i, dest.format, dest.out_path)
-                    except Exception:
-                        if self._cancelled:
-                            pool.shutdown(wait=False, cancel_futures=True)
-                        raise
-        else:
-            for dest in compressed:
-                if on_progress is not None:
-                    on_progress(0, dest.format, dest.out_path)
-                label = (
-                    f'Encoding track {track_number} to {dest.format.upper()}…'
-                    if track_number > 0
-                    else f'Encoding to {dest.format.upper()}…'
-                )
-
-                def _enc_tick(*, _label=label) -> None:
+                def _enc_tick() -> None:
                     if on_activity is not None:
-                        on_activity(_label)
+                        on_activity(label)
 
                 with ProgressPulse(_enc_tick):
-                    _run_encode(dest)
+                    workers = min(len(compressed), 2)
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        futs = {
+                            pool.submit(_run_encode, d): (i, d) for i, d in enumerate(compressed)
+                        }
+                        try:
+                            for fut in as_completed(futs):
+                                if self._cancelled:
+                                    for pending in futs:
+                                        pending.cancel()
+                                    raise RuntimeError('Rip cancelled')
+                                dest = fut.result()
+                                i, _ = futs[fut]
+                                if on_progress is not None:
+                                    on_progress(i, dest.format, dest.out_path)
+                        except Exception:
+                            if self._cancelled:
+                                pool.shutdown(wait=False, cancel_futures=True)
+                            raise
+            else:
+                for dest in compressed:
+                    if on_progress is not None:
+                        on_progress(0, dest.format, dest.out_path)
+                    label = (
+                        f'Encoding track {track_number} to {dest.format.upper()}…'
+                        if track_number > 0
+                        else f'Encoding to {dest.format.upper()}…'
+                    )
 
-        for i, dest in enumerate(ordered):
-            if on_progress is not None and dest.format == 'wav':
-                on_progress(i, dest.format, dest.out_path)
-            if dest.format == 'wav':
-                wav_left -= 1
-                place_wav_output(wav_path, dest.out_path, move=wav_left == 0)
+                    def _enc_tick(*, _label=label) -> None:
+                        if on_activity is not None:
+                            on_activity(_label)
 
-            # Always tag after encode so Encoder / Encoded by land even without
-            # a metadata lookup (placeholder album keeps titles sane).
-            album_for_tags = job.album or AlbumMetadata(
-                title='Unknown Album',
-                artist='Unknown Artist',
-            )
-            total_for_tags = (
-                len(album_for_tags.tracks) if album_for_tags.tracks else disc_track_count
-            )
-            lyrics_on = (
-                bool(job.embed_lyrics)
-                and job.album is not None
-                and is_lossless_format(dest.format)
-                and not tag_as_image
-            )
-            write_lyrics_tags = lyrics_on and lyrics_mode_writes_tags(job.lyrics_save_mode)
-            write_lyrics_files = lyrics_on and lyrics_mode_writes_sidecar(job.lyrics_save_mode)
-            self._tags.write_album_tags(
-                dest.out_path,
-                album_for_tags,
-                track_number,
-                total_tracks=total_for_tags or None,
-                artist_style=job.artist_style,
-                m4a_feat_artists=job.m4a_feat_artists,
-                image=tag_as_image,
-                encoder=encoder_tag_for_format(dest.format),
-                encoded_by=(ripper_tag_value() if job.add_ripper_tag else None),
-                embed_lyrics=write_lyrics_tags,
-                tag_detail=str(getattr(job, 'tag_detail', 'standard') or 'standard'),
-                sort_names=bool(getattr(job, 'write_sort_names', True)),
-            )
-            if write_lyrics_files and track_number > 0 and job.album is not None:
-                write_lyrics_sidecar(
-                    dest.out_path,
-                    track_meta_for(job.album, track_number),
+                    with ProgressPulse(_enc_tick):
+                        _run_encode(dest)
+
+            for i, dest in enumerate(ordered):
+                if self._cancelled:
+                    raise RuntimeError('Rip cancelled')
+                if on_progress is not None and dest.format == 'wav':
+                    on_progress(i, dest.format, dest.out_path)
+                if dest.format == 'wav':
+                    wav_left -= 1
+                    tmp = _encode_temp_path(dest.out_path)
+                    try:
+                        place_wav_output(wav_path, tmp, move=wav_left == 0)
+                        temps[id(dest)] = tmp
+                    except Exception:
+                        try:
+                            tmp.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        raise
+
+                work = temps.get(id(dest))
+                if work is None:
+                    raise RuntimeError(f'Encode produced no temp output for {dest.out_path}')
+
+                # Always tag after encode so Encoder / Encoded by land even without
+                # a metadata lookup (placeholder album keeps titles sane).
+                album_for_tags = job.album or AlbumMetadata(
+                    title='Unknown Album',
+                    artist='Unknown Artist',
                 )
-            if retitle and not tag_as_image:
-                _retag_title(dest.out_path, retitle, track_number=track_number)
-            art = embed_art.for_format(dest.format, job)
-            if art is not None:
-                self._tags.embed_artwork(dest.out_path, art.data, art.mime)
-            outputs_by_dest[id(dest)] = dest.out_path
-            log.info(
-                'Encoded %s → %s (%s/%s)',
-                dest.format,
-                dest.out_path,
-                i + 1,
-                n,
-            )
-        return [outputs_by_dest[id(d)] for d in dests]
+                total_for_tags = (
+                    len(album_for_tags.tracks) if album_for_tags.tracks else disc_track_count
+                )
+                lyrics_on = (
+                    bool(job.embed_lyrics)
+                    and job.album is not None
+                    and is_lossless_format(dest.format)
+                    and not tag_as_image
+                )
+                write_lyrics_tags = lyrics_on and lyrics_mode_writes_tags(job.lyrics_save_mode)
+                write_lyrics_files = lyrics_on and lyrics_mode_writes_sidecar(job.lyrics_save_mode)
+                if self._cancelled:
+                    raise RuntimeError('Rip cancelled')
+                self._tags.write_album_tags(
+                    work,
+                    album_for_tags,
+                    track_number,
+                    total_tracks=total_for_tags or None,
+                    artist_style=job.artist_style,
+                    m4a_feat_artists=job.m4a_feat_artists,
+                    image=tag_as_image,
+                    encoder=encoder_tag_for_format(dest.format),
+                    encoded_by=(ripper_tag_value() if job.add_ripper_tag else None),
+                    embed_lyrics=write_lyrics_tags,
+                    tag_detail=str(getattr(job, 'tag_detail', 'standard') or 'standard'),
+                    sort_names=bool(getattr(job, 'write_sort_names', True)),
+                )
+                if retitle and not tag_as_image:
+                    _retag_title(work, retitle, track_number=track_number)
+                art = embed_art.for_format(dest.format, job)
+                if art is not None:
+                    self._tags.embed_artwork(work, art.data, art.mime)
+                if self._cancelled:
+                    raise RuntimeError('Rip cancelled')
+                # Atomic publish — prior destination is replaced only on success.
+                os.replace(work, dest.out_path)
+                temps.pop(id(dest), None)
+                if write_lyrics_files and track_number > 0 and job.album is not None:
+                    write_lyrics_sidecar(
+                        dest.out_path,
+                        track_meta_for(job.album, track_number),
+                    )
+                outputs_by_dest[id(dest)] = dest.out_path
+                log.info(
+                    'Encoded %s → %s (%s/%s)',
+                    dest.format,
+                    dest.out_path,
+                    i + 1,
+                    n,
+                )
+            return [outputs_by_dest[id(d)] for d in dests]
+        except Exception:
+            _cleanup_temps()
+            raise
 
     def _encode(self, fmt: str, wav_path: Path, out_path: Path, job: RipJob) -> None:
-        """Encode with stock encoder presets; PCM is not pre-processed."""
-        if out_path.exists():
-            out_path.unlink()
+        """Encode with stock encoder presets; PCM is not pre-processed.
 
+        *out_path* is typically a same-directory temp file; the caller publishes
+        via ``os.replace`` after tagging. Does not unlink a prior destination.
+        """
         if fmt == 'flac':
             self._run(
                 flac_encode_argv(wav_path, out_path, job.flac_compression),
@@ -361,15 +459,21 @@ class EncodeMixin:
         else:
             raise RuntimeError(f'Unsupported encode format: {fmt}')
 
+        if self._cancelled:
+            raise RuntimeError('Rip cancelled')
         if not out_path.is_file() or out_path.stat().st_size < 100:
             raise RuntimeError(f'Encoder produced no output: {out_path}')
 
         if fmt in VERIFIED_LOSSLESS_FORMATS:
             self._verify_lossless_encode(fmt, wav_path, out_path)
+            if self._cancelled:
+                raise RuntimeError('Rip cancelled')
 
     def _pcm_md5(self, path: Path, *, what: str) -> str:
         """MD5 of *path* decoded to s16le PCM (via ffmpeg)."""
         code, stdout, stderr = self._run_capture_text(pcm_md5_argv(path), what=what)
+        if self._cancelled:
+            raise RuntimeError('Rip cancelled')
         digest = parse_pcm_md5(stdout) if code == 0 else None
         if digest is None:
             detail = (stderr or '').strip()[:300] or f'exit {code}'
@@ -379,28 +483,46 @@ class EncodeMixin:
     def _verify_lossless_encode(self, fmt: str, wav_path: Path, out_path: Path) -> None:
         """Decode the encoded file and require the same PCM as the source WAV.
 
-        Replaces ``flac --verify``. A hash mismatch fails the track and
-        removes the output so it cannot be mistaken for a good archive
-        file. If the probe itself fails (ffmpeg missing, a decode error,
-        a timeout), the track still fails with a clear error but the
-        output is kept. Cancel during the probe is not reported as a
-        verify failure.
+        The source WAV's ``data`` chunk is hashed in Python (one fewer ffmpeg
+        spawn). A hash mismatch fails the track and removes the output so it
+        cannot be mistaken for a good archive file. If the probe itself fails
+        (ffmpeg missing, a decode error, a timeout), the track still fails
+        with a clear error but the output is kept. Cancel raises so unfinished
+        temps are abandoned rather than tagged.
         """
-        label = {'flac': 'FLAC', 'wavpack': 'WavPack', 'alac': 'ALAC'}.get(fmt, fmt.upper())
+        label = {
+            'flac': 'FLAC',
+            'wavpack': 'WavPack',
+            'alac': 'ALAC',
+            'aiff': 'AIFF',
+        }.get(fmt, fmt.upper())
         what = f'ffmpeg {fmt} verify'
         try:
-            expected = self._pcm_md5(wav_path, what=f'{what} (source)')
+            expected = wav_pcm_md5(wav_path)
+            if self._cancelled:
+                raise RuntimeError('Rip cancelled')
             actual = self._pcm_md5(out_path, what=what)
         except RuntimeError as exc:
-            if self._cancelled:
-                return
+            if self._cancelled or 'cancel' in str(exc).lower():
+                raise RuntimeError('Rip cancelled') from exc
             detail = str(exc).strip() or 'probe failed'
             raise RuntimeError(f'could not verify the {label} encode: {detail}') from exc
         if self._cancelled:
-            return
+            raise RuntimeError('Rip cancelled')
         if expected != actual:
             out_path.unlink(missing_ok=True)
             raise RuntimeError(
                 f'{label} verify failed: the decoded {label} audio does not match the '
                 f'ripped PCM (source MD5 {expected}, decoded MD5 {actual})'
             )
+
+
+def _encode_temp_path(out_path: Path) -> Path:
+    """Same-directory temp file keeping *out_path*'s extension (ffmpeg/mutagen)."""
+    fd, name = tempfile.mkstemp(
+        prefix=f'.r2r-{out_path.stem}-',
+        suffix=out_path.suffix,
+        dir=str(out_path.parent),
+    )
+    os.close(fd)
+    return Path(name)

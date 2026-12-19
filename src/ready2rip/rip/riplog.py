@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import array
+import logging
 import sys
 import wave
 import zlib
@@ -23,6 +24,8 @@ from ready2rip.settings_defs import (
     rip_log_mp3_quality,
     rip_log_vorbis_quality,
 )
+
+log = logging.getLogger(__name__)
 
 _ENGLISH_MONTHS = (
     'January',
@@ -160,7 +163,7 @@ class RipLog:
             if drive.display_name and drive.display_name != drive.device:
                 self.drive_model = drive.display_name
         except Exception:
-            pass
+            log.debug('Could not probe drive model for rip log', exc_info=True)
         self.freedb_id = ''
         self.musicbrainz_discid = ''
         self.accuraterip_disc_id = ''
@@ -244,7 +247,8 @@ class RipLog:
         self.error = error
         self.cancelled = cancelled
 
-    def render(self) -> str:
+    def _render_header(self) -> list[str]:
+        """Banner, album identity, drive, and offset lines."""
         lines: list[str] = []
         app = config.APPLICATION_NAME
         ver = config.APPLICATION_VERSION
@@ -295,7 +299,11 @@ class RipLog:
             f'Overread: {self.overread_label} · {fill}'
         )
         lines.append('')
+        return lines
 
+    def _render_settings(self) -> list[str]:
+        """Read mode, encode/tags/DB options, TOC, and disc-image block."""
+        lines: list[str] = []
         # Reflect what was actually used for the final audio, not only intent.
         final_modes = [(t.extract_mode or '').lower() for t in self.tracks if t.number > 0]
         any_burst = any('burst' in m for m in final_modes)
@@ -403,9 +411,9 @@ class RipLog:
                 also_bits.append(f'{self.opus_bitrate} kBit/s VBR')
             elif also_fmt == 'vorbis':
                 also_bits.append(rip_log_vorbis_quality(self.vorbis_quality))
-            lines.append(f'Additional format: {" · ".join(also_bits)}')
+            lines.append(f'Portable copy: {" · ".join(also_bits)}')
             lines.append(
-                'Additional encoder: '
+                'Portable encoder: '
                 + encode_command_summary(
                     self.also_encode_format,
                     flac_compression=self.flac_compression,
@@ -497,73 +505,84 @@ class RipLog:
             elif self.image_copy_crc:
                 lines.append(f'     Audio CRC {self.image_copy_crc.upper()}')
             lines.append('')
+        return lines
 
-        for entry in self.tracks:
-            lines.append(f'Track {entry.number:2d}')
-            if entry.output_path is not None:
-                lines.append(f'     Filename {entry.output_path}')
-            elif entry.filename:
-                lines.append(f'     Filename {entry.filename}')
-            elif self.image_path is not None:
-                lines.append(f'     Source   disc image ({self.image_path.name})')
-            for extra in entry.extra_outputs:
-                lines.append(f'     Also     {extra}')
-            if entry.title:
-                lines.append(f'     Title    {entry.title}')
-            stats: list[str] = []
-            if entry.peak_percent is not None:
-                stats.append(f'peak {entry.peak_percent:.1f}%')
-            if entry.extract_speed_x is not None:
-                stats.append(f'{entry.extract_speed_x:.1f}x')
-            if entry.extract_seconds is not None:
-                stats.append(f'{entry.extract_seconds:.1f}s')
-            quality_line = ''
-            if entry.quality_percent is not None:
-                quality_line = f'Track quality {entry.quality_percent:.1f} %'
-            else:
-                for ec in entry.error_correction_lines:
-                    if ec.lower().startswith('track quality'):
-                        quality_line = ec
-                        break
-            if quality_line:
-                stats.append(quality_line.replace('Track quality ', 'quality ', 1))
-            stats.append(entry.extract_mode or 'secure')
-            if stats:
-                lines.append('     ' + ' · '.join(stats))
-            if entry.expected_wav_bytes > 0 and entry.wav_bytes > 0:
-                delta = entry.wav_bytes - entry.expected_wav_bytes
-                if delta != 0:
-                    lines.append(
-                        f'     WAV {entry.wav_bytes} B '
-                        f'(expected ~{entry.expected_wav_bytes}, Δ {delta:+d})'
-                    )
-            # Dual-pass CRC only when a real test pass was performed.
-            if entry.crc_verified is not None:
-                if entry.test_crc:
-                    lines.append(f'     Test CRC {entry.test_crc.upper()}')
-                if entry.copy_crc:
-                    lines.append(f'     Copy CRC {entry.copy_crc.upper()}')
-                if entry.crc_verified:
-                    lines.append('     CRCs matched')
-                else:
-                    lines.append('     WARNING: Test and Copy CRCs differ')
-            elif entry.copy_crc:
-                lines.append(f'     Audio CRC {entry.copy_crc.upper()} (single-pass)')
-            if entry.accuraterip is not None:
-                lines.append(f'     {_format_ar_line(entry.accuraterip)}')
-            elif self.verify_accuraterip and _expect_accuraterip_result(entry):
-                lines.append('     AccurateRip result missing')
-            # Error correction block (skip duplicate quality line).
+    def _render_track(self, entry: TrackLogEntry) -> list[str]:
+        """Per-track Filename / CRC / AccurateRip / Copy status block."""
+        lines: list[str] = []
+        lines.append(f'Track {entry.number:2d}')
+        if entry.output_path is not None:
+            lines.append(f'     Filename {entry.output_path}')
+        elif entry.filename:
+            lines.append(f'     Filename {entry.filename}')
+        elif self.image_path is not None:
+            lines.append(f'     Source   disc image ({self.image_path.name})')
+        for extra in entry.extra_outputs:
+            lines.append(f'     Also     {extra}')
+        if entry.title:
+            lines.append(f'     Title    {entry.title}')
+        stats: list[str] = []
+        if entry.peak_percent is not None:
+            stats.append(f'peak {entry.peak_percent:.1f}%')
+        if entry.extract_speed_x is not None:
+            stats.append(f'{entry.extract_speed_x:.1f}x')
+        if entry.extract_seconds is not None:
+            stats.append(f'{entry.extract_seconds:.1f}s')
+        quality_line = ''
+        if entry.quality_percent is not None:
+            quality_line = f'Track quality {entry.quality_percent:.1f} %'
+        else:
             for ec in entry.error_correction_lines:
                 if ec.lower().startswith('track quality'):
-                    continue
-                lines.append(f'     {ec}')
-            for line in entry.attempt_log:
-                lines.append(f'     Attempt: {line}')
-            for note in entry.notes:
-                lines.append(f'     Note: {note}')
-            lines.append(f'     {_format_copy_status(entry)}')
-            lines.append('')
+                    quality_line = ec
+                    break
+        if quality_line:
+            stats.append(quality_line.replace('Track quality ', 'quality ', 1))
+        stats.append(entry.extract_mode or 'secure')
+        if stats:
+            lines.append('     ' + ' · '.join(stats))
+        if entry.expected_wav_bytes > 0 and entry.wav_bytes > 0:
+            delta = entry.wav_bytes - entry.expected_wav_bytes
+            if delta != 0:
+                lines.append(
+                    f'     WAV {entry.wav_bytes} B '
+                    f'(expected ~{entry.expected_wav_bytes}, Δ {delta:+d})'
+                )
+        # Dual-pass CRC only when a real test pass was performed.
+        if entry.crc_verified is not None:
+            if entry.test_crc:
+                lines.append(f'     Test CRC {entry.test_crc.upper()}')
+            if entry.copy_crc:
+                lines.append(f'     Copy CRC {entry.copy_crc.upper()}')
+            if entry.crc_verified:
+                lines.append('     CRCs matched')
+            else:
+                lines.append('     WARNING: Test and Copy CRCs differ')
+        elif entry.copy_crc:
+            lines.append(f'     Audio CRC {entry.copy_crc.upper()} (single-pass)')
+        if entry.accuraterip is not None:
+            lines.append(f'     {_format_ar_line(entry.accuraterip)}')
+        elif self.verify_accuraterip and _expect_accuraterip_result(entry):
+            lines.append('     AccurateRip result missing')
+        # Error correction block (skip duplicate quality line).
+        for ec in entry.error_correction_lines:
+            if ec.lower().startswith('track quality'):
+                continue
+            lines.append(f'     {ec}')
+        for line in entry.attempt_log:
+            lines.append(f'     Attempt: {line}')
+        for note in entry.notes:
+            lines.append(f'     Note: {note}')
+        lines.append(f'     {_format_copy_status(entry)}')
+        lines.append('')
+        return lines
+
+    def render(self) -> str:
+        lines: list[str] = []
+        lines.extend(self._render_header())
+        lines.extend(self._render_settings())
+        for entry in self.tracks:
+            lines.extend(self._render_track(entry))
 
         # Summary
         ar_checked = [t for t in self.tracks if t.accuraterip is not None]

@@ -1,23 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Import namespace for RipEngine mixin modules.
 
-Star-imported by engine_* mixin modules. Unused imports are intentional
-(mixin method globals). See per-file-ignores in pyproject.toml.
+Mixin modules import names explicitly from this hub.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
-from collections import defaultdict
-from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field, replace
-from enum import Enum, auto
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from pathlib import Path
 
 from ready2rip.accuraterip import (
@@ -27,7 +24,6 @@ from ready2rip.accuraterip import (
     local_verify_fail,
     local_verify_ok,
 )
-from ready2rip.artwork.fetch import ArtworkFetcher, ArtworkImage
 from ready2rip.disc.cache import flush_drive_cache
 from ready2rip.disc.data import extract_data_tracks
 from ready2rip.disc.gaps import enrich_pregaps
@@ -43,17 +39,17 @@ from ready2rip.disc.overread import (
     per_track_overread_read_span,
     probe_overread,
 )
-from ready2rip.disc.probe import DiscInfo, attach_mmc_toc
+from ready2rip.disc.probe import attach_mmc_toc
 from ready2rip.metadata.lyrics import write_lyrics_sidecar
 from ready2rip.metadata.models import AlbumMetadata
 from ready2rip.paths import (
-    DEFAULT_ALBUM_FOLDER_TEMPLATE,
-    DEFAULT_FILENAME_TEMPLATE,
     build_output_paths,
     track_meta_for,
-    unique_output_path,
 )
-from ready2rip.replaygain import apply_replaygain
+from ready2rip.replaygain import (
+    REPLAYGAIN_AUDIO_SUFFIXES,
+    apply_replaygain,
+)
 from ready2rip.rip.artwork_prep import prepare_artwork as _prepare_artwork
 from ready2rip.rip.cue import (
     cue_file_type_for_extension,
@@ -80,84 +76,70 @@ from ready2rip.rip.encode import (
 from ready2rip.rip.encode_dest import (
     audio_dir_for_format,
     encode_format_list,
-    format_folder_name,
     is_lossless_extension,
     is_lossless_format,
-    is_lossy_format,
 )
-from ready2rip.rip.engine_types import *
 from ready2rip.rip.engine_types import (
+    RipProgress,
+    RipResult,
+    RipState,
     _CrcMismatch,
     _PendingEncode,
     _TrackExtract,
 )
-from ready2rip.rip.job_extract import job_extract_mode, sync_job_extract_flags
+from ready2rip.rip.job_extract import job_extract_mode
 from ready2rip.rip.outcome import (
-    apply_burst_notes,
-    archival_fail_reasons,
-    compute_tiers,
     evaluate_archival,
-    finish_result,
     format_done_message,
-    summarize_ar,
 )
 from ready2rip.rip.paranoia_run import run_paranoia_streaming
 from ready2rip.rip.paranoia_stats import FRAMES_PER_SECTOR, ParanoiaStats
-from ready2rip.rip.pcm_io import image_track_pcm_from_view, load_cdda_pcm, open_cdda_wav_mmap
+from ready2rip.rip.pcm_io import (
+    image_track_pcm_from_view,
+    load_cdda_pcm,
+    open_cdda_wav_mmap,
+    wav_pcm_md5,
+)
 from ready2rip.rip.plan import (
-    ENCODE_EXTENSIONS,
     EncodeDest,
     apply_existing_files_policy,
     place_wav_output,
     unique_album_dirs,
 )
-from ready2rip.rip.progress_map import (
-    normalize_unit_weights,
-    overall_fraction,
-    unit_end_fraction,
-)
 from ready2rip.rip.progress_pulse import ProgressPulse
 from ready2rip.rip.riplog import (
     RipLog,
-    TrackLogEntry,
     analyze_pcm_for_log,
     analyze_wav_for_log,
     extraction_speed_x,
     title_for_track,
     wav_pcm_crc,
 )
+from ready2rip.rip.run_context import RipRunContext
 from ready2rip.rip.secure import (
     SECURE_MIN_WAV_RATIO,
-    SECURE_TEST_COPY_RETRIES,
-    burst_paranoia_flags,
-    normal_paranoia_flags,
-    paranoia_flags_for_mode,
-    secure_paranoia_flags,
     wav_size_minimum,
 )
 from ready2rip.rip.status_text import OverlapStatus
-from ready2rip.rip.test_copy import SecureTestCopyResult, run_secure_test_and_copy
+from ready2rip.rip.test_copy import run_secure_test_and_copy
 from ready2rip.rip.tmpdir import rip_scratch_dir
 from ready2rip.rip.wav_trim import trim_wav_to_expected
 from ready2rip.settings_defs import (
-    DEFAULT_EXISTING_FILES_POLICY,
     lyrics_mode_writes_sidecar,
     lyrics_mode_writes_tags,
     normalize_existing_files_policy,
 )
-from ready2rip.tags.artists import DEFAULT_ARTIST_STYLE, artist_style_for_container
-from ready2rip.tags.writer import TagWriter, ripper_tag_value
-from ready2rip.util import find_cdparanoia, subprocess_env_for, validate_device_path
+from ready2rip.tags.artists import artist_style_for_container
+from ready2rip.tags.writer import ripper_tag_value
+from ready2rip.util import find_cdparanoia, subprocess_env_for
 
 log = logging.getLogger('ready2rip.rip.engine')
 
 from ready2rip.rip.engine_helpers import (
-    _expected_wav_sizes,
     _extract_timeout,
     _retag_title,
     _track_avoid_span,
 )
 
-# ``import *`` omits leading-underscore names unless listed in ``__all__``.
-# Mixin modules star-import this hub and need those helpers/types at runtime.
+# Re-export names (including leading-underscore helpers) for mixin imports.
 __all__ = [name for name in globals() if not name.startswith('__')]

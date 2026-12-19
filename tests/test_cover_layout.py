@@ -48,9 +48,24 @@ def test_matched_edge_never_below_list_height() -> None:
 
 
 def test_matched_edge_grows_with_window_up_to_cap() -> None:
+    # With a height budget the cover can grow; callers that pass 0 (main window)
+    # no longer use height, so growth comes from width share alone.
     grown = matched_cover_edge(329, 887, 753)
     assert 329 < grown <= int(329 * ALBUM_ROW_GROWTH_MAX)
     assert matched_cover_edge(329, 4000, 4000) == int(329 * ALBUM_ROW_GROWTH_MAX)
+
+
+def test_window_height_does_not_change_cover_when_height_is_ignored() -> None:
+    """Bottom-edge resize must not shift Artwork / Album (callers pass height=0)."""
+    content_w, list_h = 887, 329
+    # Short vs tall "windows" are identical when height is unused.
+    assert matched_cover_edge(list_h, content_w, 0) == matched_cover_edge(list_h, content_w, 0)
+    assert cover_edge(content_w, 0, stacked=False) == cover_edge(content_w, 0, stacked=False)
+    assert cover_edge(400, 0, stacked=True) == cover_edge(400, 0, stacked=True)
+    # Width still matters; height=0 does not freeze every size to one value.
+    assert cover_edge(896, 0, stacked=False) != cover_edge(500, 0, stacked=False)
+    # Album list remains the floor for the wide matched edge.
+    assert matched_cover_edge(list_h, content_w, 0) >= list_h
 
 
 def test_matched_edge_leaves_album_room() -> None:

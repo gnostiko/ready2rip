@@ -33,11 +33,11 @@ def _capture_cmd(tmp_path: Path, *, mode: str) -> list[str]:
 
     with (
         patch('ready2rip.util.find_cdparanoia', return_value='cdparanoia'),
-        patch('ready2rip.disc.htoa.subprocess.run', side_effect=fake_run),
+        patch('ready2rip.disc.htoa.run_tool', side_effect=fake_run),
     ):
         extract_htoa('/dev/sr0', _htoa(), wav, mode=mode)
 
-    assert cmds, 'subprocess.run was not called'
+    assert cmds, 'run_tool was not called'
     return cmds[0]
 
 
@@ -84,7 +84,7 @@ def test_htoa_overread_widens_lead_in_then_trims(tmp_path: Path) -> None:
 
     with (
         patch('ready2rip.util.find_cdparanoia', return_value='cdparanoia'),
-        patch('ready2rip.disc.htoa.subprocess.run', side_effect=fake_run),
+        patch('ready2rip.disc.htoa.run_tool', side_effect=fake_run),
     ):
         extract_htoa(
             '/dev/sr0',

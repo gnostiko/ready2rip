@@ -23,7 +23,7 @@ def test_metadata_groups_have_no_description_or_row_subtitles():
 def test_metadata_hints_are_header_popovers():
     src = _read('prefs_metadata.py')
     for group in ('artwork_group', 'lyrics_group', 'tags_group'):
-        assert re.search(rf'window\.{group}\.set_header_suffix\(info_button\(', src), group
+        assert re.search(rf'window\.{group}\.set_header_suffix\(\s*info_button\(', src), group
     assert 'lookup_group.set_header_suffix' not in src
 
 
@@ -88,10 +88,10 @@ def test_sound_check_is_gone_from_the_app():
 
 def test_embed_titles_and_popover_text_use_format_names():
     src = _read('prefs_metadata.py')
-    assert "title='Embed in Main Format'" in src
-    assert "title='Embed in Additional Format'" in src
-    assert src.index("title='Embed in Main Format'") < src.index(
-        "title='Embed in Additional Format'"
+    assert "title='Embed in Archive Format'" in src
+    assert "title='Embed in Portable Copy'" in src
+    assert src.index("title='Embed in Archive Format'") < src.index(
+        "title='Embed in Portable Copy'"
     )
     assert 'Embed in Lossy' not in src and 'Embed in Lossless' not in src
     assert 'WAV and AIFF' in src and 'ID3' in src

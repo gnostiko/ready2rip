@@ -10,6 +10,7 @@ import logging
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ready2rip.artwork.image_ops import image_size
 from ready2rip.config import APPLICATION_NAME, APPLICATION_VERSION
 from ready2rip.metadata.lyrics import embed_lyrics_text, synced_lyrics_text
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
@@ -306,7 +307,7 @@ class TagWriter:
             pic.mime = mime
             pic.desc = 'Cover'
             pic.data = image_bytes
-            width, height = _image_size(image_bytes)
+            width, height = image_size(image_bytes)
             if width and height:
                 pic.width = width
                 pic.height = height
@@ -365,7 +366,7 @@ class TagWriter:
             pic.mime = mime
             pic.desc = 'Cover'
             pic.data = image_bytes
-            width, height = _image_size(image_bytes)
+            width, height = image_size(image_bytes)
             if width and height:
                 pic.width = width
                 pic.height = height
@@ -764,18 +765,6 @@ def _album_catalog(album: AlbumMetadata) -> str:
     return (album.catalog_number or '').strip()
 
 
-def _image_size(image_bytes: bytes) -> tuple[int, int]:
-    try:
-        from io import BytesIO
-
-        from PIL import Image
-
-        with Image.open(BytesIO(image_bytes)) as img:
-            return int(img.width), int(img.height)
-    except Exception:
-        return 0, 0
-
-
 def _ensure_jpeg_embed_bytes(image_bytes: bytes, mime: str) -> tuple[bytes, str]:
     """Ensure tag artwork is JPEG; convert PNG/etc. to baseline JPEG Q90.
 
@@ -788,7 +777,7 @@ def _ensure_jpeg_embed_bytes(image_bytes: bytes, mime: str) -> tuple[bytes, str]
 
     from ready2rip.artwork.fetch import ArtworkFetcher, ArtworkImage
 
-    width, height = _image_size(image_bytes)
+    width, height = image_size(image_bytes)
     src = ArtworkImage(
         data=image_bytes,
         mime=mime or 'application/octet-stream',

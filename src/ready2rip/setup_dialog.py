@@ -19,16 +19,17 @@ from ready2rip.drive_setup import (
     save_calibration,
 )
 from ready2rip.settings import SettingsStore
+from ready2rip.ui.async_util import run_in_background
 
 log = logging.getLogger(__name__)
 
 _SETUP_CSS = """
 .ready2rip-setup-flash {
-    background-color: @success_bg_color;
+    background-color: var(--success-bg-color);
     opacity: 0;
 }
 .ready2rip-setup-flash.error {
-    background-color: @error_bg_color;
+    background-color: var(--error-bg-color);
 }
 .ready2rip-setup-flash.visible {
     opacity: 0.34;
@@ -53,6 +54,7 @@ class DriveSetupDialog(Adw.Dialog):
         self._busy = False
         self._cancel = threading.Event()
         self._flash_id = None
+        self._flash_clear_id = None
         self._leave_progress_id = None
 
         settings = store.get()
@@ -101,7 +103,7 @@ class DriveSetupDialog(Adw.Dialog):
 
         self._prog_status = Gtk.Label(label='Starting')
         self._prog_status.add_css_class('body')
-        self._prog_status.add_css_class('dim-label')
+        self._prog_status.add_css_class('dimmed')
         self._prog_status.set_halign(Gtk.Align.CENTER)
         self._prog_status.set_justify(Gtk.Justification.CENTER)
         self._prog_status.set_wrap(True)
@@ -232,7 +234,7 @@ class DriveSetupDialog(Adw.Dialog):
             max_width_chars=36,
         )
         label.add_css_class('body')
-        label.add_css_class('dim-label')
+        label.add_css_class('dimmed')
         label.set_halign(Gtk.Align.CENTER)
         return label
 
@@ -242,6 +244,12 @@ class DriveSetupDialog(Adw.Dialog):
     def _on_closed(self, *_args) -> None:
         self._cancel.set()
         self._cancel_leave_progress()
+        if self._flash_id is not None:
+            GLib.source_remove(self._flash_id)
+            self._flash_id = None
+        if self._flash_clear_id is not None:
+            GLib.source_remove(self._flash_clear_id)
+            self._flash_clear_id = None
 
     def _cancel_leave_progress(self) -> None:
         if self._leave_progress_id is not None:
@@ -287,12 +295,12 @@ class DriveSetupDialog(Adw.Dialog):
         self._cancel_btn.set_sensitive(True)
         self._stack.set_visible_child_name('progress')
 
-        def worker() -> None:
+        def work():
             def on_prog(msg: str, frac: float) -> None:
                 GLib.idle_add(self._update_progress, msg, frac)
 
             try:
-                result = calibrate_drive_offset(
+                return calibrate_drive_offset(
                     device,
                     on_progress=on_prog,
                     should_cancel=self._cancel.is_set,
@@ -301,21 +309,18 @@ class DriveSetupDialog(Adw.Dialog):
                 # Without a result the dialog would stay busy with Start and
                 # the device row disabled.
                 log.exception('Offset detection failed on %s', device)
-                result = CalibrationResult(success=False, message=str(exc) or type(exc).__name__)
+                return CalibrationResult(success=False, message=str(exc) or type(exc).__name__)
 
-            def done() -> bool:
-                self._busy = False
-                self._start_btn.set_sensitive(True)
-                self._device_row.set_sensitive(True)
-                if self._cancel.is_set() and not result.success:
-                    self._show_cancelled()
-                else:
-                    self._show_result(device, result)
-                return GLib.SOURCE_REMOVE
+        def on_done(result: CalibrationResult) -> None:
+            self._busy = False
+            self._start_btn.set_sensitive(True)
+            self._device_row.set_sensitive(True)
+            if self._cancel.is_set() and not result.success:
+                self._show_cancelled()
+            else:
+                self._show_result(device, result)
 
-            GLib.idle_add(done)
-
-        threading.Thread(target=worker, daemon=True).start()
+        run_in_background(work, on_done, name='ready2rip-drive-setup')
 
     def _update_progress(self, msg: str, _frac: float = 0.0) -> bool:
         self._prog_status.set_label(msg)
@@ -354,10 +359,13 @@ class DriveSetupDialog(Adw.Dialog):
     def _hide_flash(self) -> bool:
         self._flash_id = None
         self._flash_veil.remove_css_class('visible')
-        GLib.timeout_add(220, self._clear_flash_error)
+        if self._flash_clear_id is not None:
+            GLib.source_remove(self._flash_clear_id)
+        self._flash_clear_id = GLib.timeout_add(220, self._clear_flash_error)
         return GLib.SOURCE_REMOVE
 
     def _clear_flash_error(self) -> bool:
+        self._flash_clear_id = None
         if 'visible' not in self._flash_veil.get_css_classes():
             self._flash_veil.remove_css_class('error')
         return GLib.SOURCE_REMOVE

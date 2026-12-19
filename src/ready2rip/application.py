@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import gi
 
 gi.require_version('Gtk', '4.0')
@@ -16,6 +18,8 @@ from ready2rip.icons import register_application_icons
 from ready2rip.resources import METAINFO_RESOURCE, register_resources
 from ready2rip.settings import SettingsStore
 from ready2rip.shortcuts import present_keyboard_shortcuts
+
+log = logging.getLogger(__name__)
 
 
 class Application(Adw.Application):
@@ -55,11 +59,11 @@ class Application(Adw.Application):
         try:
             register_application_icons()
         except Exception:
-            pass
+            log.debug('Could not register application icons', exc_info=True)
         try:
             register_resources()
         except Exception:
-            pass
+            log.debug('Could not register application resources', exc_info=True)
         self._setup_actions()
         self.set_menubar(None)
 

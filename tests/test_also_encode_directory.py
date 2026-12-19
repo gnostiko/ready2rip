@@ -85,7 +85,9 @@ def test_also_row_is_a_folder_picker_not_a_text_entry() -> None:
     assert 'row.set_activatable_widget(browse)' in src
     win = (_SRC / 'window.py').read_text(encoding='utf-8')
     assert '_on_also_directory_changed' not in win
-    assert 'select_folder(' in win
+    prefs = (_SRC / 'ui' / 'prefs_controller.py').read_text(encoding='utf-8')
+    assert 'select_folder(' in prefs
+    assert '_on_also_directory_changed' not in prefs
 
 
 def test_quality_row_title_is_codec_aware() -> None:

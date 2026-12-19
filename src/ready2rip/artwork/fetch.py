@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Album artwork download, quality ranking, and resize for embed."""
+"""Album artwork download, quality ranking, and resize for embed.
+
+Public imports remain stable: callers may keep using
+``from ready2rip.artwork.fetch import …`` for image ops and GTK display helpers.
+"""
 
 from __future__ import annotations
 
@@ -7,58 +11,61 @@ import io
 import json
 import logging
 import re
-import urllib.error
 import urllib.parse
-import urllib.request
-from collections import OrderedDict
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ready2rip.metadata.providers import USER_AGENT, AlbumMetadata
-from ready2rip.util import drain_http_error, is_safe_http_url, read_limited
+from ready2rip.artwork.display import (
+    apply_artwork_to_picture,
+    blank_cover_texture,
+    clear_cover_caches,
+    cover_texture_from_artwork,
+    logical_size_from_texture,
+    logical_size_paintable,
+    pixbuf_from_artwork,
+    rescale_cover_paintable,
+    texture_from_artwork,
+    widget_scale_factor,
+)
+from ready2rip.artwork.image_ops import (
+    JPEG_EMBED_QUALITY,
+    ArtworkImage,
+    ArtworkSourceOptions,
+    encode_jpeg_baseline,
+    guess_mime,
+    image_size,
+    pil_rgb,
+)
+from ready2rip.http_util import USER_AGENT, HttpFetchError, http_get_bytes
+from ready2rip.metadata.models import AlbumMetadata
+from ready2rip.util import MAX_DOWNLOAD_BYTES
 
 log = logging.getLogger(__name__)
 
 CAA_RELEASE = 'https://coverartarchive.org/release/{mbid}'
 ITUNES_SEARCH = 'https://itunes.apple.com/search'
 
-# Tag embeds only: baseline (not progressive) JPEG at a fixed quality.
-# Folder cover.jpg/png keeps the original downloaded bytes (full size, no re-encode).
-# Progressive JPEGs break some car/DAP tag parsers; Q90 is the library sweet spot.
-JPEG_EMBED_QUALITY = 90
-
-
-@dataclass
-class ArtworkImage:
-    """In-memory cover image (full download quality unless resized)."""
-
-    data: bytes
-    mime: str
-    width: int
-    height: int
-    source: str
-    url: str = ''
-
-    @property
-    def max_edge(self) -> int:
-        return max(self.width, self.height)
-
-    @property
-    def label(self) -> str:
-        return f'{self.width}×{self.height} · {self.source}'
-
-
-@dataclass
-class ArtworkSourceOptions:
-    """Which online cover sources may be queried."""
-
-    itunes: bool = True
-    cover_art_archive: bool = True
-
-    @property
-    def any_enabled(self) -> bool:
-        return self.itunes or self.cover_art_archive
+__all__ = [
+    'CAA_RELEASE',
+    'ITUNES_SEARCH',
+    'JPEG_EMBED_QUALITY',
+    'ArtworkFetcher',
+    'ArtworkImage',
+    'ArtworkSourceOptions',
+    'apply_artwork_to_picture',
+    'blank_cover_texture',
+    'clear_cover_caches',
+    'cover_texture_from_artwork',
+    'encode_jpeg_baseline',
+    'image_size',
+    'itunes_hires_url',
+    'logical_size_from_texture',
+    'logical_size_paintable',
+    'pixbuf_from_artwork',
+    'rescale_cover_paintable',
+    'texture_from_artwork',
+    'widget_scale_factor',
+]
 
 
 class ArtworkFetcher:
@@ -119,8 +126,6 @@ class ArtworkFetcher:
 
     def load_from_file(self, path: str | Path) -> ArtworkImage | None:
         """Load cover art from a local image file."""
-        from ready2rip.util import MAX_DOWNLOAD_BYTES
-
         file_path = Path(path)
         try:
             size = file_path.stat().st_size
@@ -133,7 +138,7 @@ class ArtworkFetcher:
             return None
         if not data or len(data) < 32:
             return None
-        mime = _guess_mime(data, '')
+        mime = guess_mime(data, '')
         if mime == 'application/octet-stream':
             suffix = file_path.suffix.casefold()
             mime = {
@@ -254,7 +259,7 @@ class ArtworkFetcher:
 
         try:
             with Image.open(io.BytesIO(image.data)) as im:
-                rgb = _pil_rgb(im)
+                rgb = pil_rgb(im)
                 if max_edge > 0 and max(rgb.size) > max_edge:
                     rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
                 width, height = rgb.size
@@ -313,72 +318,53 @@ class ArtworkFetcher:
         )
 
     def _get_json(self, url: str) -> dict[str, Any] | None:
-        if not is_safe_http_url(url):
-            log.warning('Refusing non-http(s) JSON URL: %s', url)
-            return None
-        request = urllib.request.Request(
-            url,
-            headers={
-                'User-Agent': self.user_agent,
-                'Accept': 'application/json',
-            },
-            method='GET',
-        )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                # Cover Art Archive may redirect; urlopen follows redirects.
-                final = response.geturl()
-                if final and not is_safe_http_url(final):
-                    log.warning('Refusing JSON redirect to unsafe URL: %s', final)
-                    return None
-                body = read_limited(response).decode('utf-8', errors='replace')
-                return json.loads(body)
-        except urllib.error.HTTPError as exc:
-            log.debug('HTTP %s for %s', exc.code, url)
-            _close_http_error(exc)
+            resp = http_get_bytes(
+                url,
+                user_agent=self.user_agent,
+                timeout=self.timeout,
+                accept='application/json',
+            )
+            return json.loads(resp.body.decode('utf-8', errors='replace'))
+        except HttpFetchError as exc:
+            if 'refused unsafe' in str(exc):
+                log.warning('Refusing non-http(s) JSON URL: %s', url)
+            elif exc.status is not None:
+                log.debug('HTTP %s for %s', exc.status, url)
+            else:
+                log.warning('JSON fetch failed (%s): %s', url, exc)
             return None
-        except (
-            urllib.error.URLError,
-            TimeoutError,
-            json.JSONDecodeError,
-            OSError,
-            ValueError,
-        ) as exc:
+        except (json.JSONDecodeError, OSError, ValueError) as exc:
             log.warning('JSON fetch failed (%s): %s', url, exc)
             return None
 
     def _download_image(self, url: str, *, source: str) -> ArtworkImage | None:
-        if not is_safe_http_url(url):
-            log.warning('Refusing non-http(s) image URL: %s', url)
-            return None
-        request = urllib.request.Request(
-            url,
-            headers={
-                'User-Agent': self.user_agent,
-                'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-            },
-            method='GET',
-        )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                final_url = response.geturl()
-                if final_url and not is_safe_http_url(final_url):
-                    log.warning('Refusing image redirect to unsafe URL: %s', final_url)
-                    return None
-                data = read_limited(response)
-                content_type = response.headers.get_content_type() or ''
-        except urllib.error.HTTPError as exc:
-            log.debug('Image HTTP %s for %s', exc.code, url)
-            _close_http_error(exc)
+            resp = http_get_bytes(
+                url,
+                user_agent=self.user_agent,
+                timeout=self.timeout,
+                accept='image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+            )
+        except HttpFetchError as exc:
+            if 'refused unsafe' in str(exc):
+                log.warning('Refusing non-http(s) image URL: %s', url)
+            elif exc.status is not None:
+                log.debug('Image HTTP %s for %s', exc.status, url)
+            else:
+                log.warning('Image download failed (%s): %s', url, exc)
             return None
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             log.warning('Image download failed (%s): %s', url, exc)
             return None
 
+        data = resp.body
+        final_url = resp.final_url
+        content_type = resp.content_type
         if not data or len(data) < 100:
             return None
 
-        mime = _guess_mime(data, content_type)
+        mime = guess_mime(data, content_type)
         width, height = image_size(data)
         if width <= 0 or height <= 0:
             return None
@@ -391,39 +377,6 @@ class ArtworkFetcher:
             source=source,
             url=final_url or url,
         )
-
-
-def _close_http_error(exc: urllib.error.HTTPError) -> None:
-    """Drain/close HTTPError to avoid ResourceWarning on CPython."""
-    drain_http_error(exc)
-
-
-def _pil_rgb(im):
-    """Flatten/convert a Pillow image to RGB for JPEG encode."""
-    from PIL import Image
-
-    if im.mode in ('RGBA', 'LA', 'P'):
-        rgba = im.convert('RGBA')
-        background = Image.new('RGB', rgba.size, (255, 255, 255))
-        background.paste(rgba, mask=rgba.split()[-1])
-        return background
-    if im.mode != 'RGB':
-        return im.convert('RGB')
-    return im.copy()
-
-
-def encode_jpeg_baseline(im, *, quality: int = JPEG_EMBED_QUALITY) -> bytes:
-    """Encode *im* as a baseline (non-progressive) JPEG at *quality*."""
-    buf = io.BytesIO()
-    im.save(
-        buf,
-        format='JPEG',
-        quality=int(quality),
-        optimize=True,
-        progressive=False,
-        subsampling='4:2:0',
-    )
-    return buf.getvalue()
 
 
 def itunes_hires_url(url: str, size: int = 10000) -> str:
@@ -488,342 +441,3 @@ def _looks_like_image_url(url: str) -> bool:
             return True
         return bool(re.search(r'/\d+\.(jpg|jpeg|png|webp)$', lower))
     return True
-
-
-def _guess_mime(data: bytes, content_type: str) -> str:
-    if data[:3] == b'\xff\xd8\xff':
-        return 'image/jpeg'
-    if data[:8] == b'\x89PNG\r\n\x1a\n':
-        return 'image/png'
-    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
-        return 'image/webp'
-    if data[:6] in (b'GIF87a', b'GIF89a'):
-        return 'image/gif'
-    if content_type.startswith('image/'):
-        return content_type.split(';')[0].strip()
-    return 'application/octet-stream'
-
-
-def image_size(data: bytes) -> tuple[int, int]:
-    try:
-        from PIL import Image
-
-        with Image.open(io.BytesIO(data)) as im:
-            return im.size
-    except Exception:
-        pass
-
-    try:
-        import gi
-
-        gi.require_version('GdkPixbuf', '2.0')
-        from gi.repository import GdkPixbuf
-
-        loader = GdkPixbuf.PixbufLoader()
-        loader.write(data)
-        loader.close()
-        pixbuf = loader.get_pixbuf()
-        if pixbuf:
-            return pixbuf.get_width(), pixbuf.get_height()
-    except Exception:
-        pass
-    return 0, 0
-
-
-def pixbuf_from_artwork(image: ArtworkImage, display_max: int = 256):
-    """Create a GdkPixbuf for UI display (scaled down if needed)."""
-    import gi
-
-    gi.require_version('GdkPixbuf', '2.0')
-    from gi.repository import GdkPixbuf, GLib
-
-    loader = GdkPixbuf.PixbufLoader()
-    try:
-        loader.write(image.data)
-        loader.close()
-    except GLib.Error:
-        try:
-            loader.close()
-        except GLib.Error:
-            pass
-        return None
-
-    pixbuf = loader.get_pixbuf()
-    if pixbuf is None:
-        return None
-
-    w, h = pixbuf.get_width(), pixbuf.get_height()
-    if display_max > 0 and max(w, h) > display_max:
-        scale = display_max / max(w, h)
-        pixbuf = pixbuf.scale_simple(
-            max(1, int(w * scale)),
-            max(1, int(h * scale)),
-            GdkPixbuf.InterpType.HYPER,
-        )
-    return pixbuf
-
-
-def texture_from_artwork(image: ArtworkImage, display_max: int = 0):
-    """Build a ``Gdk.Texture`` suitable for ``Gtk.Picture`` / ``Gtk.Image``.
-
-    Prefers decoding the encoded image bytes (JPEG/PNG/…) via
-    ``Gdk.Texture.new_from_bytes``, which is reliable on GTK 4. Falls back to
-    a scaled pixbuf when needed.
-    """
-    import gi
-
-    gi.require_version('Gdk', '4.0')
-    from gi.repository import Gdk, GLib
-
-    # Fast path: decode file bytes directly (no manual MemoryFormat).
-    if image.data and display_max <= 0:
-        try:
-            return Gdk.Texture.new_from_bytes(GLib.Bytes.new(image.data))
-        except GLib.Error:
-            pass
-        except Exception:
-            pass
-
-    pixbuf = pixbuf_from_artwork(image, display_max=display_max if display_max > 0 else 4096)
-    if pixbuf is None:
-        # Last try: raw decode without prior scale limit.
-        if image.data:
-            try:
-                return Gdk.Texture.new_from_bytes(GLib.Bytes.new(image.data))
-            except Exception:
-                return None
-        return None
-
-    return _texture_from_pixbuf(pixbuf)
-
-
-# Decoding and scaling a cover is by far the heaviest thing the window does
-# while it is being resized, so both steps are cached: the decoded source once
-# per image, and the finished texture per (image, slot size).
-_SOURCE_DECODE_MAX = 4096
-_COVER_TEXTURE_CACHE_SIZE = 4
-_source_cache: tuple[ArtworkImage, int, object] | None = None
-_cover_texture_cache: OrderedDict[tuple[int, int, int], tuple[ArtworkImage, object]] = OrderedDict()
-
-
-def clear_cover_caches() -> None:
-    """Drop cached decodes and textures (tests, or after artwork is replaced)."""
-    global _source_cache
-    _source_cache = None
-    _cover_texture_cache.clear()
-
-
-def _decoded_source(image: ArtworkImage):
-    """Decoded pixbuf for *image*, decoded once and reused for every size."""
-    global _source_cache
-    size = len(image.data or b'')
-    if _source_cache is not None and _source_cache[0] is image and _source_cache[1] == size:
-        return _source_cache[2]
-    pixbuf = pixbuf_from_artwork(image, display_max=_SOURCE_DECODE_MAX)
-    if pixbuf is not None:
-        _source_cache = (image, size, pixbuf)
-    return pixbuf
-
-
-def cover_texture_from_artwork(image: ArtworkImage, edge: int = 240):
-    """Texture of *image* fitted into an *edge*×*edge* box, aspect preserved.
-
-    Wide covers are *edge* wide and shorter; tall covers are *edge* tall and
-    narrower. Pass *edge* in **device pixels** (logical size × scale factor)
-    for sharp HiDPI output. Results are cached per image and slot size. The
-    source bytes are not modified.
-    """
-    edge = max(1, int(edge))
-    key = (id(image), edge, len(image.data or b''))
-    hit = _cover_texture_cache.get(key)
-    if hit is not None and hit[0] is image:
-        _cover_texture_cache.move_to_end(key)
-        return hit[1]
-    texture = _build_cover_texture(image, edge)
-    if texture is not None:
-        _cover_texture_cache[key] = (image, texture)
-        while len(_cover_texture_cache) > _COVER_TEXTURE_CACHE_SIZE:
-            _cover_texture_cache.popitem(last=False)
-    return texture
-
-
-def _build_cover_texture(image: ArtworkImage, edge: int):
-    import gi
-
-    gi.require_version('GdkPixbuf', '2.0')
-    from gi.repository import GdkPixbuf
-
-    from ready2rip.ui.cover_layout import fitted_cover_size
-
-    pixbuf = _decoded_source(image)
-    if pixbuf is None:
-        return texture_from_artwork(image, display_max=edge)
-
-    w, h = pixbuf.get_width(), pixbuf.get_height()
-    if w <= 0 or h <= 0:
-        return None
-    nw, nh = fitted_cover_size(w, h, edge)
-    if (nw, nh) != (w, h):
-        # HYPER is slower but much cleaner than BILINEAR for downscales.
-        pixbuf = pixbuf.scale_simple(nw, nh, GdkPixbuf.InterpType.HYPER)
-        if pixbuf is None:
-            return None
-    return _texture_from_pixbuf(pixbuf)
-
-
-_LOGICAL_PAINTABLE_CLASS = None
-
-
-def logical_size_from_texture(texture, scale: int) -> tuple[int, int]:
-    """Logical CSS pixel size of a device-pixel *texture* at *scale*.
-
-    Rounding the texture's own dimensions (instead of fitting the source
-    image into the slot again) keeps the paintable aspect identical to the
-    texture under ``ContentFit.FILL`` on HiDPI, where integer scaling can
-    differ from ``fitted_cover_size(src, edge)`` by a pixel.
-    """
-    scale = max(1, int(scale))
-    return (
-        max(1, round(int(texture.get_width()) / scale)),
-        max(1, round(int(texture.get_height()) / scale)),
-    )
-
-
-def logical_size_paintable(texture, width: int, height: int | None = None):
-    """Wrap a HiDPI *texture* so its intrinsic size is logical CSS pixels.
-
-    ``Gdk.Texture`` reports its pixel size as its intrinsic size, so a cover
-    texture built at ``size × scale_factor`` made ``Gtk.Picture`` ask for twice
-    the width at 125 %/200 % scaling. The Artwork column then grew wider than
-    the cover, leaving a gap before the Album list. Drawing still uses every
-    texture pixel, so the cover stays sharp. *height* defaults to *width*
-    (square placeholder).
-    """
-    global _LOGICAL_PAINTABLE_CLASS
-    if _LOGICAL_PAINTABLE_CLASS is None:
-        import gi
-
-        gi.require_version('Gdk', '4.0')
-        from gi.repository import Gdk, GObject
-
-        class _LogicalSizePaintable(GObject.Object, Gdk.Paintable):
-            __gtype_name__ = 'Ready2RipLogicalSizePaintable'
-
-            def __init__(self, tex, width: int, height: int | None = None) -> None:
-                super().__init__()
-                self._texture = tex
-                self._width = max(1, int(width))
-                self._height = max(1, int(height if height is not None else width))
-
-            @property
-            def texture(self):
-                return self._texture
-
-            def do_get_intrinsic_width(self) -> int:
-                return self._width
-
-            def do_get_intrinsic_height(self) -> int:
-                return self._height
-
-            def do_get_intrinsic_aspect_ratio(self) -> float:
-                return self._width / self._height
-
-            def do_get_flags(self):
-                # Static size and contents (GDK_PAINTABLE_STATIC_*).
-                return Gdk.PaintableFlags.SIZE | Gdk.PaintableFlags.CONTENTS
-
-            def do_snapshot(self, snapshot, width: float, height: float) -> None:
-                self._texture.snapshot(snapshot, width, height)
-
-        _LOGICAL_PAINTABLE_CLASS = _LogicalSizePaintable
-    return _LOGICAL_PAINTABLE_CLASS(texture, width, height)
-
-
-def blank_cover_texture(edge: int, *, scale: int = 1):
-    """Transparent *edge*×*edge* (× scale) texture to hold the placeholder slot.
-
-    An empty ``Gtk.Picture`` collapses without a paintable; this keeps the
-    placeholder frame the same size as a square cover.
-    """
-    import gi
-
-    gi.require_version('GdkPixbuf', '2.0')
-    from gi.repository import GdkPixbuf
-
-    px = max(1, int(edge) * max(1, int(scale)))
-    pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, px, px)
-    if pixbuf is None:
-        return None
-    pixbuf.fill(0x00000000)
-    texture = _texture_from_pixbuf(pixbuf)
-    return logical_size_paintable(texture, int(edge)) if texture is not None else None
-
-
-def apply_artwork_to_picture(picture_widget, image: ArtworkImage, *, edge: int = 240) -> bool:
-    """Show *image* in a ``Gtk.Picture`` fitted to an *edge*×*edge* slot.
-
-    The texture matches the image's aspect ratio (wide covers are shorter,
-    tall covers narrower) and is built at device pixels so HiDPI stays sharp.
-    It is cached; we do not rescale on every redraw. *image.data* is not
-    changed. The caller sizes the cover frame to the same aspect.
-    """
-    scale = 1
-    try:
-        scale = max(1, int(picture_widget.get_scale_factor()))
-    except Exception:
-        pass
-    dev = max(1, int(edge) * scale)
-    texture = cover_texture_from_artwork(image, edge=dev)
-    if texture is None:
-        return False
-    width, height = logical_size_from_texture(texture, scale)
-    picture_widget.set_paintable(logical_size_paintable(texture, width, height))
-    try:
-        from gi.repository import Gtk
-
-        picture_widget.set_content_fit(Gtk.ContentFit.FILL)
-    except Exception:
-        pass
-    return True
-
-
-def rescale_cover_paintable(picture_widget, width: int, height: int | None = None) -> bool:
-    """Re-report the current cover at a new logical size without rebuilding it.
-
-    Used while the window is being resized: the existing texture is simply
-    drawn at the new size by the GPU, and a crisp one is built once resizing
-    settles. Returns False when the picture has no cover paintable to reuse.
-    """
-    current = picture_widget.get_paintable()
-    texture = getattr(current, 'texture', None)
-    if texture is None:
-        return False
-    picture_widget.set_paintable(logical_size_paintable(texture, int(width), height))
-    return True
-
-
-def _texture_from_pixbuf(pixbuf):
-    """Build a ``Gdk.Texture`` from a pixbuf without deprecated APIs."""
-    import gi
-
-    gi.require_version('Gdk', '4.0')
-    from gi.repository import Gdk, GLib
-
-    width = pixbuf.get_width()
-    height = pixbuf.get_height()
-    stride = pixbuf.get_rowstride()
-    # Copy pixel data; MemoryTexture keeps a reference to the bytes.
-    data = bytes(pixbuf.get_pixels())
-    gbytes = GLib.Bytes.new(data)
-
-    if pixbuf.get_has_alpha():
-        memory_format = Gdk.MemoryFormat.R8G8B8A8
-    else:
-        memory_format = Gdk.MemoryFormat.R8G8B8
-
-    try:
-        return Gdk.MemoryTexture.new(width, height, memory_format, gbytes, stride)
-    except (TypeError, AttributeError, GLib.Error):
-        if hasattr(Gdk.Texture, 'new_for_pixbuf'):
-            return Gdk.Texture.new_for_pixbuf(pixbuf)
-    return None

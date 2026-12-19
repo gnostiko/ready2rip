@@ -53,13 +53,14 @@ def _png_artwork(px: int = 200):
 
 
 def test_cover_texture_is_cached_per_image_and_size(monkeypatch) -> None:
+    import ready2rip.artwork.display as display
     import ready2rip.artwork.fetch as fetch
 
     fetch.clear_cover_caches()
     decodes = []
-    real = fetch.pixbuf_from_artwork
+    real = display.pixbuf_from_artwork
     monkeypatch.setattr(
-        fetch, 'pixbuf_from_artwork', lambda *a, **k: decodes.append(1) or real(*a, **k)
+        display, 'pixbuf_from_artwork', lambda *a, **k: decodes.append(1) or real(*a, **k)
     )
     image = _png_artwork()
     first = fetch.cover_texture_from_artwork(image, edge=120)
@@ -79,13 +80,14 @@ def test_cover_texture_is_cached_per_image_and_size(monkeypatch) -> None:
 
 
 def test_cover_texture_cache_is_bounded() -> None:
+    import ready2rip.artwork.display as display
     import ready2rip.artwork.fetch as fetch
 
     fetch.clear_cover_caches()
     image = _png_artwork()
-    for edge in range(50, 50 + 3 * fetch._COVER_TEXTURE_CACHE_SIZE):
+    for edge in range(50, 50 + 3 * display._COVER_TEXTURE_CACHE_SIZE):
         fetch.cover_texture_from_artwork(image, edge=edge)
-    assert len(fetch._cover_texture_cache) == fetch._COVER_TEXTURE_CACHE_SIZE
+    assert len(display._cover_texture_cache) == display._COVER_TEXTURE_CACHE_SIZE
     fetch.clear_cover_caches()
 
 

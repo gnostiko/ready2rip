@@ -452,7 +452,7 @@ def register_application_icons() -> None:
     try:
         theme.rescan_if_needed()
     except Exception:
-        pass
+        log.debug('Icon theme rescan failed', exc_info=True)
 
     try:
         Gtk.Window.set_default_icon_name(icon_name)

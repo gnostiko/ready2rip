@@ -3,34 +3,28 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import random
 import re
-import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ready2rip.config import APPLICATION_NAME, APPLICATION_VERSION
 from ready2rip.disc.probe import DiscInfo
+from ready2rip.http_util import USER_AGENT, HttpFetchError, RateLimiter, http_get_bytes
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
-from ready2rip.util import drain_http_error, is_safe_http_url, read_limited
 
 log = logging.getLogger(__name__)
 
 LRCLIB_BASE = 'https://lrclib.net'
-USER_AGENT = f'{APPLICATION_NAME}/{APPLICATION_VERSION} (https://github.com/gnostiko/ready2rip)'
 
 # Stay under the identified-client ~90/min allowance for batch album fetches.
 _MIN_INTERVAL = 0.35
-_LOCK = threading.Lock()
-_LAST_REQUEST = 0.0
+# Shared limiter for the default interval (process-wide across clients).
+_LRCLIB_RATE = RateLimiter(_MIN_INTERVAL)
 
 _LRC_LINE = re.compile(r'^\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)$')
 
@@ -225,6 +219,12 @@ class LrclibClient:
         self.user_agent = user_agent
         self.timeout = timeout
         self.min_interval = min_interval
+        # Default clients share one limiter; custom intervals get a private one
+        # (tests pass min_interval=0 to disable spacing).
+        if min_interval == _MIN_INTERVAL:
+            self._rate = _LRCLIB_RATE
+        else:
+            self._rate = RateLimiter(min_interval)
 
     def fetch_for_track(
         self,
@@ -381,80 +381,54 @@ class LrclibClient:
             return [row for row in payload if isinstance(row, dict)]
         return []
 
-    def _throttle(self) -> None:
-        global _LAST_REQUEST
-        with _LOCK:
-            now = time.monotonic()
-            wait = self.min_interval - (now - _LAST_REQUEST)
-            if wait > 0:
-                time.sleep(wait)
-            _LAST_REQUEST = time.monotonic()
-
     def _request_json(self, url: str, *, allow_404: bool = False, attempt: int = 0) -> Any | None:
-        if not is_safe_http_url(url):
-            log.warning('Refusing non-allowlisted lyrics URL: %s', url)
-            return None
-        self._throttle()
-        request = urllib.request.Request(
-            url,
-            headers={
-                'User-Agent': self.user_agent,
-                'Accept': 'application/json',
-            },
-            method='GET',
-        )
+        import json
+
+        allow = {404} if allow_404 else None
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                final = response.geturl()
-                if final and not is_safe_http_url(final):
-                    log.warning('Refusing lyrics redirect to unsafe URL: %s', final)
-                    return None
-                body = read_limited(response).decode('utf-8', errors='replace')
-                if not body.strip():
-                    return None
-                return json.loads(body)
-        except urllib.error.HTTPError as exc:
-            code = int(exc.code)
-            if code == 404 and allow_404:
-                drain_http_error(exc)
-                return None
+            resp = http_get_bytes(
+                url,
+                user_agent=self.user_agent,
+                timeout=self.timeout,
+                accept='application/json',
+                rate_limiter=self._rate,
+                allow_statuses=allow,
+            )
+        except HttpFetchError as exc:
+            code = exc.status
             if code in {429, 503} and attempt < 2:
-                retry_after = _retry_after_seconds(exc)
-                drain_http_error(exc)
+                retry_after = 2.0
+                if exc.retry_after:
+                    try:
+                        retry_after = max(1.0, float(exc.retry_after))
+                    except (TypeError, ValueError):
+                        retry_after = 2.0
                 delay = retry_after * (1.0 + random.uniform(0.0, 0.3))
                 log.info('LRCLIB HTTP %s — waiting %.1fs', code, delay)
                 time.sleep(delay)
                 if code == 429 and attempt >= 1:
                     raise _RateLimitFatal(f'HTTP {code} after retry') from None
                 return self._request_json(url, allow_404=allow_404, attempt=attempt + 1)
-            log.debug('LRCLIB HTTP %s for %s', code, url)
-            drain_http_error(exc)
+            if 'refused unsafe' in str(exc):
+                log.warning('Refusing non-allowlisted lyrics URL: %s', url)
+                return None
+            if code is not None:
+                log.debug('LRCLIB HTTP %s for %s', code, url)
+            else:
+                log.warning('LRCLIB request failed (%s): %s', url, exc)
             return None
-        except (
-            urllib.error.URLError,
-            TimeoutError,
-            json.JSONDecodeError,
-            OSError,
-            ValueError,
-        ) as exc:
+
+        if not resp.body.strip():
+            return None
+        try:
+            return json.loads(resp.body.decode('utf-8', errors='replace'))
+        except json.JSONDecodeError as exc:
             log.warning('LRCLIB request failed (%s): %s', url, exc)
             return None
 
 
 class _RateLimitFatal(RuntimeError):
     """Stop an album batch after repeated 429s."""
-
-
-def _retry_after_seconds(exc: urllib.error.HTTPError) -> float:
-    raw = ''
-    try:
-        raw = exc.headers.get('Retry-After') or ''
-    except Exception:
-        raw = ''
-    try:
-        return max(1.0, float(raw))
-    except (TypeError, ValueError):
-        return 2.0
 
 
 def _result_from_record(row: dict[str, Any]) -> LyricsResult | None:

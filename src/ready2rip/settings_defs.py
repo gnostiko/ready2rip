@@ -14,7 +14,7 @@ ENCODERS = (
 
 ENCODER_IDS = frozenset(e[0] for e in ENCODERS)
 
-# Secondary “Additional Format” codecs.
+# Secondary “Portable Copy” codecs.
 ALSO_ENCODERS = (
     ('mp3', 'MP3'),
     ('aac', 'AAC'),

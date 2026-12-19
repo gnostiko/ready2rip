@@ -162,7 +162,9 @@ def test_sort_names_off_clears_sorts_but_keeps_ids() -> None:
     on = tag_values(_album(), 1, tag_detail='complete', sort_names=True)
     off = tag_values(_album(), 1, tag_detail='complete', sort_names=False)
     assert on['artist_sort'] and on['album_artist_sort'] and on['composer_sort']
-    assert off['artist_sort'] == () and off['album_artist_sort'] == () and off['composer_sort'] == ()
+    assert (
+        off['artist_sort'] == () and off['album_artist_sort'] == () and off['composer_sort'] == ()
+    )
     assert off['recording_id'] == on['recording_id']
     assert off['release_track_id'] == on['release_track_id']
     assert off['artist_ids'] == on['artist_ids']
@@ -343,15 +345,11 @@ def test_mp4_fields(tmp_path: Path, kind: str) -> None:
 def test_flac_feat_style_and_album_image(tmp_path: Path) -> None:
     flac = pytest.importorskip('mutagen.flac')
     path = _encode(tmp_path, '.flac')
-    TagWriter().write_album_tags(
-        path, _album(), 1, artist_style='feat', tag_detail='complete'
-    )
+    TagWriter().write_album_tags(path, _album(), 1, artist_style='feat', tag_detail='complete')
     audio = flac.FLAC(path)
     assert audio['ALBUMARTIST'] == ['The Beatles feat. Eric Clapton']
     assert audio['ALBUMARTISTSORT'] == ['Beatles, The feat. Clapton, Eric']
-    TagWriter().write_album_tags(
-        path, _album(), 1, image=True, tag_detail='complete'
-    )
+    TagWriter().write_album_tags(path, _album(), 1, image=True, tag_detail='complete')
     audio = flac.FLAC(path)
     assert audio['ARTISTSORT'] == ['Beatles, The', 'Clapton, Eric']
     for key in ('MUSICBRAINZ_TRACKID', 'MUSICBRAINZ_RELEASETRACKID', 'COMPOSERSORT'):

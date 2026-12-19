@@ -4,13 +4,17 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import re
 import shutil
 import socket
+import subprocess
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 # Optical devices commonly used on Linux (plus by-id / by-path links under /dev).
 _DEVICE_OK = re.compile(
@@ -246,6 +250,36 @@ def subprocess_env_for(
     return env
 
 
+def run_tool(
+    cmd: Sequence[str],
+    *,
+    timeout: float | None = None,
+    check: bool = False,
+    stdin=None,
+    start_new_session: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run *cmd* with captured text output and AppDir-safe env.
+
+    Thin wrapper around ``subprocess.run(..., capture_output=True, text=True)``
+    plus :func:`subprocess_env_for`. Callers still catch ``OSError`` /
+    ``TimeoutExpired`` / ``CalledProcessError`` as needed. Prefer this for
+    one-shot host/tool probes; keep raw ``Popen`` for streaming or interactive
+    paranoia runs.
+    """
+    argv = [str(a) for a in cmd]
+    return subprocess.run(
+        argv,
+        check=check,
+        capture_output=True,
+        text=True,
+        stdin=stdin,
+        timeout=timeout,
+        start_new_session=start_new_session,
+        env=dict(env) if env is not None else subprocess_env_for(argv),
+    )
+
+
 def validate_device_path(device: str | None, *, default: str = '/dev/sr0') -> str:
     """Return a safe optical device path for use with cdparanoia / eject.
 
@@ -390,11 +424,11 @@ def drain_http_error(exc, max_bytes: int = _HTTP_ERROR_DRAIN_BYTES) -> None:
                 break
             remaining -= len(block)
     except Exception:
-        pass
+        log.debug('Could not drain HTTP error body', exc_info=True)
     try:
         exc.close()
     except Exception:
-        pass
+        log.debug('Could not close HTTP error', exc_info=True)
 
 
 def parse_disc_field(text: str) -> tuple[int, int]:

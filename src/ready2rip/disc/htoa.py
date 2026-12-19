@@ -16,13 +16,12 @@ Behaviour we follow:
 from __future__ import annotations
 
 import logging
-import subprocess
 import wave
 from dataclasses import dataclass
 from pathlib import Path
 
 from ready2rip.disc.probe import DiscInfo, sectors_to_mmss
-from ready2rip.util import subprocess_env_for
+from ready2rip.util import run_tool
 
 log = logging.getLogger(__name__)
 
@@ -172,14 +171,7 @@ def extract_htoa(
     )
     cmd.extend([span, str(wav_path)])
 
-    completed = subprocess.run(
-        cmd,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env=subprocess_env_for(cmd),
-    )
+    completed = run_tool(cmd, timeout=timeout)
     if completed.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size < 1000:
         detail = (completed.stderr or completed.stdout or '').strip()
         # Drop dense progress lines for the error message.

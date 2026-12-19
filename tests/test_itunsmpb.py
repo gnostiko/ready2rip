@@ -88,18 +88,6 @@ def _strip_edit_list(src: Path, dst: Path) -> None:
     dst.write_bytes(bytes(data))
 
 
-def _raw_decoded_samples(path: Path) -> int:
-    """Samples a decoder emits without honouring the edit list (incl. priming)."""
-    proc = subprocess.run(
-        ['ffmpeg', '-nostdin', '-v', 'error', '-ignore_editlist', '1', '-i', str(path),
-         '-map', '0:a:0', '-f', 's16le', '-c:a', 'pcm_s16le', '-'],
-        capture_output=True,
-        check=False,
-    )  # fmt: skip
-    assert proc.returncode == 0, proc.stderr
-    return len(proc.stdout) // 4
-
-
 def _itunsmpb_values(path: Path) -> list[bytes]:
     from mutagen.mp4 import MP4
 

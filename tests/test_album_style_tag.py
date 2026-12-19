@@ -98,7 +98,7 @@ def test_tag_detail_default_standard_for_new_installs() -> None:
     assert keys['tag-detail'].findtext('default').strip() == "'standard'"
     assert 'rich-credits' in keys  # legacy migration key kept
     settings_src = (_SRC / 'settings.py').read_text(encoding='utf-8')
-    assert "tag_detail: str = DEFAULT_TAG_DETAIL" in settings_src
+    assert 'tag_detail: str = DEFAULT_TAG_DETAIL' in settings_src
     assert 'def _load_tag_detail' in settings_src
 
 
@@ -113,7 +113,7 @@ def test_write_sort_names_default_on_for_new_installs() -> None:
     assert keys['write-sort-names'].findtext('default').strip() == 'true'
     settings_src = (_SRC / 'settings.py').read_text(encoding='utf-8')
     assert 'write_sort_names: bool = True' in settings_src
-    assert "_get_bool(s, 'write-sort-names', True)" in settings_src
+    assert "'write_sort_names': ('write-sort-names', 'bool')" in settings_src
 
 
 def test_fresh_store_tag_detail_migration(monkeypatch) -> None:

@@ -72,7 +72,7 @@ class ReleaseDetails:
             subtitle='Choose Edit to add a label, catalog number, barcode and more',
             use_markup=False,
         )
-        self._empty_row.add_css_class('dim-label')
+        self._empty_row.add_css_class('dimmed')
         self.expander.add_row(self._empty_row)
 
         for spec in TEXT_FIELDS_TOP:

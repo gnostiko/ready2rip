@@ -44,6 +44,7 @@ from ready2rip.metadata.release_search import (
     rank_candidates,
     submission_url,
 )
+from ready2rip.ui.async_util import BackgroundDoneSkipped, run_in_background
 from ready2rip.ui.widgets import loading_spinner
 
 log = logging.getLogger(__name__)
@@ -181,7 +182,7 @@ class FindReleaseDialog(Adw.Dialog):
         self._search_group.add(self._search_list)
         self._search_empty = Gtk.Label(
             label='No other releases found',
-            css_classes=['dim-label'],
+            css_classes=['dimmed'],
             margin_top=12,
             margin_bottom=12,
             visible=False,
@@ -216,7 +217,7 @@ class FindReleaseDialog(Adw.Dialog):
         )
         spinner = loading_spinner(width_request=32, height_request=32)
         box.append(spinner)
-        self._loading_label = Gtk.Label(label='Searching MusicBrainz…', css_classes=['dim-label'])
+        self._loading_label = Gtk.Label(label='Searching MusicBrainz…', css_classes=['dimmed'])
         box.append(self._loading_label)
         box.update_property([Gtk.AccessibleProperty.LABEL], ['Searching MusicBrainz'])
         return box
@@ -317,7 +318,7 @@ class FindReleaseDialog(Adw.Dialog):
         ids = self._ids
         n = self._disc_track_count
 
-        def worker() -> None:
+        def work() -> None:
             try:
                 if want_disc:
                     found = client.lookup_disc(ids, n)
@@ -334,14 +335,20 @@ class FindReleaseDialog(Adw.Dialog):
                 if results and disc is not None:
                     self._hydrate_lengths(client, generation, results)
             except LookupCancelled:
-                return
+                raise BackgroundDoneSkipped from None
             except SearchError as exc:
                 GLib.idle_add(self._deliver_error, generation, str(exc), exc.offline)
             except Exception as exc:  # unexpected parse error etc.
                 log.exception('Find Release failed')
                 GLib.idle_add(self._deliver_error, generation, str(exc), False)
 
-        threading.Thread(target=worker, daemon=True, name='ready2rip-find-release').start()
+        # Intermediate idle_add deliveries stay inside work; on_done is a no-op.
+        run_in_background(
+            work,
+            lambda _result: None,
+            name='ready2rip-find-release',
+            is_current=lambda: generation == self._generation and not self._closed,
+        )
 
     def _hydrate_lengths(self, client: ReleaseSearchClient, generation: int, results) -> None:
         """Fetch track lengths for the best few same-count hits (badge upgrade)."""
@@ -434,8 +441,6 @@ class FindReleaseDialog(Adw.Dialog):
         self._disc_list.remove_all()
         self._search_list.remove_all()
         self._disc_group.set_visible(bool(disc))
-        if disc:
-            self._disc_group.set_description('Found by Disc ID or table of contents')
         for cand in disc:
             self._disc_list.append(self._build_row(cand))
         # Chooser mode prefills the entry without searching: only show the group
@@ -470,7 +475,7 @@ class FindReleaseDialog(Adw.Dialog):
             hexpand=True,
             halign=Gtk.Align.CENTER,
         )
-        thumb.add_css_class('dim-label')
+        thumb.add_css_class('dimmed')
         # Fixed 48×48 slot so row titles stay aligned; the visible frame
         # inside it shrinks to the image's aspect once the thumb loads.
         slot = Gtk.Box(
@@ -511,9 +516,9 @@ class FindReleaseDialog(Adw.Dialog):
     def _set_row_badge(self, row: Adw.ActionRow, cand: ReleaseCandidate) -> None:
         badge: Gtk.Label = row._ready2rip_badge  # type: ignore[attr-defined]
         text, style = match_badge(cand, self._disc_track_count)
-        for cls in ('success', 'warning', 'dim-label'):
+        for cls in ('success', 'warning', 'dimmed'):
             badge.remove_css_class(cls)
-        badge.add_css_class({'success': 'success', 'warning': 'warning'}.get(style, 'dim-label'))
+        badge.add_css_class({'success': 'success', 'warning': 'warning'}.get(style, 'dimmed'))
         badge.set_label(text)
         badge.set_visible(bool(text))
         tip = match_tooltip(cand, self._disc_track_count)
@@ -574,14 +579,11 @@ class FindReleaseDialog(Adw.Dialog):
             cover_texture_from_artwork,
             logical_size_from_texture,
             logical_size_paintable,
+            widget_scale_factor,
         )
 
         image = ArtworkImage(data, 'image/jpeg', 0, 0, 'coverartarchive')
-        scale = 1
-        try:
-            scale = max(1, int(frame.get_scale_factor()))
-        except Exception:
-            pass
+        scale = widget_scale_factor(frame)
         texture = cover_texture_from_artwork(image, edge=THUMB_SIZE * scale)
         if texture is None:
             return
@@ -624,16 +626,29 @@ class FindReleaseDialog(Adw.Dialog):
             discid = self._ids.musicbrainz_discid or ''
         n = self._disc_track_count
 
-        def worker() -> None:
+        def work():
             try:
                 album = client.load_release(cand.release_id, discid=discid, disc_track_count=n)
-                GLib.idle_add(self._finish_idle, album, cand)
+                return ('ok', album, cand)
             except LookupCancelled:
-                return
+                raise BackgroundDoneSkipped from None
             except Exception as exc:
-                GLib.idle_add(self._load_failed, row, cand, str(exc))
+                return ('err', row, cand, str(exc))
 
-        threading.Thread(target=worker, daemon=True, name='ready2rip-load-release').start()
+        def on_done(result) -> None:
+            if result[0] == 'ok':
+                _, album, cand_done = result
+                self._finish_idle(album, cand_done)
+            else:
+                _, row_failed, cand_failed, message = result
+                self._load_failed(row_failed, cand_failed, message)
+
+        run_in_background(
+            work,
+            on_done,
+            name='ready2rip-load-release',
+            is_current=lambda: not self._closed,
+        )
 
     def _set_rows_sensitive(self, sensitive: bool, *, keep: Gtk.Widget | None = None) -> None:
         for row, _cand in self._rows.values():

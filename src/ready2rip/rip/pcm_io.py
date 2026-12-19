@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import mmap
 import struct
 import wave
@@ -76,6 +77,18 @@ def load_cdda_pcm(path: Path) -> bytes:
     with wave.open(str(path), 'rb') as wf:
         _validate_cdda_wav(wf)
         return wf.readframes(wf.getnframes())
+
+
+def wav_pcm_md5(path: Path) -> str:
+    """MD5 of the WAV ``data`` chunk (matches ffmpeg ``pcm_s16le`` ``-f md5``).
+
+    Hashes the raw interleaved little-endian PCM bytes in place — no decode
+    subprocess. CDDA rips are already s16le stereo 44.1 kHz, so this digest
+    equals ffmpeg's stream MD5 of the same file.
+    """
+    with open_cdda_wav_mmap(path) as view:
+        region = memoryview(view.mm)[view.pcm_offset : view.pcm_offset + view.pcm_nbytes]
+        return hashlib.md5(region).hexdigest()
 
 
 def open_cdda_wav_mmap(path: Path) -> CddaWavView:

@@ -394,7 +394,9 @@ def test_rate_limit_wait_is_cancellable(monkeypatch) -> None:
 
     provider = MusicBrainzProvider()
     provider.cancel_event = threading.Event()
-    monkeypatch.setattr(providers, '_MB_LAST_REQUEST', providers.time.monotonic() + 30)
+    # Force the shared limiter to believe a request just happened far in the future
+    # so _throttle() must sleep (and can be cancelled mid-wait).
+    providers._MB_RATE._last = providers.time.monotonic() + 30
     threading.Timer(0.05, provider.cancel_event.set).start()
     start = providers.time.monotonic()
     with pytest.raises(LookupCancelled):

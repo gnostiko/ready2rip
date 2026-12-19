@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import logging
 import struct
-import urllib.error
-import urllib.request
 import wave
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -18,7 +16,7 @@ from pathlib import Path
 
 from ready2rip.disc.discid_util import freedb_id_from_offsets
 from ready2rip.disc.probe import DiscInfo
-from ready2rip.metadata.providers import USER_AGENT
+from ready2rip.http_util import USER_AGENT, HttpFetchError, http_get_bytes
 
 log = logging.getLogger(__name__)
 
@@ -207,31 +205,22 @@ def fetch_database(ids: AccurateRipDiscIds, timeout: float = 15.0) -> AccurateRi
     dir_ = f'{ids.ar_id1[-1]}/{ids.ar_id1[-2]}/{ids.ar_id1[-3]}/'
     file_ = f'dBAR-0{ids.num_tracks:02d}-{ids.ar_id1}-{ids.ar_id2}-{ids.freedb_id}.bin'
     url = AR_BASE + dir_ + file_
-    from ready2rip.util import drain_http_error, is_safe_http_url, read_limited
-
-    if not is_safe_http_url(url):
-        log.warning('Refusing non-http(s) AccurateRip URL: %s', url)
-        return AccurateRipFetchResult(error='refused unsafe AccurateRip URL')
-    request = urllib.request.Request(
-        url,
-        headers={'User-Agent': USER_AGENT},
-        method='GET',
-    )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            final = response.geturl()
-            if final and not is_safe_http_url(final):
-                log.warning('Refusing AccurateRip redirect to unsafe URL: %s', final)
-                return AccurateRipFetchResult(error='refused unsafe AccurateRip redirect')
-            raw = read_limited(response)
-    except urllib.error.HTTPError as exc:
-        drain_http_error(exc)
-        if exc.code == 404:
+        resp = http_get_bytes(url, user_agent=USER_AGENT, timeout=timeout)
+        raw = resp.body
+    except HttpFetchError as exc:
+        if 'refused unsafe URL' in str(exc):
+            log.warning('Refusing non-http(s) AccurateRip URL: %s', url)
+            return AccurateRipFetchResult(error='refused unsafe AccurateRip URL')
+        if 'refused unsafe redirect' in str(exc):
+            log.warning('Refusing AccurateRip redirect to unsafe URL')
+            return AccurateRipFetchResult(error='refused unsafe AccurateRip redirect')
+        if exc.status == 404:
             log.info('Disc not in AccurateRip database: %s', ids.disc_id_string)
             return AccurateRipFetchResult(not_in_db=True)
-        log.warning('AccurateRip HTTP %s: %s', exc.code, url)
-        return AccurateRipFetchResult(error=f'HTTP {exc.code}')
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        if exc.status is not None:
+            log.warning('AccurateRip HTTP %s: %s', exc.status, url)
+            return AccurateRipFetchResult(error=f'HTTP {exc.status}')
         log.warning('AccurateRip fetch failed: %s', exc)
         return AccurateRipFetchResult(error=str(exc) or 'lookup failed')
 

@@ -123,10 +123,6 @@ A_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 B_ID = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 
 
-def _text(toasts) -> list[str]:
-    return [t.get_title() for t in toasts]
-
-
 def test_single_exact_match_applies_without_popup(app, monkeypatch):
     win = _make_window(app)
     _load(win)
@@ -998,8 +994,8 @@ def test_metadata_page_groups_and_row_types(app):
 def test_embed_rows_are_named_for_formats_main_first(app):
     win = _make_window(app)
     artwork = next(g for g in _metadata_groups(win) if g.get_title() == 'Artwork')
-    assert win._embed_lossless_row.get_title() == 'Embed in Main Format'
-    assert win._embed_lossy_row.get_title() == 'Embed in Additional Format'
+    assert win._embed_lossless_row.get_title() == 'Embed in Archive Format'
+    assert win._embed_lossy_row.get_title() == 'Embed in Portable Copy'
     titles = []
 
     def walk(widget):
@@ -1011,7 +1007,7 @@ def test_embed_rows_are_named_for_formats_main_first(app):
             child = child.get_next_sibling()
 
     walk(artwork)
-    assert titles.index('Embed in Main Format') < titles.index('Embed in Additional Format')
+    assert titles.index('Embed in Archive Format') < titles.index('Embed in Portable Copy')
     # Keys are unchanged: Main ↔ embed-artwork-lossless, Additional ↔ embed-artwork.
     win._embed_lossless_row.set_enable_expansion(True)
     win._embed_lossy_row.set_enable_expansion(False)
@@ -1087,7 +1083,7 @@ def test_format_group_merges_primary_and_additional(app):
     assert win.format_group.get_title() == 'Format'
     assert win._encoder_row.get_ancestor(Adw.PreferencesGroup) is win.format_group
     assert win._also_encode_row.get_ancestor(Adw.PreferencesGroup) is win.format_group
-    assert win._also_encode_row.get_title() == 'Additional Format'
+    assert win._also_encode_row.get_title() == 'Portable Copy'
     # One Format group on the Output page — not a separate Extra Output group.
     dialog = win._settings_dialog
     dialog.set_visible_page_name('output')
@@ -1295,7 +1291,7 @@ def test_lyrics_popover_shows_title_caption_and_clean_selectable_text(app):
     labels = [w for w in _descendants(popover) if isinstance(w, Gtk.Label)]
     texts = [w.get_label() for w in labels]
     assert texts[0] == 'Track 1' and texts[1] == 'Synced'
-    assert 'dim-label' in labels[1].get_css_classes()
+    assert 'dimmed' in labels[1].get_css_classes()
     body = labels[2]
     assert body.get_label() == 'one\ntwo'  # timestamps stripped, trailing gap trimmed
     assert body.get_selectable()

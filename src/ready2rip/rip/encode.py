@@ -18,9 +18,10 @@ Compression uses stock quality presets only.
   * WavPack — ``wavpack`` with ``-compression_level`` presets (lossless).
   * ALAC — ``alac`` in an ``.m4a`` container (bit-identical PCM).
 
-Lossless encodes (FLAC / WavPack / ALAC) are verified after encoding by
+Lossless encodes (FLAC / WavPack / ALAC / AIFF) are verified after encoding by
 decoding the output with ffmpeg and comparing an MD5 of the PCM with the
-source WAV's (see :func:`pcm_md5_argv`).
+source WAV's data-chunk MD5 (see :func:`pcm_md5_argv` /
+:func:`ready2rip.rip.pcm_io.wav_pcm_md5`).
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from ready2rip.settings_defs import (
     normalize_vorbis_quality,
     normalize_wavpack_level,
 )
-from ready2rip.util import subprocess_env_for
+from ready2rip.util import run_tool
 
 # WavPack preset → ffmpeg ``-compression_level``. ffmpeg's levels line up with
 # the wavpack CLI as 0 = -f, 1 = default, 2 = -h, 3 = -hh and 4-8 = -hh plus
@@ -53,26 +54,19 @@ _WAVPACK_LEVELS: dict[str, int] = {
     'veryhigh': 4,
 }
 
-# Encoding-panel VBR 1–5 → ffmpeg native ``aac`` ``-q:a`` (pre-9.1 twoloop/fast).
-# Higher values ≈ higher bitrate / quality on that older scale.
+# Encoding-panel VBR → ffmpeg native ``aac`` ``-q:a`` (pre-9.1 twoloop/fast).
+# Only modes offered after ``normalize_aac_quality`` (vbr1/2→3, vbr4→5).
 _AAC_VBR_TO_NATIVE_Q = {
-    1: 0.5,
-    2: 0.9,
     3: 1.3,
-    4: 1.7,
     5: 2.0,
 }
 
 # FFmpeg 9.1+ NMR coder (doc/encoders.texi, release/9.1): ``-q:a 1`` lands near
 # 128 kbps for typical stereo music; each doubling raises the rate by roughly
-# a third; values above about 6 make no further difference. VBR 1–5 span that
-# documented useful range so the same panel labels stay meaningful. Pre-9.1
-# builds keep the table above.
+# a third; values above about 6 make no further difference. Panel vbr3/vbr5 map
+# onto that useful range. Pre-9.1 builds keep the table above.
 _AAC_VBR_TO_NMR_Q = {
-    1: 1.0,
-    2: 2.0,
     3: 3.0,
-    4: 4.0,
     5: 6.0,
 }
 
@@ -89,7 +83,7 @@ REQUIRED_ENCODERS: dict[str, tuple[str, str]] = {
 }
 
 # Lossless formats whose output is decoded and compared with the source PCM.
-VERIFIED_LOSSLESS_FORMATS = frozenset({'flac', 'wavpack', 'alac'})
+VERIFIED_LOSSLESS_FORMATS = frozenset({'flac', 'wavpack', 'alac', 'aiff'})
 
 _ENCODER_LINE = re.compile(r'^\s*A[.\w]{5}\s+(\w+)')
 
@@ -197,15 +191,7 @@ def ffmpeg_encoders() -> frozenset[str] | None:
         return None
     encoders_cmd = [ffmpeg, '-hide_banner', '-nostdin', '-encoders']
     try:
-        proc = subprocess.run(
-            encoders_cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            timeout=15,
-            env=subprocess_env_for(encoders_cmd),
-        )
+        proc = run_tool(encoders_cmd, timeout=15, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
     names = {
@@ -244,15 +230,7 @@ def native_aac_uses_nmr_vbr() -> bool:
         return False
     help_cmd = [ffmpeg, '-hide_banner', '-nostdin', '-h', 'encoder=aac']
     try:
-        proc = subprocess.run(
-            help_cmd,
-            check=False,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            timeout=15,
-            env=subprocess_env_for(help_cmd),
-        )
+        proc = run_tool(help_cmd, timeout=15, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return False
     text = f'{proc.stdout or ""}\n{proc.stderr or ""}'
@@ -260,8 +238,13 @@ def native_aac_uses_nmr_vbr() -> bool:
 
 
 def aac_vbr_qscale(mode: int, *, nmr: bool | None = None) -> str:
-    """``-q:a`` value for Encoding-panel VBR *mode* (1–5)."""
+    """``-q:a`` value for Encoding-panel VBR *mode* (3 or 5 after normalize)."""
     mode = max(1, min(5, int(mode)))
+    # Mirror ``normalize_aac_quality`` legacy mapping for direct callers.
+    if mode in (1, 2):
+        mode = 3
+    elif mode == 4:
+        mode = 5
     if nmr is None:
         nmr = native_aac_uses_nmr_vbr()
     table = _AAC_VBR_TO_NMR_Q if nmr else _AAC_VBR_TO_NATIVE_Q
@@ -420,15 +403,7 @@ def encode_command_summary(
 
 def _run_version_text(argv: list[str], *, timeout: float = 20.0) -> str:
     try:
-        proc = subprocess.run(
-            argv,
-            check=False,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            timeout=timeout,
-            env=subprocess_env_for(argv),
-        )
+        proc = run_tool(argv, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return ''
     return ((proc.stdout or '') + '\n' + (proc.stderr or '')).strip()

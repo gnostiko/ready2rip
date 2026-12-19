@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mixin star-imports must receive helpers from ``_engine_shared``."""
+"""Engine mixin modules must resolve every LOAD_GLOBAL via explicit imports."""
 
 from __future__ import annotations
 
@@ -13,29 +13,6 @@ from ready2rip.rip.engine_extract import ExtractMixin
 from ready2rip.rip.engine_paranoia import ParanoiaMixin
 from ready2rip.rip.engine_verify import VerifyMixin
 
-# Names that previously vanished under ``from … import *`` (leading ``_``)
-# or were never wired into the shared hub.
-_REQUIRED = (
-    '_TrackExtract',
-    '_PendingEncode',
-    '_CrcMismatch',
-    '_extract_timeout',
-    '_expected_wav_sizes',
-    '_prepare_artwork',
-    '_retag_title',
-    '_track_avoid_span',
-    'per_track_overread_read_span',
-    'paranoia_flags_for_mode',
-    'secure_paranoia_flags',
-    'normal_paranoia_flags',
-    'burst_paranoia_flags',
-    'rip_scratch_dir',
-    'evaluate_archival',
-    'as_completed',
-    'open_cdda_wav_mmap',
-    'image_track_pcm_from_view',
-)
-
 _MIXINS = (
     ExtractMixin,
     ParanoiaMixin,
@@ -45,15 +22,12 @@ _MIXINS = (
 )
 
 
-def test_extract_mixin_globals_include_private_shared_names() -> None:
-    ns = ExtractMixin._extract_track_burst.__globals__
-    missing = [name for name in _REQUIRED if name not in ns]
-    assert missing == []
-
-
-def test_paranoia_mixin_has_paranoia_flags_for_mode() -> None:
-    ns = ParanoiaMixin._paranoia_cmd_base.__globals__
-    assert 'paranoia_flags_for_mode' in ns
+def _all_codes(code: types.CodeType) -> list[types.CodeType]:
+    out = [code]
+    for const in code.co_consts:
+        if isinstance(const, types.CodeType):
+            out.extend(_all_codes(const))
+    return out
 
 
 def _missing_load_globals(cls: type) -> list[tuple[str, str]]:
@@ -66,15 +40,18 @@ def _missing_load_globals(cls: type) -> list[tuple[str, str]]:
             func = obj
         else:
             continue
-        for instr in dis.get_instructions(func):
-            if instr.opname != 'LOAD_GLOBAL':
-                continue
-            gname = instr.argval
-            if gname in ('None', 'True', 'False'):
-                continue
-            if gname in func.__globals__ or hasattr(builtins, gname):
-                continue
-            found.append((name, gname))
+        for code in _all_codes(func.__code__):
+            for instr in dis.get_instructions(code):
+                if instr.opname != 'LOAD_GLOBAL':
+                    continue
+                gname = instr.argval
+                if gname in ('None', 'True', 'False'):
+                    continue
+                if gname in func.__globals__ or hasattr(builtins, gname):
+                    continue
+                if gname in vars(cls) or gname == cls.__name__:
+                    continue
+                found.append((name, gname))
     return found
 
 
@@ -84,3 +61,11 @@ def test_engine_mixins_have_no_missing_globals() -> None:
         for method, gname in _missing_load_globals(cls):
             problems.append(f'{cls.__name__}.{method} → {gname}')
     assert problems == []
+
+
+def test_encode_mixin_imports_tempfile_for_atomic_temps() -> None:
+    assert 'tempfile' in EncodeMixin._encode.__globals__
+
+
+def test_extract_mixin_has_secure_min_wav_ratio_default() -> None:
+    assert 'SECURE_MIN_WAV_RATIO' in ExtractMixin._rip_track.__globals__

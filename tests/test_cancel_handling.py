@@ -171,7 +171,7 @@ def _run_with_phase(tmp_path: Path, monkeypatch, phase) -> object:
     monkeypatch.setattr(eng, '_missing_encoder', lambda _fmt: None)
     monkeypatch.setattr(eng, '_probe_job_overread', lambda *_a, **_k: None)
     monkeypatch.setattr(eng, '_detect_disc_layout', lambda *_a, **_k: [])
-    monkeypatch.setattr(eng, '_rip_tracks_phase', lambda **_k: phase(eng))
+    monkeypatch.setattr(eng, '_rip_tracks_phase', lambda *_a, **_k: phase(eng))
     job = RipJob(
         device='/dev/sr0',
         track_numbers=[1],

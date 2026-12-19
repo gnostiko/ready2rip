@@ -4,13 +4,12 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 import tempfile
 import time
 from pathlib import Path
 
 from ready2rip.disc.probe import DiscInfo
-from ready2rip.util import subprocess_env_for
+from ready2rip.util import run_tool
 
 log = logging.getLogger(__name__)
 
@@ -245,14 +244,7 @@ def _extract_span(
         raise RuntimeError('cdparanoia not found')
     cmd = build_paranoia_argv(binary, device, mode='burst', quiet=quiet)
     cmd.extend([span, str(wav_path)])
-    completed = subprocess.run(
-        cmd,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env=subprocess_env_for(cmd),
-    )
+    completed = run_tool(cmd, timeout=timeout)
     if completed.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size < 1000:
         detail = (completed.stderr or completed.stdout or '').strip()
         if len(detail) > 200:

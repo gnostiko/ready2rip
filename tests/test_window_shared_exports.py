@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""UI mixin star-imports must resolve every LOAD_GLOBAL from ``_window_shared``."""
+"""UI mixin modules must resolve every LOAD_GLOBAL via explicit imports."""
 
 from __future__ import annotations
 
@@ -20,6 +20,14 @@ from ready2rip.ui.window_rip import RipActionsMixin
 _MIXINS = (RipActionsMixin, DriveMonitorMixin, MetadataActionsMixin)
 
 
+def _all_codes(code: types.CodeType) -> list[types.CodeType]:
+    out = [code]
+    for const in code.co_consts:
+        if isinstance(const, types.CodeType):
+            out.extend(_all_codes(const))
+    return out
+
+
 def _missing_load_globals(cls: type) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for name, obj in vars(cls).items():
@@ -29,15 +37,18 @@ def _missing_load_globals(cls: type) -> list[tuple[str, str]]:
             func = obj
         else:
             continue
-        for instr in dis.get_instructions(func):
-            if instr.opname != 'LOAD_GLOBAL':
-                continue
-            gname = instr.argval
-            if gname in ('None', 'True', 'False'):
-                continue
-            if gname in func.__globals__ or hasattr(builtins, gname):
-                continue
-            found.append((name, gname))
+        for code in _all_codes(func.__code__):
+            for instr in dis.get_instructions(code):
+                if instr.opname != 'LOAD_GLOBAL':
+                    continue
+                gname = instr.argval
+                if gname in ('None', 'True', 'False'):
+                    continue
+                if gname in func.__globals__ or hasattr(builtins, gname):
+                    continue
+                if gname in vars(cls) or gname == cls.__name__:
+                    continue
+                found.append((name, gname))
     return found
 
 

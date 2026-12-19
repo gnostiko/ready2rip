@@ -21,9 +21,9 @@ A simple yet versatile CD ripper for Linux
 <summary><b>More screenshots</b></summary>
 
 <p align="center">
+  <img src="data/screenshots/track-details.png" width="49%" alt="Expanded track metadata">
   <img src="data/screenshots/preferences-ripping.png" width="49%" alt="Ripping preferences">
   <img src="data/screenshots/preferences-output.png" width="49%" alt="Output preferences">
-  <img src="data/screenshots/preferences-metadata.png" width="49%" alt="Metadata preferences">
   <img src="data/screenshots/main-narrow.png" width="24%" alt="Narrow window layout">
 </p>
 
@@ -112,7 +112,7 @@ sudo dnf swap ffmpeg-free ffmpeg --allowerasing
 ## Preferences
 
 - **Ripping:** drive and sample offset, rip mode, AccurateRip, burst fallback, disc image, hidden tracks, data tracks, auto-rip and auto-eject.
-- **Output:** output folder, what to do with existing files, main and additional format with quality, and folder and filename templates.
+- **Output:** output folder, what to do with existing files, Archive Format and Portable Copy with quality, and folder and filename templates.
 - **Metadata:** MusicBrainz lookup, artwork download and embedding, lyrics, and tags such as ReplayGain and how multiple artists are written.
 
 ## Build from source

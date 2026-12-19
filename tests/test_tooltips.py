@@ -143,5 +143,5 @@ def test_checkbox_and_extras_tooltips_are_short_and_consistent() -> None:
 def test_cover_caption_tooltips_explain_the_numbers() -> None:
     window = (SRC / 'window.py').read_text(encoding='utf-8')
     assert "'Original cover size'" in window
-    assert "'Cover size embedded in the Main Format'" in window
-    assert "'Cover size embedded in the Additional Format'" in window
+    assert "'Cover size embedded in the Archive Format'" in window
+    assert "'Cover size embedded in the Portable Copy'" in window

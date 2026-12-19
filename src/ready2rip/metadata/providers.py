@@ -8,12 +8,17 @@ import logging
 import re
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from typing import Any
 
-from ready2rip import config
+from ready2rip.http_util import (
+    USER_AGENT,
+    HttpFetchError,
+    RateLimiter,
+    http_get_bytes,
+    is_transient_network,
+    retry_delay_seconds,
+)
 from ready2rip.metadata.mb_credits import (
     credits_from_recording,
     credits_from_release,
@@ -23,24 +28,14 @@ from ready2rip.metadata.mb_credits import (
 from ready2rip.metadata.mb_parse import _mb_primary_genre, _mb_style_genres
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.tags.artists import join_artists, normalize_artists
-from ready2rip.util import (
-    drain_http_error,
-    is_safe_http_url,
-    normalize_release_date,
-    read_limited,
-)
+from ready2rip.util import normalize_release_date
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = (
-    f'{config.APPLICATION_NAME}/{config.APPLICATION_VERSION} '
-    f'( https://github.com/gnostiko/ready2rip )'
-)
 MB_BASE = 'https://musicbrainz.org/ws/2'
 # MusicBrainz asks for ≤1 request/second for anonymous clients.
 _MB_MIN_INTERVAL = 1.1
-_MB_LOCK = threading.Lock()
-_MB_LAST_REQUEST = 0.0
+_MB_RATE = RateLimiter(_MB_MIN_INTERVAL)
 
 # Release fetch: identity + recording/work credit graph (+media for tracks).
 # Relation includes are valid on /release only — /discid rejects them (HTTP 400).
@@ -129,14 +124,7 @@ class MusicBrainzProvider:
 
     def _throttle(self) -> None:
         """Respect MusicBrainz anonymous rate limit (≈1 req/s)."""
-        global _MB_LAST_REQUEST
-        with _MB_LOCK:
-            now = time.monotonic()
-            wait = _MB_MIN_INTERVAL - (now - _MB_LAST_REQUEST)
-            if wait > 0:
-                self._sleep(wait)
-            self._check_cancelled()
-            _MB_LAST_REQUEST = time.monotonic()
+        _MB_RATE.wait(sleep=self._sleep, check_cancel=self._check_cancelled)
 
     def _check_cancelled(self) -> None:
         event = self.cancel_event
@@ -153,52 +141,39 @@ class MusicBrainzProvider:
             raise LookupCancelled
 
     def _get_json(self, url: str) -> dict[str, Any] | None:
-        if not is_safe_http_url(url):
-            log.warning('Refusing non-http(s) metadata URL: %s', url)
-            self.last_error = 'invalid MusicBrainz URL'
-            return None
-
         last_err: str | None = None
         # Retry transient overload (503 / 429); MB is often briefly busy.
         for attempt in range(5):
-            self._throttle()
-            request = urllib.request.Request(
-                url,
-                headers={
-                    'User-Agent': self.user_agent,
-                    'Accept': 'application/json',
-                },
-                method='GET',
-            )
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    final = response.geturl()
-                    if final and not is_safe_http_url(final):
-                        log.warning('Refusing metadata redirect to unsafe URL: %s', final)
-                        self.last_error = 'unsafe MusicBrainz redirect'
-                        return None
-                    body = read_limited(response).decode('utf-8')
-                    self.last_error = None
-                    return json.loads(body)
-            except urllib.error.HTTPError as exc:
-                code = exc.code
-                retry_after = exc.headers.get('Retry-After') if exc.headers else None
-                detail = ''
-                try:
-                    raw = exc.read().decode('utf-8', errors='replace').strip()
-                    if raw.startswith('{'):
-                        err_obj = json.loads(raw)
-                        detail = str(err_obj.get('error') or '').strip()
-                    elif raw:
-                        detail = raw.splitlines()[0][:160]
-                except Exception:
-                    drain_http_error(exc)
-                    detail = ''
-                else:
-                    # Body already consumed; still clear any residual.
-                    pass
+                resp = http_get_bytes(
+                    url,
+                    user_agent=self.user_agent,
+                    timeout=self.timeout,
+                    accept='application/json',
+                    rate_limiter=_MB_RATE,
+                    sleep=self._sleep,
+                    check_cancel=self._check_cancelled,
+                )
+                self.last_error = None
+                return json.loads(resp.body.decode('utf-8'))
+            except LookupCancelled:
+                raise
+            except json.JSONDecodeError as exc:
+                last_err = str(exc)
+                log.warning('MusicBrainz request failed: %s', exc)
+                break
+            except HttpFetchError as exc:
+                if 'refused unsafe URL' in str(exc):
+                    log.warning('Refusing non-http(s) metadata URL: %s', url)
+                    self.last_error = 'invalid MusicBrainz URL'
+                    return None
+                if 'refused unsafe redirect' in str(exc):
+                    log.warning('Refusing metadata redirect to unsafe URL')
+                    self.last_error = 'unsafe MusicBrainz redirect'
+                    return None
+                code = exc.status
                 if code in (429, 503) and attempt + 1 < 5:
-                    delay = _retry_delay_seconds(retry_after, attempt)
+                    delay = retry_delay_seconds(exc.retry_after, attempt)
                     log.warning(
                         'MusicBrainz HTTP %s — retry %s/%s in %.1fs',
                         code,
@@ -209,19 +184,34 @@ class MusicBrainzProvider:
                     self._sleep(delay)
                     last_err = f'HTTP {code} (service busy)'
                     continue
-                last_err = f'HTTP {code}' + (f': {detail}' if detail else '')
-                log.warning('MusicBrainz HTTP %s for %s (%s)', code, url, detail or 'no body')
+                if code is None and attempt + 1 < 5 and is_transient_network(exc):
+                    last_err = _short_network_error(exc)
+                    delay = retry_delay_seconds(None, attempt)
+                    log.warning(
+                        'MusicBrainz %s — retry %s/%s in %.1fs',
+                        last_err,
+                        attempt + 1,
+                        4,
+                        delay,
+                    )
+                    self._sleep(delay)
+                    continue
+                if code is not None:
+                    last_err = f'HTTP {code}' + (f': {exc.detail}' if exc.detail else '')
+                    log.warning(
+                        'MusicBrainz HTTP %s for %s (%s)',
+                        code,
+                        url,
+                        exc.detail or 'no body',
+                    )
+                else:
+                    last_err = _short_network_error(exc)
+                    log.warning('MusicBrainz request failed: %s', exc)
                 break
-            except (
-                urllib.error.URLError,
-                TimeoutError,
-                json.JSONDecodeError,
-                OSError,
-                ValueError,
-            ) as exc:
+            except (OSError, ValueError, UnicodeDecodeError) as exc:
                 last_err = _short_network_error(exc)
-                if attempt + 1 < 5 and _is_transient_network(exc):
-                    delay = _retry_delay_seconds(None, attempt)
+                if attempt + 1 < 5 and is_transient_network(exc):
+                    delay = retry_delay_seconds(None, attempt)
                     log.warning(
                         'MusicBrainz %s — retry %s/%s in %.1fs',
                         last_err,
@@ -400,31 +390,6 @@ def _length_ms(value: Any) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
-
-
-def _retry_delay_seconds(retry_after: str | None, attempt: int) -> float:
-    if retry_after:
-        try:
-            return max(1.0, min(30.0, float(retry_after.strip())))
-        except ValueError:
-            pass
-    return min(16.0, 1.0 * (2**attempt))
-
-
-def _is_transient_network(exc: BaseException) -> bool:
-    if isinstance(exc, TimeoutError):
-        return True
-    text = str(exc).casefold()
-    return any(
-        s in text
-        for s in (
-            'timed out',
-            'temporary failure',
-            'network is unreachable',
-            'connection reset',
-            'broken pipe',
-        )
-    )
 
 
 def _short_network_error(exc: BaseException) -> str:

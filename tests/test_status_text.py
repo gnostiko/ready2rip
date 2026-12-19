@@ -16,8 +16,8 @@ import pytest
 from ready2rip.disc.probe import DiscInfo, TrackInfo
 from ready2rip.rip import engine as engine_mod
 from ready2rip.rip.engine import RipEngine, RipJob
-from ready2rip.rip.engine_paranoia import ParanoiaStats
 from ready2rip.rip.engine_types import RipState
+from ready2rip.rip.paranoia_stats import ParanoiaStats
 from ready2rip.rip.status_text import OverlapStatus, compose_status
 
 
@@ -135,6 +135,8 @@ def test_simulated_rip_status_does_not_alternate(
 
     monkeypatch.setattr(RipEngine, '_rip_track', fake_rip)
     monkeypatch.setattr(RipEngine, '_probe_job_overread', lambda self, job, cb: None)
+    # Do not probe the real drive (layout/data tracks would hang this unit test).
+    monkeypatch.setattr(RipEngine, '_detect_disc_layout', lambda self, job, cb=None: [])
     monkeypatch.setattr(engine_mod, 'find_cdparanoia', lambda: '/usr/bin/true')
     if encode_delay:
         orig_encode = RipEngine._encode
@@ -158,6 +160,7 @@ def test_simulated_rip_status_does_not_alternate(
         write_rip_log=False,
         rip_htoa=False,
         apply_replaygain=False,
+        rip_data_tracks=False,
     )
     result = RipEngine().run(job, on_progress=lambda p: messages.append(p.message))
     assert result.success, result.error
