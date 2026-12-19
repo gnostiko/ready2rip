@@ -41,7 +41,8 @@ def test_desktop_and_metainfo_icon_match_application_id() -> None:
     assert f'StartupWMClass={APP_ID}' in appimage_desktop
 
     metainfo = (ROOT / 'data' / f'{APP_ID}.metainfo.xml.in').read_text(encoding='utf-8')
-    assert '<icon type="stock">@APPLICATION_ID@</icon>' in metainfo
+    # Desktop apps take the icon from the launchable desktop file.
+    assert '<launchable type="desktop-id">@APPLICATION_ID@.desktop</launchable>' in metainfo
 
 
 def test_meson_installs_all_icon_sizes() -> None:

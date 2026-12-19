@@ -5,22 +5,22 @@
   <project_license>GPL-3.0-or-later</project_license>
   <name>Ready2Rip</name>
   <summary>Secure CD ripper</summary>
-  <icon type="stock">@APPLICATION_ID@</icon>
   <description>
-    <p>Ready2Rip lets you accurately rip audio CDs to lossless files with automatic metadata, cover art, lyrics, ReplayGain and more.</p>
+    <p>Ready2Rip lets you accurately rip audio CDs with automatic metadata, cover art, lyrics, ReplayGain and more.</p>
     <p>Features:</p>
     <ul>
-      <li>Lossless formats with an optional lossy copy</li>
+      <li>Archive formats with an optional portable copy</li>
       <li>Extensive tagging</li>
       <li>Test &amp; Copy, Copy Image, AccurateRip, log and cue files for archivists</li>
       <li>Built for the GNOME desktop environment</li>
     </ul>
   </description>
   <launchable type="desktop-id">@APPLICATION_ID@.desktop</launchable>
-  <url type="homepage">@PACKAGE_URL@</url>
-  <url type="bugtracker">@BUGTRACKER_URL@</url>
+  <url type="homepage">https://github.com/gnostiko/ready2rip</url>
+  <url type="bugtracker">https://github.com/gnostiko/ready2rip/issues</url>
+  <url type="vcs-browser">https://github.com/gnostiko/ready2rip</url>
   <developer id="io.github.gnostiko">
-    <name>gnostiko</name>
+    <name>Joell Alejandro</name>
   </developer>
   <branding>
     <color type="primary" scheme_preference="light">#D3D5D9</color>
@@ -31,32 +31,37 @@
   </provides>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/main.png</image>
-      <caption>Main window of the app</caption>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/main.png</image>
+      <caption>Album details, cover art, and track list while ripping a CD</caption>
     </screenshot>
     <screenshot environment="gnome:dark">
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/main-dark.png</image>
-      <caption>Main window of the app, dark style</caption>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/main-dark.png</image>
+      <caption>Album details, cover art, and track list in dark style</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/track-details.png</image>
-      <caption>View extensive track metadata</caption>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/track-details.png</image>
+      <caption>Expanded track credits including composer, lyricist, and performers</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/preferences-ripping.png</image>
-      <caption>Ripping preferences</caption>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/preferences-ripping.png</image>
+      <caption>Ripping preferences for the drive, AccurateRip, and Secure mode</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/preferences-output.png</image>
-      <caption>Output preferences</caption>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/preferences-output.png</image>
+      <caption>Output preferences for Archive Format, album folder, and track filename</caption>
     </screenshot>
     <screenshot environment="gnome:dark">
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/main/data/screenshots/main-narrow.png</image>
-      <caption>Main window, narrow</caption>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/main-narrow.png</image>
+      <caption>Narrow layout with cover art and album details in dark style</caption>
     </screenshot>
   </screenshots>
   <releases>
-    <release version="@APPLICATION_VERSION@" date="2026-12-18">
+    <release version="0.6.5" date="2026-12-19">
+      <description>
+        <p>Updated icon and refreshed the app description for Archive Format and Portable Copy.</p>
+      </description>
+    </release>
+    <release version="0.6.4" date="2026-12-18">
       <description>
         <ul>
           <li>Better rip cancellation handling</li>
@@ -90,7 +95,7 @@
     </release>
     <release version="0.5.13" date="2026-12-10">
       <description>
-        <p>Extended pull of MusicBrainz tags for sorting, original year, and MusicBrainz ID's for tracks.</p>
+        <p>Extended pull of MusicBrainz tags for sorting, original year, and MusicBrainz IDs for tracks.</p>
       </description>
     </release>
   </releases>
@@ -98,6 +103,18 @@
     <category>AudioVideo</category>
     <category>Audio</category>
   </categories>
+  <keywords>
+    <keyword>CD</keyword>
+    <keyword>ripper</keyword>
+    <keyword>ripping</keyword>
+    <keyword>audio</keyword>
+    <keyword>music</keyword>
+    <keyword>secure</keyword>
+    <keyword translate="no">FLAC</keyword>
+    <keyword translate="no">AccurateRip</keyword>
+    <keyword translate="no">MusicBrainz</keyword>
+    <keyword translate="no">ReplayGain</keyword>
+  </keywords>
   <content_rating type="oars-1.1"/>
   <recommends>
     <control>keyboard</control>
