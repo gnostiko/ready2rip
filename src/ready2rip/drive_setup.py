@@ -28,7 +28,6 @@ from ready2rip.rip.paranoia_cmd import (
     build_paranoia_argv,
     want_force_overread,
 )
-from ready2rip.settings import sync_gsettings
 from ready2rip.util import find_cdparanoia, run_tool
 
 log = logging.getLogger(__name__)
@@ -842,6 +841,14 @@ def probe_and_persist_overread(
     return overread
 
 
+def _sync_gsettings() -> None:
+    try:
+        from ready2rip.settings import sync_gsettings
+    except ImportError:
+        return
+    sync_gsettings()
+
+
 def persist_drive_overread(
     store,
     *,
@@ -855,7 +862,7 @@ def persist_drive_overread(
         drive_overread_probed=True,
         drive_overread_device=device,
     )
-    sync_gsettings()
+    _sync_gsettings()
     log.info(
         'Saved drive overread for %s: lead_in=%s lead_out=%s',
         device,
@@ -883,7 +890,7 @@ def save_calibration(
         device=device,
     )
 
-    sync_gsettings()
+    _sync_gsettings()
 
     log.info('Saved drive calibration for %s: offset=%s', device, offset)
     probe_and_persist_overread(store, device=device, leadout_lba=leadout_lba)
