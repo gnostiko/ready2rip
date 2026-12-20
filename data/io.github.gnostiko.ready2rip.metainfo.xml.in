@@ -11,7 +11,7 @@
     <ul>
       <li>Archive formats with an optional portable copy</li>
       <li>Extensive tagging</li>
-      <li>Test &amp; Copy, Copy Image, AccurateRip, log and cue files for archivists</li>
+      <li>Tools for archivists</li>
       <li>Built for the GNOME desktop environment</li>
     </ul>
   </description>
@@ -56,6 +56,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.6.6" date="2026-12-20">
+      <description>
+        <p>Polished the app icon.</p>
+      </description>
+    </release>
     <release version="0.6.5" date="2026-12-19">
       <description>
         <p>Updated icon and refreshed the app description for Archive Format and Portable Copy.</p>
