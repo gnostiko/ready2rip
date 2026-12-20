@@ -79,7 +79,7 @@ need() {
 install_app_icons() {
   local src="${ROOT}/data/icons/hicolor"
   local dest="${APPDIR}/usr/share/icons/hicolor"
-  local icon_png="${src}/256x256/apps/${APP_ID}.png"
+  local icon_png="${src}/512x512/apps/${APP_ID}.png"
   local icon_svg="${src}/scalable/apps/${APP_ID}.svg"
   local icon_sym="${src}/symbolic/apps/${APP_ID}-symbolic.svg"
 

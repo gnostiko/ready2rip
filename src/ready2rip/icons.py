@@ -194,8 +194,7 @@ def _app_icon_file(*, symbolic: bool = False) -> Path | None:
     else:
         names = (
             f'hicolor/scalable/apps/{config.APPLICATION_ID}.svg',
-            f'hicolor/128x128/apps/{config.APPLICATION_ID}.png',
-            f'hicolor/256x256/apps/{config.APPLICATION_ID}.png',
+            f'hicolor/512x512/apps/{config.APPLICATION_ID}.png',
             f'hicolor/symbolic/apps/{config.APPLICATION_ID}-symbolic.svg',
         )
     for root in _icon_search_roots():

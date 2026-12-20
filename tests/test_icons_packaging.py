@@ -12,16 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HICOLOR = ROOT / 'data' / 'icons' / 'hicolor'
 APP_ID = config.APPLICATION_ID
 
-ICON_SIZES = (
-    '16x16',
-    '24x24',
-    '32x32',
-    '48x48',
-    '64x64',
-    '128x128',
-    '256x256',
-    '512x512',
-)
+ICON_SIZES = ('512x512',)
+REMOVED_ICON_SIZES = ('16x16', '24x24', '32x32', '48x48', '64x64', '128x128', '256x256')
 
 
 def test_hicolor_source_tree_complete() -> None:
@@ -30,6 +22,22 @@ def test_hicolor_source_tree_complete() -> None:
         assert png.is_file(), f'missing {png}'
     assert (HICOLOR / 'scalable' / 'apps' / f'{APP_ID}.svg').is_file()
     assert (HICOLOR / 'symbolic' / 'apps' / f'{APP_ID}-symbolic.svg').is_file()
+
+
+def test_hicolor_source_tree_has_only_scalable_symbolic_and_512() -> None:
+    """Only the scalable SVG, symbolic SVG and 512x512 PNG ship."""
+    assert sorted(p.name for p in HICOLOR.iterdir()) == ['512x512', 'scalable', 'symbolic']
+    for size in REMOVED_ICON_SIZES:
+        assert not (HICOLOR / size).exists(), f'unexpected {size} icon dir'
+    pngs = sorted(p.relative_to(HICOLOR).as_posix() for p in HICOLOR.rglob('*.png'))
+    assert pngs == [f'512x512/apps/{APP_ID}.png']
+    assert not (ROOT / 'data' / 'images' / 'ready2rip-icon-1024.png').exists()
+
+
+def test_readme_icon_points_to_512_png() -> None:
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    assert 'data/icons/hicolor/512x512/apps/io.github.gnostiko.ready2rip.png' in readme
+    assert 'ready2rip-icon-1024' not in readme
 
 
 def test_desktop_and_metainfo_icon_match_application_id() -> None:
@@ -47,8 +55,9 @@ def test_desktop_and_metainfo_icon_match_application_id() -> None:
 
 def test_meson_installs_all_icon_sizes() -> None:
     meson = (ROOT / 'data' / 'meson.build').read_text(encoding='utf-8')
-    for size in ICON_SIZES:
-        assert size in meson
+    assert "icon_sizes = ['512x512']" in meson
+    for size in REMOVED_ICON_SIZES:
+        assert size not in meson, f'meson still installs {size}'
     assert 'icons/hicolor/scalable/apps' in meson
     assert 'icons/hicolor/symbolic/apps' in meson
 
@@ -59,8 +68,9 @@ def test_appimage_build_syncs_full_hicolor_and_diricon() -> None:
     assert script.count('install_app_icons') >= 4  # def + 3 call sites
     assert 'cp -a "$src" "$dest"' in script
     assert '"${APPDIR}/${APP_ID}.png"' in script
-    # DirIcon must come from the 256 PNG, not SVG alone.
-    assert '256x256/apps/${APP_ID}.png' in script
+    # DirIcon must come from the 512 PNG, not SVG alone.
+    assert '512x512/apps/${APP_ID}.png' in script
+    assert '256x256' not in script
 
 
 def test_appdir_icon_root_prefers_bundled_hicolor(monkeypatch, tmp_path: Path) -> None:

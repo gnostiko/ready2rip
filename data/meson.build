@@ -27,7 +27,7 @@ gnome.compile_resources(
 )
 
 # Application icons (optimized PNG sizes + compact scalable/symbolic SVGs).
-icon_sizes = ['16x16', '24x24', '32x32', '48x48', '64x64', '128x128', '256x256', '512x512']
+icon_sizes = ['512x512']
 foreach size : icon_sizes
   install_data(
     'icons/hicolor' / size / 'apps' / 'io.github.gnostiko.ready2rip.png',

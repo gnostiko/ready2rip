@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="data/images/ready2rip-icon-1024.png" width="128" alt="Ready2Rip icon">
+<img src="data/icons/hicolor/512x512/apps/io.github.gnostiko.ready2rip.png" width="128" alt="Ready2Rip icon">
 
 # Ready2Rip
 
