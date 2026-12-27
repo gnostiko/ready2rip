@@ -88,6 +88,19 @@ def _iterate(ms: int = 500) -> None:
     loop.run()
 
 
+def _wait_until(predicate, timeout_s: float = 3.0) -> None:
+    """Pump the default GLib context until *predicate* is true."""
+    deadline = time.monotonic() + timeout_s
+    context = GLib.MainContext.default()
+    while time.monotonic() < deadline:
+        while context.pending():
+            context.iteration(False)
+        if predicate():
+            return
+        time.sleep(0.01)
+    raise AssertionError(f'condition not met within {timeout_s:.1f} s')
+
+
 @pytest.fixture(scope='module')
 def app():
     application = Adw.Application(application_id='io.github.gnostiko.ready2rip.Smoke')
@@ -132,7 +145,7 @@ def test_single_exact_match_applies_without_popup(app, monkeypatch):
     client = _FakeClient([exact, toc], album=album)
     monkeypatch.setattr(meta, 'ReleaseSearchClient', lambda **k: client)
     win._start_metadata_lookup()
-    _iterate(700)
+    _wait_until(lambda: win._album is not None and win._album.title == 'Fortitude')
     assert client.lookups == 1
     assert client.loaded == [A_ID]
     assert win._album is not None and win._album.title == 'Fortitude'
@@ -149,7 +162,7 @@ def test_several_matches_open_choose_release_popup(app, monkeypatch):
     client = _FakeClient([a, b], album=_album())
     monkeypatch.setattr(meta, 'ReleaseSearchClient', lambda **k: client)
     win._start_metadata_lookup()
-    _iterate(700)
+    _wait_until(lambda: win._release_picker is not None)
     dialog = win._release_picker
     assert dialog is not None, 'several matches must open the pop-up (v0.5.7)'
     assert dialog.get_title() == 'Choose Release'
@@ -168,11 +181,11 @@ def test_popup_use_selected_loads_and_applies(app, monkeypatch):
     client = _FakeClient([a, b], albums={A_ID: _album('First'), B_ID: _album('Second')})
     monkeypatch.setattr(meta, 'ReleaseSearchClient', lambda **k: client)
     win._start_metadata_lookup()
-    _iterate(700)
+    _wait_until(lambda: win._release_picker is not None)
     dialog = win._release_picker
     dialog._rows[1][0].set_active(True)  # choose the second row
     dialog._apply_btn.emit('clicked')
-    _iterate(900)
+    _wait_until(lambda: win._album is not None and win._album.title == 'Second')
     assert client.loaded == [B_ID]
     assert win._album is not None and win._album.title == 'Second'
     assert win._release_picker is None
@@ -189,10 +202,10 @@ def test_popup_cancel_keeps_metadata_and_says_so(app, monkeypatch):
     )
     monkeypatch.setattr(meta, 'ReleaseSearchClient', lambda **k: client)
     win._start_metadata_lookup()
-    _iterate(700)
+    _wait_until(lambda: win._release_picker is not None)
     assert win._release_picker is not None
     win._release_picker.close()
-    _iterate(300)
+    _wait_until(lambda: win._release_picker is None and '2 matches · none selected' in seen)
     assert client.loads == 0
     assert '2 matches · none selected' in seen
     assert win._release_picker is None
@@ -207,10 +220,10 @@ def test_popup_closes_when_disc_is_ejected(app, monkeypatch):
     )
     monkeypatch.setattr(meta, 'ReleaseSearchClient', lambda **k: client)
     win._start_metadata_lookup()
-    _iterate(700)
+    _wait_until(lambda: win._release_picker is not None)
     assert win._release_picker is not None
     win._cancel_metadata_lookup()
-    _iterate(300)
+    _wait_until(lambda: win._release_picker is None)
     assert win._release_picker is None
     assert client.loads == 0
     win.destroy()
@@ -224,7 +237,7 @@ def test_fuzzy_toc_single_applies_several_ask(app, monkeypatch):
     one.album = _album()
     monkeypatch.setattr(meta, 'ReleaseSearchClient', lambda **k: one)
     win._start_metadata_lookup()
-    _iterate(700)
+    _wait_until(lambda: one.loaded == [A_ID])
     assert one.loaded == [A_ID] and win._release_picker is None
     win.destroy()
 
@@ -233,10 +246,10 @@ def test_fuzzy_toc_single_applies_several_ask(app, monkeypatch):
     many = _FakeClient([_candidate(A_ID, MatchLevel.TOC), _candidate(B_ID, MatchLevel.TOC)])
     monkeypatch.setattr(meta, 'ReleaseSearchClient', lambda **k: many)
     win2._start_metadata_lookup()
-    _iterate(700)
+    _wait_until(lambda: win2._release_picker is not None)
     assert win2._release_picker is not None and many.loads == 0
     win2._release_picker.close()
-    _iterate(200)
+    _wait_until(lambda: win2._release_picker is None)
     win2.destroy()
 
 
@@ -253,7 +266,7 @@ def test_cd_stub_applies_and_a_miss_never_opens_a_dialog(app, monkeypatch):
     client = _FakeClient([stub])
     monkeypatch.setattr(meta, 'ReleaseSearchClient', lambda **k: client)
     win._start_metadata_lookup()
-    _iterate(700)
+    _wait_until(lambda: win._album is not None and win._album.title == 'Stub Album')
     assert client.loads == 0
     assert win._album is not None and win._album.title == 'Stub Album'
 
@@ -262,7 +275,7 @@ def test_cd_stub_applies_and_a_miss_never_opens_a_dialog(app, monkeypatch):
     miss = _FakeClient([])
     monkeypatch.setattr(meta, 'ReleaseSearchClient', lambda **k: miss)
     win2._start_metadata_lookup()
-    _iterate(700)
+    _wait_until(lambda: miss.lookups == 1 and not win2._looking_up)
     assert miss.lookups == 1
     assert win2._release_picker is None and win2._find_release_dialog is None
     win.destroy()
