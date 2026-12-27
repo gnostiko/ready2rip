@@ -68,7 +68,7 @@ def test_crc_match_without_ar_is_green_with_distinct_tooltip() -> None:
 
 
 def test_untested_track_is_not_a_crc_checkmark() -> None:
-    # AccurateRip off, no test & copy (Normal/Burst, or a local “ripped OK”).
+    # AccurateRip off, no test & copy (Burst, or a local “ripped OK”).
     hidden = verify_mark(local_verify_ok(1))
     assert not hidden.visible and hidden.tooltip == ''
 

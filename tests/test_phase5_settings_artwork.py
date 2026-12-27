@@ -61,6 +61,18 @@ def test_migrate_repairs_doubled_output_and_logs(monkeypatch, caplog) -> None:
     assert any('Repaired doubled output-directory' in r.message for r in caplog.records)
 
 
+def test_legacy_normal_rip_mode_upgrades_to_secure(monkeypatch) -> None:
+    store, gsettings = _memory_store(
+        monkeypatch,
+        **{'rip-mode': 'normal', 'burst-mode': False, 'test-and-copy': False},
+    )
+    snap = store.get()
+    assert snap.rip_mode == 'archival'
+    assert snap.burst_mode is False
+    assert snap.test_and_copy is True
+    assert gsettings.get_string('rip-mode') == 'archival'
+
+
 def test_migrate_aligns_derived_extract_flags(monkeypatch) -> None:
     store, gsettings = _memory_store(
         monkeypatch,

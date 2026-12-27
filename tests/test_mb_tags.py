@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Sort names, MusicBrainz IDs, original date and media (Picard tag mapping)."""
+"""Sort names, MusicBrainz IDs, original date and media tags."""
 
 from __future__ import annotations
 
@@ -153,6 +153,22 @@ def test_feat_style_writes_one_sort_string_like_the_names() -> None:
     got = musicbrainz_tags(_album(), 0, style='feat')
     assert got.album_artist_sort == ('Beatles, The feat. Clapton, Eric',)
     assert got.album_artist_ids == (BEATLES, CLAPTON)
+
+
+def test_sort_names_follow_each_artist_style() -> None:
+    album = _album()
+    assert musicbrainz_tags(album, 0, style='separate').album_artist_sort == (
+        'Beatles, The',
+        'Clapton, Eric',
+    )
+    assert musicbrainz_tags(album, 0, style='semicolon').album_artist_sort == (
+        'Beatles, The; Clapton, Eric',
+    )
+    assert musicbrainz_tags(album, 0, style='feat_title').album_artist_sort == ('Beatles, The',)
+    assert musicbrainz_tags(album, 0, style='slash').album_artist_sort == (
+        'Beatles, The',
+        'Clapton, Eric',
+    )
 
 
 def test_sort_names_off_clears_sorts_but_keeps_ids() -> None:
@@ -348,6 +364,7 @@ def test_flac_feat_style_and_album_image(tmp_path: Path) -> None:
     TagWriter().write_album_tags(path, _album(), 1, artist_style='feat', tag_detail='complete')
     audio = flac.FLAC(path)
     assert audio['ALBUMARTIST'] == ['The Beatles feat. Eric Clapton']
+    assert audio['ALBUMARTISTS'] == ['The Beatles', 'Eric Clapton']
     assert audio['ALBUMARTISTSORT'] == ['Beatles, The feat. Clapton, Eric']
     TagWriter().write_album_tags(path, _album(), 1, image=True, tag_detail='complete')
     audio = flac.FLAC(path)

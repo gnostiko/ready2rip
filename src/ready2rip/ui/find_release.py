@@ -15,8 +15,6 @@ MusicBrainz traffic goes through ReleaseSearchClient (User-Agent, 1 req/s).
 from __future__ import annotations
 
 import logging
-import threading
-from collections import deque
 from collections.abc import Callable
 
 import gi
@@ -26,6 +24,7 @@ gi.require_version('Adw', '1')
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from ready2rip.i18n import _
 from ready2rip.metadata.models import AlbumMetadata
 from ready2rip.metadata.providers import LookupCancelled
 from ready2rip.metadata.release_search import (
@@ -45,16 +44,12 @@ from ready2rip.metadata.release_search import (
     submission_url,
 )
 from ready2rip.ui.async_util import BackgroundDoneSkipped, run_in_background
+from ready2rip.ui.release_thumbs import CoverThumbLoader, make_thumb_slot
 from ready2rip.ui.widgets import loading_spinner
 
 log = logging.getLogger(__name__)
 
-THUMB_SIZE = 48
 SEARCH_DELAY_MS = 500
-# Thumbnails are fetched from the Cover Art Archive (not MusicBrainz); keep a
-# small in-process cache so reopening the dialog does not refetch them.
-_THUMB_CACHE: dict[str, bytes | None] = {}
-_THUMB_LOCK = threading.Lock()
 
 ChosenCallback = Callable[[AlbumMetadata, ReleaseCandidate], None]
 
@@ -99,10 +94,9 @@ class FindReleaseDialog(Adw.Dialog):
         self._busy_loading_release = False
         self._closed = False
         self._rows: dict[int, tuple[Adw.ActionRow, ReleaseCandidate]] = {}
-        self._thumb_queue: deque[tuple[str, Gtk.Widget]] = deque()
-        self._thumb_thread: threading.Thread | None = None
+        self._thumbs = CoverThumbLoader()
 
-        self.set_title('Find Release')
+        self.set_title(_('Find Release'))
         self.set_content_width(640)
         self.set_content_height(640)
 
@@ -113,10 +107,12 @@ class FindReleaseDialog(Adw.Dialog):
 
         self._entry = Gtk.SearchEntry(
             hexpand=True,
-            placeholder_text='Artist – album, barcode, catalog number or MusicBrainz link',
+            placeholder_text=_('Artist – album, barcode, catalog number or MusicBrainz link'),
         )
         self._entry.set_search_delay(SEARCH_DELAY_MS)
-        self._entry.update_property([Gtk.AccessibleProperty.LABEL], ['Search MusicBrainz releases'])
+        self._entry.update_property(
+            [Gtk.AccessibleProperty.LABEL], [_('Search MusicBrainz releases')]
+        )
         clamp = Adw.Clamp(maximum_size=600, child=self._entry)
         self._search_bar = Gtk.SearchBar(search_mode_enabled=True, show_close_button=False)
         self._search_bar.set_child(clamp)
@@ -128,8 +124,8 @@ class FindReleaseDialog(Adw.Dialog):
         self._stack.add_named(self._build_loading_page(), 'loading')
         self._start_page = Adw.StatusPage(
             icon_name='system-search-symbolic',
-            title='Find a Release',
-            description=(
+            title=_('Find a Release'),
+            description=_(
                 'Search by artist and album, barcode or catalog number, '
                 'or paste a MusicBrainz release link'
             ),
@@ -139,9 +135,11 @@ class FindReleaseDialog(Adw.Dialog):
         self._stack.add_named(self._build_error_page(), 'error')
         self._offline_page = Adw.StatusPage(
             icon_name='network-offline-symbolic',
-            title='No Internet Connection',
-            description='Connect to the internet to search MusicBrainz. '
-            'The search runs again when you are back online.',
+            title=_('No Internet Connection'),
+            description=_(
+                'Connect to the internet to search MusicBrainz. '
+                'The search runs again when you are back online.'
+            ),
         )
         self._stack.add_named(self._offline_page, 'offline')
         toolbar.set_content(self._stack)
@@ -170,18 +168,18 @@ class FindReleaseDialog(Adw.Dialog):
             margin_start=12,
             margin_end=12,
         )
-        self._disc_group = Adw.PreferencesGroup(title='Matches for This Disc')
+        self._disc_group = Adw.PreferencesGroup(title=_('Matches for This Disc'))
         self._disc_list = self._new_list()
         self._disc_group.add(self._disc_list)
         box.append(self._disc_group)
 
-        self._search_group = Adw.PreferencesGroup(title='Search Results')
+        self._search_group = Adw.PreferencesGroup(title=_('Search Results'))
         self._search_spinner = loading_spinner(visible=False, valign=Gtk.Align.CENTER)
         self._search_group.set_header_suffix(self._search_spinner)
         self._search_list = self._new_list()
         self._search_group.add(self._search_list)
         self._search_empty = Gtk.Label(
-            label='No other releases found',
+            label=_('No other releases found'),
             css_classes=['dimmed'],
             margin_top=12,
             margin_bottom=12,
@@ -191,7 +189,7 @@ class FindReleaseDialog(Adw.Dialog):
         box.append(self._search_group)
 
         self._more_button = Gtk.Button(
-            label='Show More Results',
+            label=_('Show More Results'),
             halign=Gtk.Align.CENTER,
             css_classes=['pill'],
             visible=False,
@@ -217,24 +215,26 @@ class FindReleaseDialog(Adw.Dialog):
         )
         spinner = loading_spinner(width_request=32, height_request=32)
         box.append(spinner)
-        self._loading_label = Gtk.Label(label='Searching MusicBrainz…', css_classes=['dimmed'])
+        self._loading_label = Gtk.Label(label=_('Searching MusicBrainz…'), css_classes=['dimmed'])
         box.append(self._loading_label)
-        box.update_property([Gtk.AccessibleProperty.LABEL], ['Searching MusicBrainz'])
+        box.update_property([Gtk.AccessibleProperty.LABEL], [_('Searching MusicBrainz')])
         return box
 
     def _build_empty_page(self) -> Gtk.Widget:
         self._empty_page = Adw.StatusPage(
             icon_name='system-search-symbolic',
-            title='No Releases Found',
-            description='Try a different spelling, or search by barcode or catalog number',
+            title=_('No Releases Found'),
+            description=_('Try a different spelling, or search by barcode or catalog number'),
         )
         url = submission_url(self._ids)
         if url:
             button = Gtk.Button(
-                label='Add Disc to MusicBrainz',
+                label=_('Add Disc to MusicBrainz'),
                 halign=Gtk.Align.CENTER,
                 css_classes=['pill'],
-                tooltip_text='Open MusicBrainz to attach this disc to a release or add a new one',
+                tooltip_text=_(
+                    'Open MusicBrainz to attach this disc to a release or add a new one'
+                ),
             )
             button.connect(
                 'clicked',
@@ -246,10 +246,10 @@ class FindReleaseDialog(Adw.Dialog):
     def _build_error_page(self) -> Gtk.Widget:
         self._error_page = Adw.StatusPage(
             icon_name='dialog-warning-symbolic',
-            title='Could Not Reach MusicBrainz',
+            title=_('Could Not Reach MusicBrainz'),
         )
         retry = Gtk.Button(
-            label='Try Again',
+            label=_('Try Again'),
             halign=Gtk.Align.CENTER,
             css_classes=['pill', 'suggested-action'],
         )
@@ -415,7 +415,9 @@ class FindReleaseDialog(Adw.Dialog):
         has_rows = bool(self._disc_candidates) or (offset > 0 and self._search_candidates)
         if loading and not has_rows:
             label = (
-                'Looking up this disc…' if self._needs_disc_lookup() else 'Searching MusicBrainz…'
+                _('Looking up this disc…')
+                if self._needs_disc_lookup()
+                else _('Searching MusicBrainz…')
             )
             self._loading_label.set_label(label)
             self._stack.set_visible_child_name('loading')
@@ -456,45 +458,22 @@ class FindReleaseDialog(Adw.Dialog):
         self._stack.set_visible_child_name('results')
 
     def _build_row(self, cand: ReleaseCandidate) -> Adw.ActionRow:
-        title = _esc(cand.title or 'Unknown Album')
+        title = _esc(cand.title or _('Unknown Album'))
         if cand.disambiguation:
             title += f' <span alpha="60%">({_esc(cand.disambiguation)})</span>'
         row = Adw.ActionRow(title=title, subtitle=_esc(cand.subtitle()), activatable=True)
         row.set_subtitle_lines(0)  # wrap fully at narrow widths; one line when wide
         tips = []
         if cand.barcode:
-            tips.append(f'Barcode {cand.barcode}')
+            # Translators: {barcode} is the release barcode.
+            tips.append(_('Barcode {barcode}').format(barcode=cand.barcode))
         if cand.catalog_numbers:
-            tips.append('Catalog ' + ', '.join(cand.catalog_numbers))
+            # Translators: {numbers} is a comma-separated list of catalog numbers.
+            tips.append(_('Catalog {numbers}').format(numbers=', '.join(cand.catalog_numbers)))
         if tips:
             row.set_tooltip_text(' · '.join(tips))
 
-        thumb = Gtk.Image(
-            icon_name='media-optical-cd-audio-symbolic',
-            pixel_size=24,
-            hexpand=True,
-            halign=Gtk.Align.CENTER,
-        )
-        thumb.add_css_class('dimmed')
-        # Fixed 48×48 slot so row titles stay aligned; the visible frame
-        # inside it shrinks to the image's aspect once the thumb loads.
-        slot = Gtk.Box(
-            width_request=THUMB_SIZE,
-            height_request=THUMB_SIZE,
-            hexpand=False,
-            valign=Gtk.Align.CENTER,
-        )
-        frame = Gtk.Box(
-            width_request=THUMB_SIZE,
-            height_request=THUMB_SIZE,
-            hexpand=False,
-            halign=Gtk.Align.CENTER,
-            valign=Gtk.Align.CENTER,
-            css_classes=['ready2rip-release-thumb'],
-        )
-        frame.set_overflow(Gtk.Overflow.HIDDEN)
-        frame.append(thumb)
-        slot.append(frame)
+        slot, frame = make_thumb_slot()
         row.add_prefix(slot)
 
         suffix = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
@@ -510,7 +489,7 @@ class FindReleaseDialog(Adw.Dialog):
         row.connect('activated', self._on_row_activated, cand)
         self._rows[id(row)] = (row, cand)
         if cand.release_id:
-            self._queue_thumbnail(cand.release_id, frame)
+            self._thumbs.queue(cand.release_id, frame)
         return row
 
     def _set_row_badge(self, row: Adw.ActionRow, cand: ReleaseCandidate) -> None:
@@ -526,81 +505,6 @@ class FindReleaseDialog(Adw.Dialog):
         row.update_property(
             [Gtk.AccessibleProperty.DESCRIPTION], [f'{text}. {tip}' if text else '']
         )
-
-    # —— Thumbnails ——
-
-    def _queue_thumbnail(self, release_id: str, frame: Gtk.Box) -> None:
-        with _THUMB_LOCK:
-            cached = _THUMB_CACHE.get(release_id, ...)
-        if cached is not ...:
-            if cached:
-                self._set_thumbnail(frame, cached)
-            return
-        self._thumb_queue.append((release_id, frame))
-        if self._thumb_thread is None or not self._thumb_thread.is_alive():
-            self._thumb_thread = threading.Thread(
-                target=self._thumb_worker, daemon=True, name='ready2rip-release-thumbs'
-            )
-            self._thumb_thread.start()
-
-    def _thumb_worker(self) -> None:
-        from ready2rip.artwork.fetch import CAA_RELEASE, ArtworkFetcher
-
-        fetcher = ArtworkFetcher()
-        fetcher.timeout = 10
-        while not self._closed:
-            try:
-                release_id, frame = self._thumb_queue.popleft()
-            except IndexError:
-                return
-            with _THUMB_LOCK:
-                known = release_id in _THUMB_CACHE
-                data = _THUMB_CACHE.get(release_id)
-            if not known:
-                url = (
-                    CAA_RELEASE.format(mbid=release_id) + '/front-250'
-                )  # CAA sizes: 250, 500, 1200
-                image = fetcher._download_image(url, source='coverartarchive')
-                data = image.data if image is not None else None
-                with _THUMB_LOCK:
-                    _THUMB_CACHE[release_id] = data
-            if data:
-                GLib.idle_add(self._set_thumbnail_idle, frame, data)
-
-    def _set_thumbnail_idle(self, frame: Gtk.Box, data: bytes) -> bool:
-        if not self._closed:
-            self._set_thumbnail(frame, data)
-        return GLib.SOURCE_REMOVE
-
-    @staticmethod
-    def _set_thumbnail(frame: Gtk.Box, data: bytes) -> None:
-        from ready2rip.artwork.fetch import (
-            ArtworkImage,
-            cover_texture_from_artwork,
-            logical_size_from_texture,
-            logical_size_paintable,
-            widget_scale_factor,
-        )
-
-        image = ArtworkImage(data, 'image/jpeg', 0, 0, 'coverartarchive')
-        scale = widget_scale_factor(frame)
-        texture = cover_texture_from_artwork(image, edge=THUMB_SIZE * scale)
-        if texture is None:
-            return
-        width, height = logical_size_from_texture(texture, scale)
-        frame.set_size_request(width, height)
-        picture = Gtk.Picture(
-            content_fit=Gtk.ContentFit.FILL,
-            can_shrink=True,
-            hexpand=True,
-            vexpand=True,
-        )
-        picture.set_paintable(logical_size_paintable(texture, width, height))
-        picture.update_property([Gtk.AccessibleProperty.LABEL], ['Cover'])
-        child = frame.get_first_child()
-        if child is not None:
-            frame.remove(child)
-        frame.append(picture)
 
     # —— Choosing ——
 
@@ -663,7 +567,7 @@ class FindReleaseDialog(Adw.Dialog):
         row._ready2rip_spinner.set_visible(False)  # type: ignore[attr-defined]
         self._set_row_badge(row, cand)
         self._set_rows_sensitive(True)
-        self._toast(f'Could not load release: {message}')
+        self._toast(_('Could not load release: {message}').format(message=message))
         return GLib.SOURCE_REMOVE
 
     def _finish_idle(self, album: AlbumMetadata, cand: ReleaseCandidate) -> bool:
@@ -685,7 +589,7 @@ class FindReleaseDialog(Adw.Dialog):
 
     def _on_closed(self, *_args) -> None:
         self._closed = True
-        self._thumb_queue.clear()
+        self._thumbs.close()
         if self._client is not None:
             self._client.cancel()
         if self._net_handler:

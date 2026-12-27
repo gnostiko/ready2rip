@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Header bar: Rip/Cancel button state and layout (no display needed)."""
+"""Header bar: Rip/Stop button state and layout (no display needed)."""
 
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ from ready2rip.ui.header_state import rip_button_state
 UI = Path(__file__).resolve().parents[1] / 'src' / 'ready2rip' / 'window.ui'
 
 
-def test_ripping_turns_into_destructive_cancel() -> None:
+def test_ripping_turns_into_destructive_stop() -> None:
     state = rip_button_state(ripping=True, has_disc=True, selected_tracks=3)
-    assert (state.page, state.sensitive, state.destructive) == ('cancel', True, True)
-    assert state.tooltip == ''  # the button already says Cancel
+    assert (state.page, state.sensitive, state.destructive) == ('stop', True, True)
+    assert state.tooltip == ''  # the button already says Stop
 
 
 @pytest.mark.parametrize(
@@ -74,12 +74,24 @@ def test_primary_menu_has_find_release_and_eject() -> None:
         for i in range(section.get_n_items())
     ]
     assert items == ['win.find-release', 'win.eject']
+    labels = []
+    for index in range(menu.get_n_items()):
+        section = menu.get_item_link(index, 'section')
+        if section is None:
+            continue
+        for item in range(section.get_n_items()):
+            label = section.get_item_attribute_value(item, 'label', None)
+            if label is not None:
+                labels.append(label.get_string())
+    assert not any('Quit' in label for label in labels)
 
 
 def test_shortcuts_list_find_release_and_eject() -> None:
     text = (UI.parent / 'shortcuts.py').read_text(encoding='utf-8')
-    assert "('Find Release', '<primary>f')" in text
-    assert "('Eject Disc', '<primary>e')" in text
+    assert "N_('Find Release'), '<primary>f'" in text
+    assert "N_('Eject Disc'), '<primary>e'" in text
+    assert "N_('Select All Tracks'), '<primary>a'" in text
+    assert "N_('Deselect All Tracks'), '<shift><primary>a'" in text
 
 
 def test_find_release_is_header_icon_not_album_suffix() -> None:

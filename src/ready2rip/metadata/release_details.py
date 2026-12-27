@@ -10,24 +10,31 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ready2rip.i18n import N_
 from ready2rip.metadata.models import AlbumMetadata
 
 MB_SITE = 'https://musicbrainz.org'
 
 # MusicBrainz release statuses (https://musicbrainz.org/doc/Release#Status).
 RELEASE_STATUSES: tuple[str, ...] = (
-    'Official',
-    'Promotion',
-    'Bootleg',
-    'Pseudo-Release',
-    'Withdrawn',
-    'Cancelled',
+    N_('Official'),
+    N_('Promotion'),
+    N_('Bootleg'),
+    N_('Pseudo-Release'),
+    N_('Withdrawn'),
+    N_('Cancelled'),
 )
 
 # Release-group primary types (https://musicbrainz.org/doc/Release_Group/Type).
-RELEASE_TYPES: tuple[str, ...] = ('Album', 'Single', 'EP', 'Broadcast', 'Other')
+RELEASE_TYPES: tuple[str, ...] = (
+    N_('Album'),
+    N_('Single'),
+    N_('EP'),
+    N_('Broadcast'),
+    N_('Other'),
+)
 
-NOT_SET = 'Not Set'
+NOT_SET = N_('Not Set')
 
 
 @dataclass(frozen=True)
@@ -39,18 +46,20 @@ class TextField:
 
 
 TEXT_FIELDS_TOP: tuple[TextField, ...] = (
-    TextField('style', 'Style'),
-    TextField('label', 'Label'),
-    TextField('catalog_number', 'Catalog Number'),
-    TextField('barcode', 'Barcode'),
-    TextField('country', 'Release Country'),
-    TextField('original_date', 'Original Date'),
-    TextField('media', 'Media'),
+    TextField('style', N_('Style')),
+    TextField('label', N_('Label')),
+    TextField('catalog_number', N_('Catalog Number')),
+    TextField('barcode', N_('Barcode')),
+    TextField('country', N_('Release Country')),
+    TextField('original_date', N_('Original Date')),
+    TextField('media', N_('Media')),
 )
 
-TEXT_FIELDS_EDITION: tuple[TextField, ...] = (TextField('disambiguation', 'Edition'),)
+TEXT_FIELDS_EDITION: tuple[TextField, ...] = (TextField('disambiguation', N_('Edition')),)
 
-TEXT_FIELDS_ARTIST: tuple[TextField, ...] = (TextField('artist_sort', 'Album Artist Sort Name'),)
+TEXT_FIELDS_ARTIST: tuple[TextField, ...] = (
+    TextField('artist_sort', N_('Album Artist Sort Name')),
+)
 
 # Release-level fields only. Per-track credits (producer, engineer, mixer,
 # ensemble, orchestra, conductor, performers …) are edited per track and are
@@ -131,9 +140,9 @@ REASON_TYPE = 'type'  # MusicBrainz release-group secondary type Compilation
 REASON_ARTISTS = 'artists'  # tracks by different artists than the album artist
 REASON_MANUAL = 'manual'  # the user switched it on
 _REASON_TEXT = {
-    REASON_VARIOUS: 'Always on for Various Artists',
-    REASON_TYPE: 'Detected: MusicBrainz compilation',
-    REASON_ARTISTS: 'Detected: tracks by different artists',
+    REASON_VARIOUS: N_('Always on for Various Artists'),
+    REASON_TYPE: N_('Detected: MusicBrainz compilation'),
+    REASON_ARTISTS: N_('Detected: tracks by different artists'),
 }
 
 
@@ -158,8 +167,7 @@ def tracks_by_different_artists(album: AlbumMetadata | None) -> bool:
 
     A track agrees with the album artist when its credited names are the
     album's names or a subset (one member of "A; B") or a superset (a guest on
-    the album artist's track). Picard itself decides from the Various Artists
-    id and the release-group type; this extra check catches compilations that
+    the album artist's track). This extra check catches compilations that
     MusicBrainz has credited to a single artist. It needs three tracks with an
     artist, and at least half of them (and two distinct artists) disagreeing.
     """
@@ -217,7 +225,7 @@ def compilation_note(album: AlbumMetadata | None) -> str:
 def release_tag_values(album: AlbumMetadata) -> dict[str, str]:
     """Attribute → tag value for the release-level tags (empty = remove).
 
-    Status and type are written lowercase, as Picard does ("official", "album").
+    Status and type are written lowercase ("official", "album").
     """
     rid = (album.musicbrainz_release_id or '').strip()
     gid = (album.musicbrainz_release_group_id or '').strip()

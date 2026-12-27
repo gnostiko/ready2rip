@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from ready2rip.i18n import _
 from ready2rip.rip._engine_shared import (
     VERIFIED_LOSSLESS_FORMATS,
     AlbumMetadata,
@@ -23,6 +24,7 @@ from ready2rip.rip._engine_shared import (
     as_completed,
     audio_dir_for_format,
     build_output_paths,
+    claim_output_path,
     encode_format_list,
     encoder_tag_for_format,
     flac_encode_argv,
@@ -67,6 +69,11 @@ class EncodeMixin:
         filename: str | None = None,
     ) -> list[EncodeDest]:
         """Resolve album folder + output path(s) for primary (+ optional also)."""
+        memo_key = (int(track_number), filename or '')
+        memo = getattr(self, '_dest_memo', None)
+        if isinstance(memo, dict) and memo_key in memo:
+            return memo[memo_key]
+        claimed = getattr(self, '_claimed_outputs', None)
         formats = encode_format_list(
             job.encode_format,
             also_encode=job.also_encode,
@@ -149,6 +156,8 @@ class EncodeMixin:
                 out_path = audio_dir / out_name
             else:
                 out_path = audio_dir / templated.name
+            if isinstance(claimed, set):
+                out_path = claim_output_path(out_path, claimed)
             dests.append(
                 EncodeDest(
                     format=enc_fmt,
@@ -159,10 +168,15 @@ class EncodeMixin:
                     primary=i == 0,
                 )
             )
-        return apply_existing_files_policy(dests, job.existing_files)
+        dests = apply_existing_files_policy(dests, job.existing_files)
+        if isinstance(memo, dict):
+            memo[memo_key] = dests
+        return dests
 
     def planned_audio_paths(self, job: RipJob) -> list[Path]:
         """Templated audio destinations (overwrite paths) for conflict checks."""
+        self._claimed_outputs = set()
+        self._dest_memo = {}
         probe = replace(job, existing_files='overwrite')
         paths: list[Path] = []
         seen: set[Path] = set()
@@ -281,7 +295,11 @@ class EncodeMixin:
         try:
             # Parallel primary + also-encode (read-only wav_path; tag serially after).
             if len(compressed) > 1:
-                label = f'Encoding track {track_number}…' if track_number > 0 else 'Encoding…'
+                label = (
+                    _('Encoding track {n}…').format(n=track_number)
+                    if track_number > 0
+                    else _('Encoding…')
+                )
 
                 def _enc_tick() -> None:
                     if on_activity is not None:
@@ -300,7 +318,7 @@ class EncodeMixin:
                                         pending.cancel()
                                     raise RuntimeError('Rip cancelled')
                                 dest = fut.result()
-                                i, _ = futs[fut]
+                                i, _dest = futs[fut]
                                 if on_progress is not None:
                                     on_progress(i, dest.format, dest.out_path)
                         except Exception:
@@ -311,17 +329,23 @@ class EncodeMixin:
                 for dest in compressed:
                     if on_progress is not None:
                         on_progress(0, dest.format, dest.out_path)
+                    # Translators: {n} is the track number; {format} is the codec.
                     label = (
-                        f'Encoding track {track_number} to {dest.format.upper()}…'
+                        _('Encoding track {n} to {format}…').format(
+                            n=track_number, format=dest.format.upper()
+                        )
                         if track_number > 0
-                        else f'Encoding to {dest.format.upper()}…'
+                        else _('Encoding to {format}…').format(format=dest.format.upper())
                     )
 
-                    def _enc_tick(*, _label=label) -> None:
-                        if on_activity is not None:
-                            on_activity(_label)
+                    def _activity_tick(tick_label: str) -> Callable[[], None]:
+                        def _enc_tick_one() -> None:
+                            if on_activity is not None:
+                                on_activity(tick_label)
 
-                    with ProgressPulse(_enc_tick):
+                        return _enc_tick_one
+
+                    with ProgressPulse(_activity_tick(label)):
                         _run_encode(dest)
 
             for i, dest in enumerate(ordered):

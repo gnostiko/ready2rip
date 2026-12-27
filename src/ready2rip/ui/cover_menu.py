@@ -5,14 +5,16 @@ from __future__ import annotations
 
 from gi.repository import Gio
 
+from ready2rip.i18n import N_, _
+
 # Header capitalization for menu items (HIG Writing Style); "…" marks items
 # that need more input before they act.
 COVER_MENU_ITEMS: tuple[tuple[tuple[str, str], ...], ...] = (
     (
-        ('_Search Online…', 'win.cover-search'),
-        ('_Choose File…', 'win.cover-choose'),
+        (N_('_Search Online…'), 'win.cover-search'),
+        (N_('_Choose File…'), 'win.cover-choose'),
     ),
-    (('_Remove Cover', 'win.cover-remove'),),
+    ((N_('_Remove Cover'), 'win.cover-remove'),),
 )
 
 
@@ -21,6 +23,6 @@ def cover_menu_model() -> Gio.Menu:
     for items in COVER_MENU_ITEMS:
         section = Gio.Menu()
         for label, action in items:
-            section.append(label, action)
+            section.append(_(label), action)
         menu.append_section(None, section)
     return menu

@@ -14,9 +14,11 @@ from ready2rip.accuraterip import (
     AccurateRipResult,
     AccurateRipVerifier,
 )
+from ready2rip.disc.drive_status import locked_tray
 from ready2rip.disc.htoa import (
     detect_htoa,
 )
+from ready2rip.i18n import _
 from ready2rip.replaygain import (
     REPLAYGAIN_AUDIO_SUFFIXES,
     ReplayGainTracker,
@@ -55,7 +57,7 @@ from ready2rip.rip.engine_types import (
     _PendingEncode,
 )
 from ready2rip.rip.engine_verify import VerifyMixin
-from ready2rip.rip.job_extract import sync_job_extract_flags
+from ready2rip.rip.job_extract import adaptive_secure_ready, sync_job_extract_flags
 from ready2rip.rip.outcome import (
     evaluate_archival,
     format_done_message,
@@ -99,6 +101,8 @@ class RipEngine(
         self._procs: set[subprocess.Popen] = set()
         self._encode_pending: _PendingEncode | None = None
         self._tags = TagWriter()
+        self._claimed_outputs: set[Path] = set()
+        self._dest_memo: dict[tuple[int, str], list] = {}
 
     def cancel(self) -> None:
         self._cancelled = True
@@ -113,15 +117,17 @@ class RipEngine(
 
     def run(self, job: RipJob, on_progress: ProgressCallback | None = None) -> RipResult:
         self._cancelled = False
+        self._claimed_outputs = set()
+        self._dest_memo = {}
         sync_job_extract_flags(job)
         tracks = sorted(n for n in job.track_numbers if n > 0)
         if not tracks and not job.rip_htoa and not job.copy_image:
-            return RipResult(success=False, error='No tracks selected')
+            return RipResult(success=False, error=_('No tracks selected'))
 
         if find_cdparanoia() is None:
             return RipResult(
                 success=False,
-                error='cd-paranoia not found (install libcdio-paranoia)',
+                error=_('cd-paranoia not found (install libcdio-paranoia)'),
             )
 
         try:
@@ -152,49 +158,52 @@ class RipEngine(
         job.encode_format = fmt
         job.output_directory = base
 
-        # Probe lead-in/out on the worker thread (not the GTK main loop).
-        self._probe_job_overread(job, on_progress)
+        # Lock before any drive read. Unlock in finally so Auto-Eject, which
+        # runs only after this method returns, sees an unlocked tray.
+        with locked_tray(job.device):
+            # Probe lead-in/out on the worker thread (not the GTK main loop).
+            self._probe_job_overread(job, on_progress)
 
-        layout_notes = self._detect_disc_layout(job, on_progress)
+            layout_notes = self._detect_disc_layout(job, on_progress)
 
-        if job.copy_image:
-            return self._run_copy_image(job, base, fmt, on_progress, layout_notes=layout_notes)
+            if job.copy_image:
+                return self._run_copy_image(job, base, fmt, on_progress, layout_notes=layout_notes)
 
-        ctx_or_err = self._stage_setup_destinations(
-            job, tracks, layout_notes=layout_notes, on_progress=on_progress
-        )
-        if isinstance(ctx_or_err, RipResult):
-            return ctx_or_err
-        ctx = ctx_or_err
+            ctx_or_err = self._stage_setup_destinations(
+                job, tracks, layout_notes=layout_notes, on_progress=on_progress
+            )
+            if isinstance(ctx_or_err, RipResult):
+                return ctx_or_err
+            ctx = ctx_or_err
 
-        try:
-            with rip_scratch_dir(job.output_directory) as tmp_path:
-                ctx.tmp_path = tmp_path
-                self._stage_htoa(ctx)
-                self._stage_tracks(ctx)
-                if self._cancelled:
-                    ctx.close_rg_tracker()
+            try:
+                with rip_scratch_dir(job.output_directory) as tmp_path:
+                    ctx.tmp_path = tmp_path
+                    self._stage_htoa(ctx)
+                    self._stage_tracks(ctx)
+                    if self._cancelled:
+                        ctx.close_rg_tracker()
+                        return ctx.cancelled()
+                    self._stage_data_tracks(ctx)
+                    self._stage_replaygain(ctx)
+                    self._stage_cue(ctx)
+            except Exception as exc:
+                # Cancel kills cd-paranoia / aborts reads mid-flight, so whatever
+                # raised is the cancel itself — report it as one, not as a failure.
+                was_cancelled = self._cancelled
+                ctx.close_rg_tracker()
+                if was_cancelled:
+                    log.info('Rip cancelled (%s)', exc)
                     return ctx.cancelled()
-                self._stage_data_tracks(ctx)
-                self._stage_replaygain(ctx)
-                self._stage_cue(ctx)
-        except Exception as exc:
-            # Cancel kills cd-paranoia / aborts reads mid-flight, so whatever
-            # raised is the cancel itself — report it as one, not as a failure.
-            was_cancelled = self._cancelled
-            ctx.close_rg_tracker()
-            if was_cancelled:
-                log.info('Rip cancelled (%s)', exc)
+                log.exception('Rip failed')
+                return ctx.failed(exc)
+
+            if self._cancelled:
+                ctx.close_rg_tracker()
                 return ctx.cancelled()
-            log.exception('Rip failed')
-            return ctx.failed(exc)
 
-        if self._cancelled:
             ctx.close_rg_tracker()
-            return ctx.cancelled()
-
-        ctx.close_rg_tracker()
-        return self._stage_finish(ctx, on_progress=on_progress)
+            return self._stage_finish(ctx, on_progress=on_progress)
 
     def _stage_setup_destinations(
         self,
@@ -220,7 +229,7 @@ class RipEngine(
         except OSError as exc:
             return RipResult(
                 success=False,
-                error=f'Cannot create output folder(s): {exc}',
+                error=_('Cannot create output folder(s): {error}').format(error=exc),
             )
         meta_dir0 = dests0[0].meta_dir
         primary_audio_dir = dests0[0].album_dir
@@ -261,21 +270,18 @@ class RipEngine(
             index: float = 0.0,
             sub: float = 0.0,
             message: str = '',
-            total_units: float | None = None,
             nudge: bool = False,
             verify_result: AccurateRipResult | None = None,
         ) -> None:
             """Map within-unit *sub* into whole-rip fill; keep status live.
 
-            *total_units* is accepted for call-site compatibility; weights from
-            sector counts drive the fraction. *nudge* heartbeats ease the fill
-            toward the current unit end during blocking CRC / verify / encode.
-            *verify_result* paints the Verify column for that track (never nudged).
+            *nudge* heartbeats ease the fill toward the current unit end during
+            blocking CRC / verify / encode. *verify_result* paints the Verify
+            column for that track (never nudged).
             """
             nonlocal last_overall, last_emit_at, last_emit_message, last_emit_fraction
             if on_progress is None:
                 return
-            _ = total_units  # call sites still pass this; weights are authoritative
             sub_c = 1.0 if state == RipState.DONE else max(0.0, min(1.0, sub))
             measured = overall_fraction(index, sub_c, unit_weights)
             ceiling = unit_end_fraction(index, unit_weights)
@@ -315,7 +321,7 @@ class RipEngine(
             RipState.PREPARING,
             index=0.0,
             sub=0.0,
-            message='Preparing album folder and artwork…',
+            message=_('Preparing album folder and artwork…'),
         )
 
         embed_art, _folder_art, cover_path, art_notes = _prepare_artwork(job, meta_dir0)
@@ -355,6 +361,15 @@ class RipEngine(
         if ar_verifier is not None:
             ar_verifier.set_total_tracks(disc_track_count)
 
+        disc_in_database = bool(ar_verifier is not None and ar_verifier.disc_in_database)
+        adaptive_active = adaptive_secure_ready(job, disc_in_database=disc_in_database)
+        if (
+            bool(getattr(job, 'adaptive_secure', False))
+            and not adaptive_active
+            and not job.copy_image
+        ):
+            notes.append('Fast First Pass skipped; using Secure test & copy')
+
         defeat_cache = bool(job.defeat_audio_cache)
         if defeat_cache and job.test_and_copy and not job.burst_mode:
             notes.append('Cache defeat enabled between test and copy')
@@ -379,6 +394,7 @@ class RipEngine(
             defeat_cache=defeat_cache,
             expected_sizes=expected_sizes,
             ar_verifier=ar_verifier,
+            adaptive_secure_active=adaptive_active,
             disc_track_count=disc_track_count,
             total_units=total_units,
             htoa_info=htoa_info,
@@ -393,14 +409,12 @@ class RipEngine(
         assert ctx.tmp_path is not None
         report = ctx.report
         unit_index = ctx.unit_index
-        total_units = ctx.total_units
         report(
             0,
             RipState.RIPPING,
             index=unit_index,
             sub=0.0,
             message=htoa_info.message,
-            total_units=total_units,
         )
         htoa_ok, htoa_path, htoa_paths, htoa_notes = self._rip_htoa_unit(
             ctx,
@@ -411,7 +425,6 @@ class RipEngine(
                 index=unit_index,
                 sub=sub,
                 message=msg,
-                total_units=total_units,
             ),
         )
         ctx.notes.extend(htoa_notes)
@@ -464,7 +477,6 @@ class RipEngine(
                 index=data_index,
                 sub=sub,
                 message=msg,
-                total_units=ctx.total_units,
             ),
         )
         ctx.data_output_pairs = data_output_pairs
@@ -475,14 +487,13 @@ class RipEngine(
         job = ctx.job
         if not job.apply_replaygain or not ctx.outputs or self._cancelled:
             return
-        loud_msg = 'Analyzing ReplayGain (album + tags)…'
+        loud_msg = _('Analyzing ReplayGain (album + tags)…')
         ctx.report(
             ctx.tracks[-1] if ctx.tracks else 0,
             RipState.REPLAYGAIN,
             index=ctx.total_units - 1,
             sub=1.0,
             message=loud_msg,
-            total_units=ctx.total_units,
         )
         audio_for_rg = [p for p in ctx.outputs if p.suffix.lower() in REPLAYGAIN_AUDIO_SUFFIXES]
 
@@ -493,7 +504,6 @@ class RipEngine(
                 index=ctx.total_units - 1,
                 sub=1.0,
                 message=_msg,
-                total_units=ctx.total_units,
                 nudge=True,
             )
 
@@ -597,7 +607,7 @@ class RipEngine(
             outcome_summary=tiers.summary,
         )
         if result.log_path is not None:
-            done_msg = f'{done_msg} · log saved'
+            done_msg = _('{message} · log saved').format(message=done_msg)
             ctx.notes.append(f'Rip log: {result.log_path}')
 
         if on_progress is not None:

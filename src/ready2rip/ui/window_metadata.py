@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ready2rip.i18n import _, ngettext
+from ready2rip.startup_gate import GateState
 from ready2rip.ui._window_shared import (
     LYRICS_KIND_LABELS,
     Adw,
@@ -78,7 +80,7 @@ class MetadataActionsMixin:
             return
         settings = self.store.get()
         if not settings.use_musicbrainz:
-            self._toast('Turn on MusicBrainz in Preferences › Metadata')
+            self._toast(_('Turn on MusicBrainz in Preferences › Metadata'))
             return
         query = prefill_text(self._album)
         if not query and candidates:
@@ -112,8 +114,113 @@ class MetadataActionsMixin:
             return
         self._apply_release_with_undo(album)
 
+    def _multidisc_insert_hint(self) -> str:
+        pending = getattr(self, '_multidisc_continue', None)
+        if not pending:
+            return ''
+        title = pending.get('title') or _('this album')
+        nxt = int(pending.get('next_position') or 0)
+        count = int(pending.get('medium_count') or 0)
+        if nxt < 1 or count < 2:
+            return ''
+        # Translators: {disc} and {count} are disc numbers; {title} is the album title.
+        return _('Insert disc {disc} of {count} for “{title}”.').format(
+            disc=nxt, count=count, title=title
+        )
+
+    def _start_multidisc_continue(self) -> bool:
+        """Load the next disc of the release just ripped. False if not continuing."""
+        pending = getattr(self, '_multidisc_continue', None)
+        if not pending or self._disc is None or self._ids is None or self._ripping:
+            return False
+        release_id = str(pending.get('release_id') or '')
+        next_position = int(pending.get('next_position') or 0)
+        if not release_id or next_position < 1:
+            self._multidisc_continue = None
+            return False
+        if self._looking_up:
+            return True
+
+        self._lookup_generation += 1
+        generation = self._lookup_generation
+        self._looking_up = True
+        self._set_lookup_controls_sensitive(False)
+        self._show_lookup_toast(
+            # Translators: {disc} and {count} are disc numbers.
+            _('Loading disc {disc} of {count}…').format(
+                disc=next_position,
+                count=int(pending.get('medium_count') or next_position),
+            )
+        )
+        ids = self._ids
+        n = self._disc.track_count
+        disc = self._disc
+        client = ReleaseSearchClient(rich_credits=True)
+        self._lookup_client = client
+
+        def work():
+            album = None
+            error = None
+            try:
+                album = client.load_release(
+                    release_id,
+                    discid=ids.musicbrainz_discid or '',
+                    disc_track_count=n,
+                    disc_position=next_position,
+                )
+            except LookupCancelled:
+                raise BackgroundDoneSkipped from None
+            except SearchError as exc:
+                error = str(exc)
+            except Exception as exc:
+                log.exception('Continuing the multi-disc release failed')
+                error = str(exc)
+            return album, error
+
+        def on_done(result) -> None:
+            album, error = result
+            if generation != self._lookup_generation or self._disc is not disc:
+                return
+            self._looking_up = False
+            self._lookup_client = None
+            self._dismiss_lookup_toast()
+            self._set_lookup_controls_sensitive(self._disc is not None and not self._ripping)
+            if (
+                album is not None
+                and not error
+                and int(album.medium_position or 0) == next_position
+                and len(album.tracks) == n
+            ):
+                self._multidisc_continue = None
+                self._apply_album(album, announce=False)
+                # Translators: {album} is the release title; {disc} and {count} are disc numbers.
+                self._toast(
+                    _('{album} · Disc {disc} of {count}').format(
+                        album=album.display_label,
+                        disc=next_position,
+                        count=album.medium_count,
+                    )
+                )
+                self._start_disc_meta_enrich(force_ui=False)
+                return
+            # Different disc: drop the continuation and look this CD up normally.
+            self._multidisc_continue = None
+            if self.store.get().auto_lookup_metadata:
+                self._start_metadata_lookup()
+            else:
+                self._start_disc_meta_enrich(force_ui=True)
+
+        run_in_background(
+            work,
+            on_done,
+            name='ready2rip-multidisc-continue',
+            is_current=lambda: generation == self._lookup_generation,
+            owner=self,
+        )
+        return True
+
     def _start_metadata_lookup(self) -> None:
-        """Automatic lookup when a disc is loaded (as in v0.5.7).
+        """Automatic lookup when a disc is loaded.
 
         One result is applied straight away; several open the Choose Release
         pop-up; none falls back to CD-TEXT. Results are the strongest tier
@@ -121,7 +228,7 @@ class MetadataActionsMixin:
         """
         if self._ripping or self._disc is None or self._ids is None or self._looking_up:
             return
-        if self._setup_dialog_open:
+        if self.startup_gate.state in (GateState.LOADING_OFFSETS, GateState.SETUP_OPEN):
             self._pending_auto_lookup = True
             return
 
@@ -133,7 +240,7 @@ class MetadataActionsMixin:
         generation = self._lookup_generation
         self._looking_up = True
         self._set_lookup_controls_sensitive(False)
-        self._show_lookup_toast('Looking up this disc on MusicBrainz…')
+        self._show_lookup_toast(_('Looking up this disc on MusicBrainz…'))
 
         ids = self._ids
         n = self._disc.track_count
@@ -171,6 +278,7 @@ class MetadataActionsMixin:
             on_done,
             name='ready2rip-disc-lookup',
             is_current=lambda: generation == self._lookup_generation,
+            owner=self,
         )
 
     @staticmethod
@@ -203,11 +311,17 @@ class MetadataActionsMixin:
         self._dismiss_lookup_toast()
         self._set_lookup_controls_sensitive(self._disc is not None and not self._ripping)
 
+        if self.startup_gate.state is GateState.SETUP_OPEN:
+            # Do not present Choose Release over Drive Setup. Look up again
+            # after the setup dialog closes.
+            self._pending_auto_lookup = True
+            return
+
         if error:
             if offline:
-                self._toast('Offline · MusicBrainz lookup skipped', timeout=5)
+                self._toast(_('Offline · MusicBrainz lookup skipped'), timeout=5)
             else:
-                self._toast(f'Lookup failed: {error}', timeout=6)
+                self._toast(_('Lookup failed: {error}').format(error=error), timeout=6)
             self._start_disc_meta_enrich(force_ui=True)
             return
 
@@ -228,6 +342,15 @@ class MetadataActionsMixin:
             self._show_picker(pool)
         else:
             self._start_disc_meta_enrich(force_ui=True)
+
+    def _resume_pending_auto_lookup(self) -> None:
+        """Start a lookup that waited for offset fetch or Drive Setup."""
+        if not getattr(self, '_pending_auto_lookup', False):
+            return
+        if self.startup_gate.state in (GateState.LOADING_OFFSETS, GateState.SETUP_OPEN):
+            return
+        self._pending_auto_lookup = False
+        self._start_metadata_lookup()
 
     def _show_picker(self, candidates: list[ReleaseCandidate]) -> None:
         """Several matches: the Choose Release pop-up (v0.5.7 behavior)."""
@@ -250,7 +373,14 @@ class MetadataActionsMixin:
             else:
                 if self._album is None or self._album.source in ('', 'manual'):
                     self._start_disc_meta_enrich(force_ui=True)
-                self._toast(f'{len(candidates)} matches · none selected')
+                n = len(candidates)
+                self._toast(
+                    ngettext(
+                        '{n} match · none selected',
+                        '{n} matches · none selected',
+                        n,
+                    ).format(n=n)
+                )
 
         dialog.connect('closed', on_closed)
         dialog.present(self)
@@ -273,7 +403,7 @@ class MetadataActionsMixin:
         generation = self._lookup_generation
         self._looking_up = True
         self._set_lookup_controls_sensitive(False)
-        self._show_lookup_toast('Loading release…')
+        self._show_lookup_toast(_('Loading release…'))
         ids = self._ids
         n = self._disc.track_count
         client = ReleaseSearchClient(rich_credits=True)
@@ -300,7 +430,10 @@ class MetadataActionsMixin:
             self._dismiss_lookup_toast()
             self._set_lookup_controls_sensitive(self._disc is not None and not self._ripping)
             if album is None:
-                self._toast(f'Lookup failed: {error or "release not found"}', timeout=6)
+                self._toast(
+                    _('Lookup failed: {error}').format(error=error or _('release not found')),
+                    timeout=6,
+                )
                 self._start_disc_meta_enrich(force_ui=True)
             else:
                 self._apply_picked_album(album)
@@ -310,6 +443,7 @@ class MetadataActionsMixin:
             on_done,
             name='ready2rip-load-release',
             is_current=lambda: generation == self._lookup_generation,
+            owner=self,
         )
 
     def _apply_picked_album(self, album: AlbumMetadata) -> None:
@@ -317,12 +451,14 @@ class MetadataActionsMixin:
         self._apply_album(album, announce=False)
         n = len(album.tracks) if album.tracks else 0
         if disc_tracks > 0 and n and n != disc_tracks:
+            # Translators: {title} is the release; {n} and {disc} are track counts.
             self._toast(
-                f'Using MusicBrainz: {album.title} '
-                f'({n} tracks on this medium; disc has {disc_tracks})'
+                _('Using MusicBrainz: {title} ({n} tracks on this medium; disc has {disc})').format(
+                    title=album.title, n=n, disc=disc_tracks
+                )
             )
         else:
-            self._toast(f'Using MusicBrainz: {album.title}')
+            self._toast(_('Using MusicBrainz: {title}').format(title=album.title))
         self._start_disc_meta_enrich(force_ui=False)
 
     def _cancel_metadata_lookup(self) -> None:
@@ -355,12 +491,12 @@ class MetadataActionsMixin:
         """Apply a chosen release and offer Undo in a toast (HIG: Toasts)."""
         snapshot = self._metadata_snapshot()
         self._apply_album(album, announce=False)
-        title = album.title or 'release'
+        title = album.title or _('release')
         # Adw.Toast has no mnemonic / use-underline API (libadwaita 1.x).
         toast = make_toast(
-            f'Applied “{title}”',
+            _('Applied “{title}”').format(title=title),
             timeout=6,
-            button='Undo',
+            button=_('Undo'),
             on_button=lambda: self._restore_metadata_snapshot(snapshot),
             high_priority=True,
         )
@@ -386,7 +522,7 @@ class MetadataActionsMixin:
             self._ensure_album_tracks()
         self._render_album(selected=snapshot.get('selected'))
         self._save_metadata_cache()
-        self._toast('Previous metadata restored')
+        self._toast(_('Previous metadata restored'))
 
     def _start_disc_meta_enrich(
         self,
@@ -439,6 +575,7 @@ class MetadataActionsMixin:
             on_done,
             name='ready2rip-cdmeta',
             is_current=lambda: self._disc is disc,
+            owner=self,
         )
 
     def _apply_album(self, album: AlbumMetadata, *, announce: bool = True) -> None:
@@ -451,7 +588,7 @@ class MetadataActionsMixin:
         self._render_album()
         if announce:
             origin = self._format_metadata_origin(album.source)
-            if origin != 'No metadata':
+            if origin != _('No metadata'):
                 self._toast(origin)
         self._save_metadata_cache()
         if self.store.get().fetch_artwork and self._artwork_source_options().any_enabled:
@@ -493,7 +630,7 @@ class MetadataActionsMixin:
         self._lyrics_generation += 1
         generation = self._lyrics_generation
         disc = self._disc
-        self._toast('Fetching lyrics…')
+        self._toast(_('Fetching lyrics…'))
 
         def checked(track, _changed: bool) -> None:
             number = track.number
@@ -524,6 +661,7 @@ class MetadataActionsMixin:
             on_done,
             name='ready2rip-lyrics',
             is_current=lambda: generation == self._lyrics_generation,
+            owner=self,
         )
 
     def _on_lyrics_finished(
@@ -539,13 +677,13 @@ class MetadataActionsMixin:
             return
         self._refresh_lyrics_indicators()
         if error:
-            self._toast(f'Lyrics fetch failed: {error}')
+            self._toast(_('Lyrics fetch failed: {error}').format(error=error))
             return
         self._save_metadata_cache()
         if count:
-            self._toast(f'Lyrics found for {count} track(s)')
+            self._toast(_('Lyrics found for {count} track(s)').format(count=count))
         else:
-            self._toast('No lyrics found')
+            self._toast(_('No lyrics found'))
 
     def _on_lyrics_track_checked(
         self,
@@ -571,8 +709,9 @@ class MetadataActionsMixin:
             kind = lyrics_kind(track_meta_for(album, number))
             label = LYRICS_KIND_LABELS.get(kind or '', '')
             any_lyrics = any_lyrics or kind is not None
-            button.set_tooltip_text(label or None)
-            button.update_property([Gtk.AccessibleProperty.LABEL], [label])
+            shown = _(label) if label else ''
+            button.set_tooltip_text(shown or None)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [shown])
             if kind is None and button.get_visible():
                 button.popdown()
             button.set_visible(kind is not None)
@@ -599,15 +738,15 @@ class MetadataActionsMixin:
 
         view = lyrics_view(
             track_meta_for(self._album, number),
-            fallback_title=f'Track {number:02d}',
+            fallback_title=_('Track {n}').format(n=f'{number:02d}'),
         )
         button.set_popover(build_lyrics_popover(view, number))
 
     def _choose_local_artwork(self) -> None:
-        dialog = Gtk.FileDialog(title='Choose Album Artwork')
+        dialog = Gtk.FileDialog(title=_('Choose Album Artwork'))
         filters = Gio.ListStore.new(Gtk.FileFilter)
         images = Gtk.FileFilter()
-        images.set_name('Images')
+        images.set_name(_('Images'))
         for mime in (
             'image/jpeg',
             'image/png',
@@ -618,7 +757,7 @@ class MetadataActionsMixin:
             images.add_mime_type(mime)
         filters.append(images)
         all_files = Gtk.FileFilter()
-        all_files.set_name('All files')
+        all_files.set_name(_('All files'))
         all_files.add_pattern('*')
         filters.append(all_files)
         dialog.set_filters(filters)
@@ -633,22 +772,66 @@ class MetadataActionsMixin:
                 return
             path = file.get_path()
             if not path:
-                self._toast('Could not read that file path')
+                self._toast(_('Could not read that file path'))
                 return
-            image = ArtworkFetcher().load_from_file(path)
-            if image is None:
-                self._toast('Could not load that image')
-                return
-            # Cancel any in-flight download so it does not overwrite local art.
-            self._art_generation += 1
-            self._artwork = image
-            self._prepare_embed_artwork()
-            self._show_artwork(image, announce=True)
-            album = self._ensure_album_tracks()
-            album.cover_url = path
-            self._schedule_cache_save()
+            self._apply_local_artwork_path(path)
 
         dialog.open(self, None, on_done)
+
+    def _artwork_snapshot(self):
+        """Cover state that Undo can restore."""
+        cover_url = ''
+        if self._album is not None:
+            cover_url = self._album.cover_url or ''
+        return (
+            self._artwork,
+            self._artwork_embed,
+            self._artwork_embed_lossless,
+            cover_url,
+        )
+
+    def _restore_artwork_snapshot(self, snap) -> None:
+        """Put back the cover art, embeds, and cover URL from *snap*."""
+        artwork, embed, embed_lossless, cover_url = snap
+        self._art_generation += 1
+        self._artwork = artwork
+        self._artwork_embed = embed
+        self._artwork_embed_lossless = embed_lossless
+        if self._album is not None:
+            self._album.cover_url = cover_url
+        if artwork is None:
+            self._show_placeholder_cover()
+            self._sync_cover_action_sensitivity()
+        else:
+            self._show_artwork(artwork)
+        self._schedule_cache_save()
+
+    def _toast_artwork_undo(self, title: str, snap) -> None:
+        toast = make_toast(
+            GLib.markup_escape_text(title),
+            timeout=5,
+            button=_('Undo'),
+            on_button=lambda: self._restore_artwork_snapshot(snap),
+        )
+        self.toast_overlay.add_toast(toast)
+
+    def _apply_local_artwork_path(self, path: str) -> bool:
+        """Replace the cover with a local image and offer Undo."""
+        image = ArtworkFetcher().load_from_file(path)
+        if image is None:
+            self._toast(_('Could not load that image'))
+            return False
+        snap = self._artwork_snapshot()
+        # Cancel any in-flight download so it does not overwrite local art.
+        self._art_generation += 1
+        self._artwork = image
+        self._prepare_embed_artwork()
+        self._show_artwork(image)
+        album = self._ensure_album_tracks()
+        album.cover_url = path
+        self._schedule_cache_save()
+        self._toast_artwork_undo(_('Artwork updated'), snap)
+        return True
 
     def _clear_artwork(self) -> None:
         """Clear cover art from the UI."""
@@ -690,6 +873,7 @@ class MetadataActionsMixin:
             on_done,
             name='ready2rip-artwork',
             is_current=lambda: generation == self._art_generation,
+            owner=self,
         )
 
     def _on_artwork_finished(
@@ -702,11 +886,11 @@ class MetadataActionsMixin:
             return
 
         if error:
-            self._toast(f'Artwork failed: {error}')
+            self._toast(_('Artwork failed: {error}').format(error=error))
             return
 
         if image is None:
-            self._toast('No artwork found')
+            self._toast(_('No artwork found'))
             return
 
         self._artwork = image

@@ -12,25 +12,29 @@ gi.require_version('Adw', '1')
 
 from gi.repository import Adw, Gtk
 
+from ready2rip.i18n import C_, N_, _
+
 log = logging.getLogger(__name__)
 
 _GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
-        'General',
+        N_('General'),
         (
-            ('Quit', '<primary>q'),
-            ('Close Window', '<primary>w'),
-            ('Preferences', '<primary>comma'),
-            ('Keyboard Shortcuts', '<primary>question'),
-            ('Main Menu', 'F10'),
+            (N_('Quit'), '<primary>q'),
+            (N_('Close Window'), '<primary>w'),
+            (N_('Preferences'), '<primary>comma'),
+            (N_('Keyboard Shortcuts'), '<primary>question'),
+            (N_('Main Menu'), 'F10'),
         ),
     ),
     (
-        'Disc',
+        N_('Disc'),
         (
-            ('Rip', '<primary>r'),
-            ('Find Release', '<primary>f'),
-            ('Eject Disc', '<primary>e'),
+            (N_('Rip'), '<primary>r'),
+            (N_('Find Release'), '<primary>f'),
+            (N_('Eject Disc'), '<primary>e'),
+            (N_('Select All Tracks'), '<primary>a'),
+            (N_('Deselect All Tracks'), '<shift><primary>a'),
         ),
     ),
 )
@@ -54,8 +58,16 @@ def present_keyboard_shortcuts(parent: Gtk.Window | None) -> None:
 def _adw_shortcuts_dialog() -> Adw.Dialog:
     dialog = Adw.ShortcutsDialog()
     for title, rows in _GROUPS:
-        section = Adw.ShortcutsSection(title=title)
+        section = Adw.ShortcutsSection(title=_(title))
         for name, accel in rows:
-            section.add(Adw.ShortcutsItem.new(name, accel))
+            if name == 'Rip':
+                # Translators: shortcut label for starting a rip.
+                label = C_('shortcut', 'Rip')
+            elif name == 'Quit':
+                # Translators: shortcut label for quitting the application.
+                label = C_('shortcut', 'Quit')
+            else:
+                label = _(name)
+            section.add(Adw.ShortcutsItem.new(label, accel))
         dialog.add(section)
     return dialog

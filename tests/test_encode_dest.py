@@ -29,7 +29,7 @@ def test_encode_format_list_adds_lossy_companion() -> None:
     assert encode_format_list('flac', also_encode=True, also_format='mp3') == ['flac', 'mp3']
     assert encode_format_list('flac', also_encode=True, also_format='opus') == ['flac', 'opus']
     assert encode_format_list('flac', also_encode=True, also_format='aac') == ['flac', 'aac']
-    # Legacy qaac preference migrates to AAC.
+    # A retired also-encode id migrates to AAC.
     assert encode_format_list('flac', also_encode=True, also_format='qaac') == ['flac', 'aac']
 
 

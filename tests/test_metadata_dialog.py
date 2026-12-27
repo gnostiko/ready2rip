@@ -11,9 +11,9 @@ def test_disc_label_only_for_multi_disc() -> None:
     single = AlbumMetadata(medium_position=1, medium_count=1)
     assert disc_label(single) is None
     multi = AlbumMetadata(medium_position=2, medium_count=3)
-    assert disc_label(multi) == 'Disc 2/3'
+    assert disc_label(multi) == 'Disc 2 of 3'
     odd = AlbumMetadata(medium_position=2, medium_count=1)
-    assert disc_label(odd) == 'Disc 2/1'
+    assert disc_label(odd) == 'Disc 2 of 1'
 
 
 def test_subtitle_includes_disc_and_track_mismatch() -> None:
@@ -29,6 +29,6 @@ def test_subtitle_includes_disc_and_track_mismatch() -> None:
     text = subtitle(album, disc_track_count=14)
     assert 'Artist' in text
     assert '2003' in text
-    assert 'Disc 1/2' in text
+    assert 'Disc 1 of 2' in text
     assert '12 tracks (disc has 14)' in text
     assert 'US' in text

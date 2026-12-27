@@ -20,6 +20,16 @@ def sectors_to_mmss(sectors: int) -> str:
     return f'{minutes}:{seconds:02d}'
 
 
+def sectors_to_clock(sectors: int) -> str:
+    """Format a CDDA sector count as ``H:MM:SS`` when it reaches an hour, else ``M:SS``."""
+    total = max(0, round(sectors / 75.0))
+    hours, rem = divmod(total, 3600)
+    minutes, seconds = divmod(rem, 60)
+    if hours:
+        return f'{hours}:{minutes:02d}:{seconds:02d}'
+    return f'{minutes}:{seconds:02d}'
+
+
 @dataclass(frozen=True)
 class TrackInfo:
     """One audio track from the disc TOC."""
@@ -29,6 +39,8 @@ class TrackInfo:
     start_sector: int = 0
     # INDEX 00 length ending at *start_sector* (0 until pregaps are detected).
     pregap_sectors: int = 0
+    # Red Book pre-emphasis flag from the TOC ``pre`` column.
+    pre_emphasis: bool = False
 
     @property
     def duration_label(self) -> str:
@@ -70,6 +82,11 @@ class DiscInfo:
     @property
     def track_count(self) -> int:
         return len(self.tracks)
+
+    @property
+    def runtime_label(self) -> str:
+        """Total audio runtime of every track on the disc."""
+        return sectors_to_clock(sum(track.length_sectors for track in self.tracks))
 
 
 # cdparanoia -Q lines look like:
@@ -186,6 +203,19 @@ def apply_track1_toc_pregap(disc: DiscInfo) -> None:
     disc.tracks[0] = replace(t0, pregap_sectors=pregap)
 
 
+def _track_pre_emphasis(line: str) -> bool:
+    """True when the TOC ``pre`` column is ``yes``.
+
+    Query lines are ``length [msf] begin [msf] copy pre ch``. The copy field
+    may be ``OK``, ``yes``, or ``no``, so pre-emphasis is the token after copy.
+    """
+    stamps = list(re.finditer(r'\[\d+:\d+\.\d+\]', line))
+    if len(stamps) < 2:
+        return False
+    parts = line[stamps[1].end() :].split()
+    return len(parts) >= 2 and parts[1].lower() == 'yes'
+
+
 def _parse_tracks(output: str) -> list[TrackInfo]:
     tracks: list[TrackInfo] = []
     for match in _TRACK_LINE_RE.finditer(output):
@@ -193,12 +223,15 @@ def _parse_tracks(output: str) -> list[TrackInfo]:
         length = int(match.group(2))
         start = int(match.group(6))
         pregap = start if number == 1 else 0
+        line_end = output.find('\n', match.start())
+        line = output[match.start() : line_end if line_end != -1 else None]
         tracks.append(
             TrackInfo(
                 number=number,
                 length_sectors=length,
                 start_sector=start,
                 pregap_sectors=pregap,
+                pre_emphasis=_track_pre_emphasis(line),
             )
         )
     return tracks

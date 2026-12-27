@@ -5,6 +5,18 @@ Import concrete symbols from ``ready2rip.artwork.fetch`` (or ``image_ops`` /
 ``display``) to avoid package-level import cycles with metadata.
 """
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ready2rip.artwork.display import apply_artwork_to_picture, blank_cover_texture
+    from ready2rip.artwork.fetch import ArtworkFetcher
+    from ready2rip.artwork.image_ops import (
+        ArtworkImage,
+        ArtworkSourceOptions,
+        encode_jpeg_baseline,
+        image_size,
+    )
+
 __all__ = [
     'ArtworkFetcher',
     'ArtworkImage',

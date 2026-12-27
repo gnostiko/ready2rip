@@ -11,7 +11,11 @@ from ready2rip.rip.pcm_io import (
     image_track_pcm_from_view,
     open_cdda_wav_mmap,
 )
-from ready2rip.rip.tmpdir import preferred_scratch_parent, rip_scratch_dir
+from ready2rip.rip.tmpdir import (
+    preferred_scratch_parent,
+    rip_scratch_dir,
+    sweep_orphaned_scratch,
+)
 
 
 def _write_cdda_wav(path: Path, nframes: int) -> None:
@@ -30,6 +34,25 @@ def test_preferred_scratch_uses_output(tmp_path: Path) -> None:
     parent = preferred_scratch_parent(out)
     assert parent == out / '.ready2rip-tmp'
     assert parent.is_dir()
+
+
+def test_sweep_orphaned_scratch_removes_stale_dirs(tmp_path: Path, monkeypatch) -> None:
+    out = tmp_path / 'Music'
+    scratch = out / '.ready2rip-tmp'
+    scratch.mkdir(parents=True)
+    orphan = scratch / 'ready2rip-old'
+    orphan.mkdir()
+    (orphan / 'track.wav').write_bytes(b'RIFF')
+    keep = scratch / 'not-a-rip'
+    keep.mkdir()
+    cache = tmp_path / 'cache'
+    monkeypatch.setenv('XDG_CACHE_HOME', str(cache))
+    monkeypatch.setattr('ready2rip.rip.tmpdir.tempfile.gettempdir', lambda: str(tmp_path / 'tmp'))
+    (tmp_path / 'tmp').mkdir()
+
+    assert sweep_orphaned_scratch(out) == 1
+    assert not orphan.exists()
+    assert keep.is_dir()
 
 
 def test_rip_scratch_dir_cleans_up(tmp_path: Path) -> None:

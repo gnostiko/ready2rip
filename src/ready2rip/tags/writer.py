@@ -11,20 +11,22 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ready2rip.artwork.image_ops import image_size
-from ready2rip.config import APPLICATION_NAME, APPLICATION_VERSION
+from ready2rip.config import APPLICATION_VERSION
 from ready2rip.metadata.lyrics import embed_lyrics_text, synced_lyrics_text
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.metadata.release_details import release_tag_values
 from ready2rip.paths import track_isrc, track_meta_for
 from ready2rip.settings_defs import DEFAULT_TAG_DETAIL, normalize_tag_detail
 from ready2rip.tags.artists import (
-    ARTIST_STYLE_FEAT,
+    ARTIST_STYLE_FEAT_TITLE,
     DEFAULT_ARTIST_STYLE,
     artist_style_for_container,
-    format_artists,
+    artist_tag_values,
+    multi_artist_tag_values,
     normalize_artist_style,
     normalize_artists,
     split_artists,
+    title_with_feat,
 )
 from ready2rip.tags.mb_tags import musicbrainz_tags
 from ready2rip.tags.mp4_gapless import write_aac_itunsmpb
@@ -43,8 +45,8 @@ log = logging.getLogger(__name__)
 
 
 def ripper_tag_value() -> str:
-    """Encoded-by string for the optional Ripper tag: ``Ready2Rip <version>``."""
-    return f'{APPLICATION_NAME} {APPLICATION_VERSION}'
+    """Encoded-by string for the optional Ripper tag: ``Ready to Rip <version>``."""
+    return f'Ready to Rip {APPLICATION_VERSION}'
 
 
 @dataclass
@@ -97,7 +99,7 @@ def _scrub_id3_rg_txxx(tags) -> None:
 
 
 def _scrub_mp4_rg_keys(audio) -> None:
-    """Remove iTunes freeform ReplayGain / R128 atoms."""
+    """Remove MP4 freeform ReplayGain / R128 atoms."""
     prefix = '----:com.apple.iTunes:'
     for key in _LEGACY_RG_KEYS:
         atom = f'{prefix}{key}'
@@ -134,7 +136,7 @@ class TagWriter:
 
         When *image* is True, write album-level identity only (no track/ISRC).
         *encoder* is the codec/tool string (ENCODER / TSSE / ©too).
-        *encoded_by* is optional ``Ready2Rip <version>`` (ENCODED-BY / TENC / ©enc).
+        *encoded_by* is optional ``Ready to Rip <version>`` (ENCODED-BY / TENC / ©enc).
         *tag_detail* (``standard`` / ``complete``) and *sort_names* decide which
         rows from ``tags.tag_table`` are written; excluded rows are cleared.
         *m4a_feat_artists* is ignored (Multiple artists applies to all formats).
@@ -491,7 +493,7 @@ class TagWriter:
         audio = MP4(path)
         _write_mp4(audio, values)
         audio.save()
-        # iTunes-style gapless tag for AAC, derived from the file's own edit list.
+        # iTunSMPB gapless tag for AAC, derived from the file's own edit list.
         write_aac_itunsmpb(path)
 
     def _tag_mp3(self, path: Path, values: TagValues) -> None:
@@ -535,22 +537,26 @@ def tag_values(
     detail = normalize_tag_detail(tag_detail)
     album_title = album.title or 'Unknown Album'
     raw_album_artist = normalize_artists(album.artist or 'Unknown Artist')
-    album_artists = _people_tag_values(_artist_names_for_tags(raw_album_artist, style=style))
+    # Semicolon / feat styles are one string; do not re-split that value on ``;``.
+    album_artist_values = artist_tag_values(raw_album_artist, style)
+    album_artists_multi = multi_artist_tag_values(raw_album_artist, style)
     track = None
     if image:
         title = album_title
-        artists = album_artists
+        artists = album_artist_values
+        artists_multi = album_artists_multi
         track_number = 0
         total = None
     else:
         track = track_meta_for(album, track_number)
         title = track.title if track and track.title else f'Track {track_number:02d}'
-        # UI / paths keep "A; B; C"; tags use native multi-value, or a single
-        # "A feat. B & C" artist string when style is feat.
         raw_artist = normalize_artists(
             (track.artist if track and track.artist else None) or album.artist or 'Unknown Artist'
         )
-        artists = _people_tag_values(_artist_names_for_tags(raw_artist, style=style))
+        artists = artist_tag_values(raw_artist, style)
+        artists_multi = multi_artist_tag_values(raw_artist, style)
+        if style == ARTIST_STYLE_FEAT_TITLE:
+            title = title_with_feat(title, raw_artist)
         total = (
             total_tracks
             if total_tracks is not None
@@ -562,8 +568,10 @@ def tag_values(
     values: TagValues = {
         'title': (title,),
         'artist': tuple(artists),
+        'artists': tuple(artists_multi),
         'album': (album_title,),
-        'album_artist': tuple(album_artists),
+        'album_artist': tuple(album_artist_values),
+        'album_artists': tuple(album_artists_multi),
         'track_number': _number(track_number),
         # An unknown track count removes an earlier total, as in every format.
         'track_total': _number(total or 0) if track_number > 0 else (),
@@ -742,16 +750,8 @@ def _people_tag_values(names: list[str] | str | None) -> list[str]:
 
 
 def _artist_names_for_tags(value: str, *, style: str) -> list[str]:
-    """Artist names for tags.
-
-    Semicolon / slash → native multi-value. feat. → one value
-    ``Primary feat. Guest & Other`` (title stays clean).
-    """
-    if normalize_artist_style(style) == ARTIST_STYLE_FEAT:
-        formatted = format_artists(value, ARTIST_STYLE_FEAT)
-        return [formatted] if formatted else ['Unknown Artist']
-    names = split_artists(value)
-    return names or ['Unknown Artist']
+    """Artist values written to ``ARTIST`` / ``ALBUMARTIST`` for *style*."""
+    return list(artist_tag_values(value, style))
 
 
 def _is_compilation(album_meta: AlbumMetadata | None) -> bool:

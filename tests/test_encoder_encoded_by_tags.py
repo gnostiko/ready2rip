@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from ready2rip.config import APPLICATION_NAME, APPLICATION_VERSION
+from ready2rip.config import APPLICATION_VERSION
 from ready2rip.metadata.models import AlbumMetadata
 from ready2rip.rip.encode import encoder_tag_for_format
 from ready2rip.settings_defs import ALSO_ENCODER_IDS, ENCODER_IDS
@@ -17,7 +17,7 @@ from ready2rip.tags.writer import (
 
 
 def test_ripper_tag_value_shape() -> None:
-    assert ripper_tag_value() == f'{APPLICATION_NAME} {APPLICATION_VERSION}'
+    assert ripper_tag_value() == f'Ready to Rip {APPLICATION_VERSION}'
 
 
 def test_encoder_tag_covers_every_encode_format() -> None:
@@ -44,9 +44,11 @@ def test_id3_writes_encoded_by() -> None:
 
     tags = ID3()
     album = AlbumMetadata(title='Album', artist='A')
-    _write_id3(tags, tag_values(album, 1, encoder='LAME 3.100', encoded_by=ripper_tag_value()))
+    _write_id3(
+        tags, tag_values(album, 1, encoder='ffmpeg (libmp3lame)', encoded_by=ripper_tag_value())
+    )
     assert isinstance(tags['TSSE'], TSSE)
-    assert list(tags['TSSE'].text) == ['LAME 3.100']
+    assert list(tags['TSSE'].text) == ['ffmpeg (libmp3lame)']
     assert isinstance(tags['TENC'], TENC)
     assert list(tags['TENC'].text) == [ripper_tag_value()]
 

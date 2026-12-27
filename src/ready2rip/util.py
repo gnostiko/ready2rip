@@ -53,8 +53,8 @@ _FETCH_HOST_SUFFIXES = (
 def find_cdparanoia() -> str | None:
     """Return path to libcdio-paranoia (``cd-paranoia``).
 
-    Classic Xiph ``cdparanoia`` is not accepted. A ``cdparanoia`` PATH entry
-    is only used when it resolves to libcdio (e.g. AppImage symlink).
+    Only the libcdio-paranoia backend is accepted. A ``cdparanoia`` PATH entry
+    is used when it resolves to libcdio (for example an AppImage symlink).
     """
     for name in ('cd-paranoia', 'cdparanoia'):
         path = shutil.which(name)

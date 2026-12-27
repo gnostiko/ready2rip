@@ -3,18 +3,19 @@
 
 from __future__ import annotations
 
-from ready2rip.ui.adaptive import NARROW_CONDITION
+from ready2rip.ui.adaptive import NARROW_CONDITION, TWO_PANE_COLUMN_WIDTH
 from ready2rip.ui.cover_layout import (
     ALBUM_MIN_WIDTH,
-    ALBUM_ROW_GROWTH_MAX,
     ART_ALBUM_SPACING,
     COVER_EDGE_MAX,
     COVER_EDGE_MIN,
+    TWO_PANE_PANE_PADDING,
     cover_edge,
     cover_frame_halign,
-    distribute_extra_height,
     fitted_cover_size,
     matched_cover_edge,
+    preserved_narrow_cover_edge,
+    two_pane_cover_edge,
 )
 
 
@@ -47,12 +48,29 @@ def test_matched_edge_never_below_list_height() -> None:
     assert matched_cover_edge(329, 887, 300) == 329
 
 
-def test_matched_edge_grows_with_window_up_to_cap() -> None:
-    # With a height budget the cover can grow; callers that pass 0 (main window)
-    # no longer use height, so growth comes from width share alone.
-    grown = matched_cover_edge(329, 887, 753)
-    assert 329 < grown <= int(329 * ALBUM_ROW_GROWTH_MAX)
-    assert matched_cover_edge(329, 4000, 4000) == int(329 * ALBUM_ROW_GROWTH_MAX)
+def test_matched_edge_does_not_stretch_album_rows() -> None:
+    # Stock Album rows stay 50 px; a taller window does not grow the cover past the list.
+    assert matched_cover_edge(329, 887, 753) == 329
+    assert matched_cover_edge(329, 4000, 4000) == 329
+
+
+def test_two_pane_cover_is_flush_with_the_album_card() -> None:
+    column = TWO_PANE_COLUMN_WIDTH
+    card = column - 2 * TWO_PANE_PANE_PADDING
+    edge = two_pane_cover_edge(column)
+    assert edge == card
+    assert edge >= COVER_EDGE_MIN
+    # The sidebar width is fixed, so a measured card width is ignored.
+    assert two_pane_cover_edge(column, card) == edge
+    assert two_pane_cover_edge(column, card + 40) == edge
+    assert two_pane_cover_edge(0) == edge
+    assert cover_frame_halign(stacked=True, frame_width=edge, edge=edge, two_pane=True) == 'center'
+
+
+def test_narrow_cover_keeps_the_mid_edge_until_the_viewport_is_smaller() -> None:
+    assert preserved_narrow_cover_edge(272, 595) == 272
+    assert preserved_narrow_cover_edge(272, 200) == 200
+    assert preserved_narrow_cover_edge(0, 476) == cover_edge(476, 0, stacked=True)
 
 
 def test_window_height_does_not_change_cover_when_height_is_ignored() -> None:
@@ -71,6 +89,14 @@ def test_window_height_does_not_change_cover_when_height_is_ignored() -> None:
 def test_matched_edge_leaves_album_room() -> None:
     edge = matched_cover_edge(329, 500, 653)
     assert edge <= 500 - ART_ALBUM_SPACING - ALBUM_MIN_WIDTH
+    assert edge + ART_ALBUM_SPACING + ALBUM_MIN_WIDTH <= 500
+
+
+def test_matched_edge_never_overflows_a_tight_content_width() -> None:
+    # Zoom or a large text scale can leave less than the usual cover minimum.
+    for width in (300, 360, 420):
+        edge = matched_cover_edge(329, width, 600)
+        assert edge + ART_ALBUM_SPACING + ALBUM_MIN_WIDTH <= width
 
 
 def test_wide_breakpoint_fits_the_matched_cover() -> None:
@@ -79,13 +105,6 @@ def test_wide_breakpoint_fits_the_matched_cover() -> None:
     narrow_px = int(NARROW_CONDITION.split()[1][:-2])
     content = narrow_px + 1 - 24
     assert matched_cover_edge(329, content, 600) == 329
-
-
-def test_distribute_extra_height_is_exact_and_even() -> None:
-    rows = distribute_extra_height([50] * 6, 8)
-    assert sum(rows) == 308
-    assert max(rows) - min(rows) <= 1
-    assert distribute_extra_height([50, 50], 0) == [50, 50]
 
 
 def test_fitted_cover_size_wide_tall_and_square() -> None:
@@ -107,3 +126,6 @@ def test_cover_frame_halign_centers_tall_covers_in_the_column() -> None:
     # Stacked / narrow layout is always centered.
     assert cover_frame_halign(stacked=True, frame_width=211, edge=328) == 'center'
     assert cover_frame_halign(stacked=True, frame_width=328, edge=328) == 'center'
+    # Two-pane centers the square above the Album list.
+    edge = two_pane_cover_edge(TWO_PANE_COLUMN_WIDTH)
+    assert cover_frame_halign(stacked=False, frame_width=edge, edge=edge, two_pane=True) == 'center'

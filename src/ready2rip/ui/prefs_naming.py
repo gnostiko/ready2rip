@@ -18,6 +18,7 @@ gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango
 
+from ready2rip.i18n import N_, _
 from ready2rip.icons import apply_icon
 from ready2rip.naming import (
     FILENAME_TOKENS,
@@ -44,14 +45,14 @@ from ready2rip.ui.prefs_common import block_handlers, info_button
 if TYPE_CHECKING:
     from ready2rip.window import Ready2RipWindow
 
-FOLDER_HELP = (
+FOLDER_HELP = N_(
     'Choose a preset, or Custom… to build your own.\n\n'
     'Use the + button to insert details such as Album Artist or Disc Folder. '
     'They appear in {curly braces} and are replaced for every release. '
     'Add a New Subfolder to nest folders.\n\n'
     'Disc Folder is empty for single-disc releases and CD1, CD2, … for sets.'
 )
-FILENAME_HELP = (
+FILENAME_HELP = N_(
     'Choose a preset, or Custom… to build your own.\n\n'
     'Use the + button to insert details such as Track Number or Title. '
     'They appear in {curly braces} and are replaced for every track. '
@@ -85,12 +86,12 @@ class TemplateEditor:
         self.custom_text = ''
         self.error: str | None = None
 
-        self.combo = Adw.ComboRow(title='Preset')
-        self.combo.set_model(Gtk.StringList.new([s.label for s in schemes]))
+        self.combo = Adw.ComboRow(title=_('Preset'))
+        self.combo.set_model(Gtk.StringList.new([_(s.label) for s in schemes]))
         self._bind_popup_tooltips()
         self.combo.connect('notify::selected', self._on_preset_changed)
 
-        self.entry = Adw.EntryRow(title='Template')
+        self.entry = Adw.EntryRow(title=_('Template'))
         self.entry.connect('changed', self._on_entry_changed)
         self._insert_group = Gio.SimpleActionGroup()
         insert = Gio.SimpleAction.new('insert', GLib.VariantType.new('s'))
@@ -100,14 +101,14 @@ class TemplateEditor:
         self.insert_button = Gtk.MenuButton(
             valign=Gtk.Align.CENTER,
             menu_model=self._insert_menu(tokens, kind),
-            tooltip_text='Insert Item',
+            tooltip_text=_('Insert Item'),
         )
         self.insert_button.add_css_class('flat')
         apply_icon(self.insert_button, 'list-add-symbolic', display=window.get_display())
-        self.insert_button.update_property([Gtk.AccessibleProperty.LABEL], ['Insert Item'])
+        self.insert_button.update_property([Gtk.AccessibleProperty.LABEL], [_('Insert Item')])
         self.entry.add_suffix(self.insert_button)
 
-        self.preview = Adw.ActionRow(title='Preview', subtitle_selectable=True)
+        self.preview = Adw.ActionRow(title=_('Preview'), subtitle_selectable=True)
         self.preview.set_use_markup(False)  # paths may contain & or <
         self.preview.set_subtitle_lines(0)
         self.preview.add_css_class('property')
@@ -133,7 +134,7 @@ class TemplateEditor:
             label = item.get_child()
             pos = int(item.get_position())
             if isinstance(label, Gtk.Label) and 0 <= pos < len(self.schemes):
-                label.set_label(self.schemes[pos].label)
+                label.set_label(_(self.schemes[pos].label))
                 label.set_tooltip_text(scheme_tooltip(self.schemes[pos]))
 
         factory.connect('setup', on_setup)
@@ -144,7 +145,7 @@ class TemplateEditor:
     @staticmethod
     def _insert_menu(tokens: tuple[NamingToken, ...], kind: str) -> Gio.Menu:
         def add(menu: Gio.Menu, entry: NamingToken) -> None:
-            item = Gio.MenuItem.new(entry.label, None)
+            item = Gio.MenuItem.new(_(entry.label), None)
             item.set_action_and_target_value(
                 f'naming-{kind}.insert', GLib.Variant.new_string(entry.token)
             )
@@ -287,8 +288,8 @@ class NamingSection:
             tokens=FOLDER_TOKENS,
             store_key='album_folder_template',
             default_template=DEFAULT_ALBUM_FOLDER_TEMPLATE,
-            help_text=FOLDER_HELP,
-            help_label='About Album Folder Naming',
+            help_text=_(FOLDER_HELP),
+            help_label=_('About Album Folder Naming'),
         )
         self.filename = TemplateEditor(
             window,
@@ -298,8 +299,8 @@ class NamingSection:
             tokens=FILENAME_TOKENS,
             store_key='filename_template',
             default_template=DEFAULT_FILENAME_TEMPLATE,
-            help_text=FILENAME_HELP,
-            help_label='About Track Filename Naming',
+            help_text=_(FILENAME_HELP),
+            help_label=_('About Track Filename Naming'),
         )
 
         window.folder_naming_group.add(self.folder.preview)
@@ -326,7 +327,10 @@ class NamingSection:
             )
         except Exception:
             folder, full = '', ''
-        for editor, value in ((self.folder, folder or '(Output Folder)'), (self.filename, full)):
+        for editor, value in ((self.folder, folder or _('(Output Folder)')), (self.filename, full)):
             # Name the problem inline; otherwise show the path a rip would use.
             editor.preview.set_subtitle(editor.error or value)
-            editor.preview.set_title('Not Saved' if editor.error else 'Preview')
+            editor.preview.set_title(_('Not Saved') if editor.error else _('Preview'))
+        sync = getattr(self.window, '_sync_naming_row', None)
+        if callable(sync):
+            sync()

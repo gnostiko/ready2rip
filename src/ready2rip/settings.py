@@ -15,6 +15,7 @@ from typing import Any
 
 from gi.repository import Gio, GLib
 
+from ready2rip.i18n import _
 from ready2rip.paths import (
     DEFAULT_ALBUM_FOLDER_TEMPLATE,
     DEFAULT_FILENAME_TEMPLATE,
@@ -229,6 +230,7 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'artist_style': ('artist-style', 'string'),
     'm4a_feat_artists': ('m4a-feat-artists', 'bool'),
     'verify_accuraterip': ('verify-accuraterip', 'bool'),
+    'drive_profiles': ('drive-profiles', 'string'),
     'drive_sample_offset': ('drive-sample-offset', 'int'),
     'drive_offset_configured': ('drive-offset-configured', 'bool'),
     'drive_offset_device': ('drive-offset-device', 'string'),
@@ -238,6 +240,7 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'drive_overread_device': ('drive-overread-device', 'string'),
     'rip_mode': ('rip-mode', 'string'),
     'burst_mode': ('burst-mode', 'bool'),
+    'adaptive_secure': ('adaptive-secure', 'bool'),
     'burst_fallback': ('burst-fallback', 'bool'),
     'write_rip_log': ('write-rip-log', 'bool'),
     'write_cue_file': ('write-cue-file', 'bool'),
@@ -248,6 +251,7 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'existing_files': ('existing-files', 'string'),
     'auto_rip': ('auto-rip', 'bool'),
     'auto_eject': ('auto-eject', 'bool'),
+    'show_post_rip_summary': ('show-post-rip-summary', 'bool'),
 }
 
 # attr → normalizer applied after a raw GSettings read (special loaders skip this).
@@ -552,6 +556,149 @@ def _migrate(settings: Gio.Settings | None, snap: AppSettings) -> AppSettings:
     return snap
 
 
+def _hydrate_drive_profiles(settings: Gio.Settings | None, snap: AppSettings) -> AppSettings:
+    """Migrate legacy offset keys and apply the selected drive profile."""
+    from ready2rip.drive_profiles import (
+        apply_listed_offset,
+        dump_drive_profiles,
+        ensure_profile_for_drive,
+        migrate_legacy_profiles,
+        offset_is_ready,
+        parse_drive_profiles,
+        profile_key_for_drive,
+        profiles_need_migration,
+        resolved_offset,
+    )
+
+    raw = snap.drive_profiles or '{}'
+    deferred_migration = False
+    try:
+        if profiles_need_migration(raw):
+            data = migrate_legacy_profiles(
+                raw_profiles=raw,
+                device=snap.device,
+                drive_sample_offset=int(snap.drive_sample_offset),
+                drive_offset_configured=bool(snap.drive_offset_configured),
+                drive_offset_device=snap.drive_offset_device,
+                drive_overread_lead_in=bool(snap.drive_overread_lead_in),
+                drive_overread_lead_out=bool(snap.drive_overread_lead_out),
+                drive_overread_probed=bool(snap.drive_overread_probed),
+                drive_overread_device=snap.drive_overread_device,
+            )
+            # The calibrated drive is absent. Leave legacy keys and an empty
+            # profile document so migration can run when that drive returns.
+            deferred_migration = profiles_need_migration(dump_drive_profiles(data)) and (
+                bool(snap.drive_offset_configured)
+                or int(snap.drive_sample_offset or 0) != 0
+                or bool(snap.drive_overread_probed)
+            )
+        else:
+            data = parse_drive_profiles(raw)
+    except Exception as exc:
+        log.debug('Drive profile migration failed: %s', exc)
+        return snap
+
+    if deferred_migration:
+        return snap
+
+    try:
+        from ready2rip.disc.enumerate import enumerate_optical_drives, profile_lookup_keys
+        from ready2rip.drive_offsets import lookup_listed_offset
+
+        drives = enumerate_optical_drives(allow_sgio=False)
+    except Exception as exc:
+        log.debug('Drive enumeration during settings hydrate failed: %s', exc)
+        drives = []
+        lookup_listed_offset = None  # type: ignore[assignment]
+
+    selected_drive = None
+    if drives:
+        for drive in drives:
+            if drive.device == snap.device:
+                selected_drive = drive
+                break
+        if selected_drive is None:
+            selected_key = data.get('selected') or ''
+            for drive in drives:
+                keys = profile_lookup_keys(
+                    key=drive.key,
+                    vendor=drive.vendor,
+                    model=drive.model,
+                    serial=drive.serial,
+                )
+                if selected_key and selected_key in keys:
+                    selected_drive = drive
+                    break
+        if selected_drive is None and len(drives) == 1:
+            selected_drive = drives[0]
+        if selected_drive is None:
+            selected_drive = drives[0]
+
+    if selected_drive is not None:
+        profile = ensure_profile_for_drive(data, selected_drive)
+        if lookup_listed_offset is not None:
+            listed = lookup_listed_offset(
+                selected_drive.vendor,
+                selected_drive.model,
+                download=False,
+            )
+            apply_listed_offset(profile, listed)
+        data['selected'] = profile_key_for_drive(data, selected_drive)
+        snap.device = selected_drive.device
+        offset, _source, state = resolved_offset(profile)
+        snap.drive_sample_offset = int(offset)
+        snap.drive_offset_configured = offset_is_ready(profile)
+        snap.drive_offset_device = selected_drive.device
+        snap.drive_overread_lead_in = bool(profile.get('overread_lead_in'))
+        snap.drive_overread_lead_out = bool(profile.get('overread_lead_out'))
+        snap.drive_overread_probed = bool(profile.get('overread_probed'))
+        snap.drive_overread_device = selected_drive.device if profile.get('overread_probed') else ''
+        _ = state
+
+    dumped = dump_drive_profiles(data)
+    snap.drive_profiles = dumped
+    if settings is not None and dumped != (raw or '{}'):
+        try:
+            settings.set_string('drive-profiles', dumped)
+        except Exception as exc:
+            log.debug('Could not persist drive-profiles: %s', exc)
+        try:
+            if snap.device:
+                settings.set_string('device', snap.device)
+            settings.set_int('drive-sample-offset', int(snap.drive_sample_offset))
+            settings.set_boolean('drive-offset-configured', bool(snap.drive_offset_configured))
+        except Exception as exc:
+            log.debug('Could not mirror hydrated drive settings: %s', exc)
+    return snap
+
+
+def _mirror_legacy_drive_fields_into_profiles(current: AppSettings, clean: dict) -> AppSettings:
+    """Keep the selected profile aligned when legacy offset keys are written."""
+    from ready2rip.drive_profiles import (
+        SOURCE_MANUAL,
+        dump_drive_profiles,
+        parse_drive_profiles,
+    )
+
+    data = parse_drive_profiles(current.drive_profiles)
+    key = data.get('selected') or ''
+    profile = (data.get('profiles') or {}).get(key)
+    if not isinstance(profile, dict):
+        return current
+    if 'drive_sample_offset' in clean:
+        profile['sample_offset'] = int(current.drive_sample_offset)
+        # Spin-row edits are a manual override.
+        profile['source'] = SOURCE_MANUAL
+        profile['state'] = 'confirmed'
+    if 'drive_overread_probed' in clean or 'drive_overread_lead_in' in clean:
+        profile['overread_lead_in'] = bool(current.drive_overread_lead_in)
+        profile['overread_lead_out'] = bool(current.drive_overread_lead_out)
+        profile['overread_probed'] = bool(current.drive_overread_probed)
+    data['profiles'][key] = profile
+    current.drive_profiles = dump_drive_profiles(data)
+    return current
+
+
 def default_music_directory() -> Path:
     """XDG Music folder, or ``~/Music`` if unset."""
     music = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC)
@@ -641,8 +788,9 @@ def also_encode_directory_subtitle(
         return display_output_directory(value, home=home, host_path=host_path), True
     shown = display_output_directory(output_path, home=home, host_path=host_path)
     if shown:
-        return f'Same as the output folder · {shown}', False
-    return 'Same as the output folder', False
+        # Translators: {path} is the Archive Format output folder.
+        return _('Same as the output folder · {path}').format(path=shown), False
+    return _('Same as the output folder'), False
 
 
 @dataclass
@@ -685,6 +833,7 @@ class AppSettings:
     artist_style: str = DEFAULT_ARTIST_STYLE
     m4a_feat_artists: bool = False
     verify_accuraterip: bool = True
+    drive_profiles: str = '{}'
     drive_sample_offset: int = 0
     drive_offset_configured: bool = False
     drive_offset_device: str = ''
@@ -693,10 +842,12 @@ class AppSettings:
     drive_overread_lead_out: bool = False
     drive_overread_probed: bool = False
     drive_overread_device: str = ''
-    # archival | normal | burst — derived flags below stay for engine/compat.
+    # archival | burst — derived flags below stay for engine/compat.
     rip_mode: str = DEFAULT_RIP_MODE
     # Full-disc -Z extract (no secure paranoia / test & copy). Legacy/derived.
     burst_mode: bool = False
+    # Secure only: accept a fast read when AccurateRip matches. Default on.
+    adaptive_secure: bool = True
     burst_fallback: bool = False
     write_rip_log: bool = True
     # Multi-file .cue sheet for secure/accurate rips.
@@ -712,6 +863,7 @@ class AppSettings:
     existing_files: str = DEFAULT_EXISTING_FILES_POLICY
     auto_rip: bool = False
     auto_eject: bool = False
+    show_post_rip_summary: bool = True
 
     def wants_embed_artwork(self) -> bool:
         """True when lossy and/or lossless file embeds are enabled."""
@@ -878,10 +1030,13 @@ class SettingsStore:
         s = self._settings
         if s is None:
             snap = replace(self._memory)
+            snap = _hydrate_drive_profiles(None, snap)
+            self._memory = replace(snap)
         else:
             snap = _snapshot_from_gsettings(s)
 
         snap = _migrate(s, snap)
+        snap = _hydrate_drive_profiles(s, snap)
         return self._cache_snapshot(snap)
 
     def output_directory_is_default(self) -> bool:
@@ -963,11 +1118,16 @@ class SettingsStore:
         if 'rip_mode' not in clean:
             if legacy_burst is True:
                 clean['rip_mode'] = 'burst'
-            elif legacy_tac is False:
-                clean['rip_mode'] = 'normal'
-            elif legacy_tac is True:
+            elif legacy_tac is False or legacy_tac is True:
                 clean['rip_mode'] = 'archival'
         current = replace(self.get(), **clean)
+        if 'drive_profiles' not in clean and (
+            'drive_sample_offset' in clean
+            or 'drive_offset_configured' in clean
+            or 'drive_overread_probed' in clean
+        ):
+            current = _mirror_legacy_drive_fields_into_profiles(current, clean)
+            clean = {**clean, 'drive_profiles': current.drive_profiles}
         current = replace(
             current,
             flac_compression=normalize_flac_compression(current.flac_compression),
@@ -982,6 +1142,24 @@ class SettingsStore:
                 'rip_mode': mode,
                 'burst_mode': burst,
                 'test_and_copy': tac,
+            }
+
+        # Device or profile changes must reload the active drive's offset and
+        # overread flags before the snapshot is cached. Otherwise a switch
+        # keeps the previous drive's hydrated values.
+        if 'device' in clean or 'drive_profiles' in clean:
+            current = _hydrate_drive_profiles(self._settings, current)
+            clean = {
+                **clean,
+                'device': current.device,
+                'drive_profiles': current.drive_profiles,
+                'drive_sample_offset': current.drive_sample_offset,
+                'drive_offset_configured': current.drive_offset_configured,
+                'drive_offset_device': current.drive_offset_device,
+                'drive_overread_lead_in': current.drive_overread_lead_in,
+                'drive_overread_lead_out': current.drive_overread_lead_out,
+                'drive_overread_probed': current.drive_overread_probed,
+                'drive_overread_device': current.drive_overread_device,
             }
 
         s = self._settings

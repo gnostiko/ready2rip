@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """ffmpeg encoder command lines for CDDA WAV → FLAC / MP3 / AAC / Opus / Vorbis / ….
 
-Every format is encoded by ffmpeg; no standalone ``flac``, ``lame``,
-``opusenc`` or ``wavpack`` binaries are used. The ripped PCM is passed through
+Every format is encoded by ffmpeg; no standalone encoder binaries are used.
+The ripped PCM is passed through
 unchanged: no gain, EQ, fade, channel remix, or forced resample flags.
 Compression uses stock quality presets only.
 
   * FLAC — ``-c:a flac -compression_level 0..8`` (lossless).
-  * MP3  — ``libmp3lame``: ``-q:a n`` (LAME ``-V n``) or ``-b:a nk`` (CBR).
+  * MP3  — ``libmp3lame``: ``-q:a n`` (VBR) or ``-b:a nk`` (CBR).
     ffmpeg never writes ReplayGain tags (we tag after encode).
   * AAC  — native ``aac`` with ``-q:a`` VBR (or ``-b:a`` for CBR presets).
     AAC-LC only; no HE-AAC, no custom filters.
@@ -32,6 +32,7 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 
+from ready2rip.i18n import _
 from ready2rip.settings_defs import (
     ffmpeg_args_for_mp3_quality,
     ffmpeg_args_for_vorbis_quality,
@@ -160,7 +161,7 @@ def flac_encode_argv(wav_path: Path, out_path: Path, compression: int) -> list[s
 
 
 def mp3_encode_argv(wav_path: Path, out_path: Path, quality: str) -> list[str]:
-    """Stock LAME via ffmpeg: VBR ``-q:a`` (= ``-V``) or CBR ``-b:a``."""
+    """MP3 via ffmpeg ``libmp3lame``: VBR ``-q:a`` or CBR ``-b:a``."""
     return [
         *_ffmpeg_prefix(wav_path),
         *mp3_codec_flags(quality),
@@ -207,13 +208,14 @@ def missing_encoder_message(fmt: str) -> str | None:
         return None
     encoders = ffmpeg_encoders()
     if encoders is None:
-        return 'ffmpeg not found (install ffmpeg)'
+        return _('ffmpeg not found (install ffmpeg)')
     codec, label = spec
     if codec not in encoders:
-        return (
-            f'ffmpeg has no {codec} encoder, which {label} needs '
-            f'(install an ffmpeg build with {codec})'
-        )
+        # Translators: {codec} is the ffmpeg encoder name; {format} is the format label.
+        return _(
+            'ffmpeg has no {codec} encoder, which {format} needs '
+            '(install an ffmpeg build with {codec})'
+        ).format(codec=codec, format=label)
     return None
 
 
@@ -312,7 +314,7 @@ def wavpack_ffmpeg_argv(
 
 
 def alac_encode_argv(wav_path: Path, out_path: Path) -> list[str]:
-    """Apple Lossless in ``.m4a`` via ffmpeg — no resample/dither.
+    """ALAC in ``.m4a`` via ffmpeg — no resample/dither.
 
     ``-compression_level 2`` is the encoder's best (and default) level; it is
     spelled out so the rip log and a future ffmpeg default change agree.
@@ -382,9 +384,9 @@ def encode_command_summary(
         flags = ' '.join(wavpack_codec_flags(wavpack_compression))
         return f'{ff} {flags} ({label}; lossless; {verified})'
     if fmt == 'alac':
-        return f'{ff} {" ".join(alac_codec_flags())} (Apple Lossless .m4a; {verified})'
+        return f'{ff} {" ".join(alac_codec_flags())} (ALAC .m4a; {verified})'
     if fmt == 'mp3':
-        return f'{ff} {" ".join(mp3_codec_flags(mp3_quality))} (stock LAME; no resample/scale)'
+        return f'{ff} {" ".join(mp3_codec_flags(mp3_quality))} (libmp3lame; no resample/scale)'
     if fmt == 'aac':
         q = normalize_aac_quality(aac_quality)
         return f'{ff} -c:a aac ({rip_log_aac_quality(q)}; stock AAC-LC)'

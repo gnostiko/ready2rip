@@ -80,7 +80,7 @@ def test_empty_also_directory_resolves_to_output(monkeypatch) -> None:
 def test_also_row_is_a_folder_picker_not_a_text_entry() -> None:
     src = (_SRC / 'ui' / 'prefs_encoding.py').read_text(encoding='utf-8')
     assert "Adw.EntryRow(title='Custom folder')" not in src
-    assert "Adw.ActionRow(title='Folder')" in src
+    assert "Adw.ActionRow(title=_('Folder'))" in src
     assert "row.add_css_class('property')" in src
     assert 'row.set_activatable_widget(browse)' in src
     win = (_SRC / 'window.py').read_text(encoding='utf-8')

@@ -81,6 +81,8 @@ class RipResult:
     db_verified: bool = False
     archival_ok: bool = True
     outcome_summary: str = ''
+    # Primary CD audio tracks ripped. Copy Image writes one file for the disc.
+    track_count: int = 0
 
 
 @dataclass
@@ -93,7 +95,7 @@ class RipJob:
     encode_format: str = 'flac'  # flac | wav | aiff | wavpack | alac (+ lossy via also-encode)
     flac_compression: int = 5
     wavpack_compression: str = 'high'  # fast | normal | high | veryhigh | extra
-    mp3_quality: str = 'v0'  # LAME v0–v9 or cbr128/160/192/256/320
+    mp3_quality: str = 'v0'  # v6/v4/v2/v0 or cbr128/192/256/320
     aac_quality: str = 'cbr256'  # VBR 1–5 or cbr128/160/192/256/320
     aac_bitrate: int = 256  # legacy; prefer aac_quality
     opus_bitrate: int = 160
@@ -131,13 +133,15 @@ class RipJob:
     disc_info: DiscInfo | None = None
     # Total tracks on the disc (for AR first/last sample skip), not just selected.
     disc_track_count: int = 0
-    # archival | normal | burst — drives extract flags below.
+    # archival | burst — drives extract flags below.
     rip_mode: str = 'archival'
     # Full-rip -Z (paranoia off). Skips secure passes and test & copy.
     burst_mode: bool = False
     # Optional insecure -Z recovery after secure failure (off by default).
     # Ignored when burst_mode is True / rip_mode is burst.
     burst_fallback: bool = False
+    # Secure only: try one fast read and keep it when AccurateRip matches.
+    adaptive_secure: bool = True
     # Expected minimum WAV size as a fraction of ideal CDDA size (near complete).
     min_wav_size_ratio: float = SECURE_MIN_WAV_RATIO
     # Write a detailed status log next to the ripped files.
@@ -203,7 +207,7 @@ TrackReportFn = Callable[..., None]
 class _TrackExtract:
     """Result of extracting one track to WAV (secure test&copy or burst)."""
 
-    mode: str  # final encode path: secure | burst
+    mode: str  # final encode path: secure | burst | fast-first-pass
     test_crc: str
     copy_crc: str
     peak: float | None
@@ -218,6 +222,8 @@ class _TrackExtract:
     copy_mode: str = ''  # mode of the successful copy pass
     attempt_log: list[str] = field(default_factory=list)
     expected_wav_bytes: int = 0
+    # True when a fast first pass was discarded and Secure test & copy ran.
+    fast_pass_fallback: bool = False
 
 
 @dataclass

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""iTunes-style gapless tag (iTunSMPB) on AAC M4A output.
+"""iTunSMPB gapless tag on AAC M4A output.
 
 The tag is derived from the encoded file: priming from the edit-list
 media_time, valid samples from the edit-list segment duration, and the total
@@ -30,8 +30,8 @@ from ready2rip.tags.writer import TagWriter
 # 5.3333… s: 235200 samples, not a whole number of milliseconds.
 _FRAMES = 235200
 
-# ExoPlayer GaplessInfoHolder: leading space, then reserved / delay / padding.
-_EXOPLAYER_RE = re.compile(r'^ [0-9a-fA-F]{8} ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8})')
+# iTunSMPB text: leading space, then reserved / delay / padding.
+_ITUNSMPB_RE = re.compile(r'^ [0-9a-fA-F]{8} ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8})')
 
 
 def _source_wav(path: Path, frames: int = _FRAMES) -> Path:
@@ -125,7 +125,7 @@ def test_itunsmpb_text_layout() -> None:
     assert fields[3] == '00000140'  # 320 padding
     assert fields[4] == '00000000000396C0'  # 235200
     assert fields[5:] == ['00000000'] * 8
-    m = _EXOPLAYER_RE.match(text)
+    m = _ITUNSMPB_RE.match(text)
     assert m is not None
     assert int(m.group(1), 16) == 1024
     assert int(m.group(2), 16) == 320

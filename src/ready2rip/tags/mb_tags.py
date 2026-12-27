@@ -18,8 +18,12 @@ from ready2rip.metadata.release_details import album_artist_ids, is_discid, is_m
 from ready2rip.paths import track_meta_for
 from ready2rip.tags.artists import (
     ARTIST_STYLE_FEAT,
+    ARTIST_STYLE_FEAT_TITLE,
+    ARTIST_STYLE_SEMICOLON,
+    ARTIST_STYLE_SEPARATE,
     DEFAULT_ARTIST_STYLE,
     format_artists,
+    join_artists,
     normalize_artist_style,
     normalize_artists,
     split_artists,
@@ -45,12 +49,17 @@ class MusicBrainzTags:
 
 
 def _sort_values(value: str | None, style: str) -> tuple[str, ...]:
-    """Sort names laid out like the display names (multi-value, or one feat. string)."""
+    """Sort names laid out like the artist tags for *style*."""
     names = split_artists(value)
     if not names:
         return ()
-    if normalize_artist_style(style) == ARTIST_STYLE_FEAT:
+    kind = normalize_artist_style(style)
+    if kind == ARTIST_STYLE_FEAT:
         return (format_artists(value, ARTIST_STYLE_FEAT),)
+    if kind == ARTIST_STYLE_SEMICOLON:
+        return (join_artists(names),)
+    if kind == ARTIST_STYLE_FEAT_TITLE:
+        return (names[0],)
     return tuple(names)
 
 
@@ -101,7 +110,7 @@ def musicbrainz_tags(
     recording_id = release_track_id = ()
     if track is not None:
         if (track.composer or '').strip():
-            composer_sort = _sort_values(track.composer_sort, DEFAULT_ARTIST_STYLE)
+            composer_sort = _sort_values(track.composer_sort, ARTIST_STYLE_SEPARATE)
         recording_id = _mbids(track.musicbrainz_recording_id)[:1]
         release_track_id = _mbids(track.musicbrainz_track_id)[:1]
 

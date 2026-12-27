@@ -31,6 +31,7 @@ from ready2rip.settings_defs import (
     DEFAULT_OPUS_BITRATE,
     DEFAULT_VORBIS_QUALITY,
     DEFAULT_WAVPACK_LEVEL,
+    ENCODERS,
     FLAC_LEVELS,
     MP3_QUALITIES,
     OPUS_BITRATES,
@@ -76,8 +77,21 @@ def test_mp3_lists_lame_vbr_presets_and_common_cbr() -> None:
     assert DEFAULT_MP3_QUALITY == 'v0'
 
 
+def test_archive_formats_list_compressed_lossless_before_pcm() -> None:
+    assert ENCODERS == (
+        ('flac', 'FLAC'),
+        ('alac', 'ALAC'),
+        ('wavpack', 'WavPack'),
+        ('wav', 'WAV'),
+        ('aiff', 'AIFF'),
+    )
+
+
 def test_aac_lists_cbr_steps_and_two_vbr_levels() -> None:
     assert _ids(AAC_QUALITIES) == ['cbr128', 'cbr192', 'cbr256', 'cbr320', 'vbr3', 'vbr5']
+    labels = dict(AAC_QUALITIES)
+    assert labels['vbr3'] == 'VBR 3 (~200 kbps)'
+    assert labels['vbr5'] == 'VBR 5 (~270 kbps)'
 
 
 def test_opus_lists_common_bitrates() -> None:
@@ -133,7 +147,7 @@ def test_schema_ranges_cover_every_stored_number() -> None:
     [
         # Current presets are unchanged.
         *[(q, q) for q in ('v6', 'v4', 'v2', 'v0', 'cbr128', 'cbr192', 'cbr256', 'cbr320')],
-        # Retired VBR steps go to the nearest preset by LAME's average bitrate.
+        # Retired VBR steps go to the nearest preset by typical bitrate.
         ('v9', 'v6'),
         ('v8', 'v6'),
         ('v7', 'v6'),

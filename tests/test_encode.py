@@ -84,8 +84,8 @@ def test_mp3_argv_maps_presets_to_lame_via_ffmpeg(quality: str, flags: list[str]
     assert _flag(cmd, '-c:a') == 'libmp3lame'
     start = cmd.index(flags[0])
     assert cmd[start : start + 2] == flags
-    # CBR gets LAME's -q 2 ("-h", recommended; ffmpeg leaves LAME's default 3).
-    # VBR is already LAME's best algorithm, so it needs no such flag.
+    # CBR gets compression_level 2; ffmpeg otherwise leaves the default of 3.
+    # VBR needs no such flag.
     if '-b:a' in cmd:
         assert _flag(cmd, '-compression_level') == '2'
     else:
@@ -222,6 +222,8 @@ def test_nmr_vbr_is_detected_from_encoder_help(monkeypatch) -> None:
 def test_aiff_and_alac_argv_unchanged() -> None:
     aiff = aiff_encode_argv(WAV, Path('out.aiff'))
     assert aiff[0] == 'ffmpeg' and 'pcm_s16be' in aiff and aiff[-1] == 'out.aiff'
+    assert aiff[aiff.index('-f') + 1] == 'aiff'
+    assert '-c:a' in aiff and 'pcm_s16be' in aiff
     alac = alac_encode_argv(WAV, Path('out.m4a'))
     assert alac[0] == 'ffmpeg' and 'alac' in alac and alac[-1] == 'out.m4a'
     assert _flag(alac, '-compression_level') == '2'  # the encoder's best (and default) level
@@ -279,7 +281,7 @@ def test_summaries_report_ffmpeg_version_and_real_flags(fake_ffmpeg) -> None:
     assert flac.startswith('ffmpeg 7.0.2 -c:a flac -compression_level 8')
     assert '--verify' not in flac and 'checked' in flac
     mp3 = encode_command_summary('mp3', mp3_quality='v2')
-    assert mp3.startswith('ffmpeg 7.0.2 -c:a libmp3lame -q:a 2 (stock LAME')
+    assert mp3.startswith('ffmpeg 7.0.2 -c:a libmp3lame -q:a 2 (libmp3lame')
     assert encode_command_summary('mp3', mp3_quality='cbr192').startswith(
         'ffmpeg 7.0.2 -c:a libmp3lame -b:a 192k -compression_level 2'
     )

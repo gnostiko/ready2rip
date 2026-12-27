@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Every tag Ready2Rip writes: one row per value, with its key in each format.
 
-Names follow the MusicBrainz Picard tag mapping where Picard has one:
-https://picard-docs.musicbrainz.org/en/latest/appendices/tag_mapping.html
-
 Columns: Vorbis comments (FLAC, Ogg Vorbis, Opus), ID3v2.4 (MP3, WAV, AIFF),
 MP4 (AAC and ALAC ``.m4a``) and APEv2 (WavPack). A cell is a key, a tuple of
 keys (the value is written to each), or ``UNSUPPORTED``.
@@ -18,14 +15,13 @@ Rows are in the order the tags are written, which is the order of Vorbis
 comments in the file. ReplayGain / R128, cover art and the AAC ``iTunSMPB``
 gapless tag are written separately (see ``writer`` and ``mp4_gapless``).
 
-Where this differs from Picard, existing files keep reading the same:
+Container notes:
 
-* APEv2 uses the Vorbis names (Picard: ``Album Artist``, ``CatalogNumber`` …).
-* MP4 original date / year use the Vorbis names as freeform atoms; Picard has
-  no MP4 name for them.
+* APEv2 uses the Vorbis names.
+* MP4 original date / year use the Vorbis names as freeform atoms.
 * ID3 production and performer credits are ``TXXX`` frames, not ``TIPL`` /
-  ``TMCL``; ensemble, orchestra and style have no Picard tag.
-* Edition has no Picard tag; beets' ``albumdisambig`` mapping is used.
+  ``TMCL``.
+* Edition is stored as ``MUSICBRAINZ_ALBUMCOMMENT`` / ``albumdisambig``.
 """
 
 from __future__ import annotations
@@ -101,8 +97,10 @@ TAG_DETAIL_STANDARD = frozenset(
     {
         'title',
         'artist',
+        'artists',
         'album',
         'album_artist',
+        'album_artists',
         'track_number',
         'track_total',
         'disc_number',
@@ -180,8 +178,11 @@ TAG_TABLE: tuple[TagRow, ...] = (
     # name, kind, Vorbis, ID3v2.4, MP4, APEv2
     TagRow('title', _TEXT, 'TITLE', 'TIT2', '\xa9nam', 'TITLE'),
     TagRow('artist', _MULTI, 'ARTIST', 'TPE1', '\xa9ART', 'ARTIST'),
+    TagRow('artists', _MULTI, 'ARTISTS', 'TXXX:ARTISTS', freeform('ARTISTS'), 'ARTISTS'),
     TagRow('album', _TEXT, 'ALBUM', 'TALB', '\xa9alb', 'ALBUM'),
     TagRow('album_artist', _MULTI, 'ALBUMARTIST', 'TPE2', 'aART', 'ALBUMARTIST'),
+    TagRow('album_artists', _MULTI, 'ALBUMARTISTS', 'TXXX:ALBUMARTISTS',
+           freeform('ALBUMARTISTS'), 'ALBUMARTISTS'),
     TagRow('track_number', _PAIR, 'TRACKNUMBER', 'TRCK', 'trkn', 'TRACKNUMBER'),
     TagRow('track_total', _PAIR, 'TRACKTOTAL', 'TRCK', 'trkn', 'TRACKTOTAL'),
     TagRow('disc_number', _PAIR, 'DISCNUMBER', 'TPOS', 'disk', 'DISCNUMBER'),
@@ -250,7 +251,7 @@ TAG_TABLE: tuple[TagRow, ...] = (
            'ORCHESTRA', rich_credits=True),
     # Style is a genre (Release Details); Tag Detail Standard includes it.
     TagRow('style', _MULTI, 'STYLE', 'TXXX:STYLE', freeform('STYLE'), 'STYLE'),
-    # TIT1 is where iTunes reads the work from ID3.
+    # TIT1 stores the work title in ID3.
     TagRow('work', _TEXT, 'WORK', ('TIT1', 'TXXX:WORK'), '\xa9wrk', 'WORK', rich_credits=True),
     TagRow('movement', _TEXT, 'MOVEMENTNAME', 'MVNM', '\xa9mvn', 'MOVEMENTNAME',
            rich_credits=True),

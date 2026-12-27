@@ -7,10 +7,14 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 
+from ready2rip.i18n import _
 from ready2rip.util import run_tool
 
 log = logging.getLogger(__name__)
@@ -23,6 +27,7 @@ _CDS_TRAY_OPEN = 2
 _CDS_DRIVE_NOT_READY = 3
 _CDS_DISC_OK = 4
 _CDROMEJECT = 0x5309
+_CDROM_LOCKDOOR = 0x5329
 
 # After a rip the kernel / drive may still hold the device briefly.
 _EJECT_ATTEMPTS = 6
@@ -49,13 +54,13 @@ class DriveStatus:
     @property
     def label(self) -> str:
         return {
-            DriveTrayState.UNKNOWN: 'Unknown',
-            DriveTrayState.TRAY_OPEN: 'Tray open',
-            DriveTrayState.NO_DISC: 'No disc',
-            DriveTrayState.NOT_READY: 'Drive not ready',
-            DriveTrayState.DISC_OK: 'Disc ready',
-            DriveTrayState.MISSING: 'Drive not found',
-        }.get(self.state, 'Unknown')
+            DriveTrayState.UNKNOWN: _('Unknown'),
+            DriveTrayState.TRAY_OPEN: _('Tray open'),
+            DriveTrayState.NO_DISC: _('No disc'),
+            DriveTrayState.NOT_READY: _('Drive not ready'),
+            DriveTrayState.DISC_OK: _('Disc ready'),
+            DriveTrayState.MISSING: _('Drive not found'),
+        }.get(self.state, _('Unknown'))
 
 
 def query_drive_status(device: str = '/dev/sr0') -> DriveStatus:
@@ -66,24 +71,24 @@ def query_drive_status(device: str = '/dev/sr0') -> DriveStatus:
         return DriveStatus(
             device=device or '',
             state=DriveTrayState.MISSING,
-            message='No device configured',
+            message=_('No disc drive connected'),
         )
     try:
         device = validate_device_path(device)
-    except ValueError as exc:
+    except ValueError:
         return DriveStatus(
             device=device,
             state=DriveTrayState.MISSING,
-            message=str(exc),
+            message=_('No disc drive connected'),
         )
 
     try:
         fd = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
-    except OSError as exc:
+    except OSError:
         return DriveStatus(
             device=device,
             state=DriveTrayState.MISSING,
-            message=str(exc),
+            message=_('Cannot open the disc drive'),
         )
 
     try:
@@ -96,7 +101,7 @@ def query_drive_status(device: str = '/dev/sr0') -> DriveStatus:
         return DriveStatus(
             device=device,
             state=DriveTrayState.UNKNOWN,
-            message=str(exc),
+            message=_('Could not read the disc drive'),
         )
     finally:
         try:
@@ -165,6 +170,62 @@ def _eject_via_ioctl(device: str) -> tuple[bool, str]:
             pass
 
 
+def set_tray_lock(device: str, locked: bool) -> bool:
+    """Lock or unlock the optical tray with ``CDROM_LOCKDOOR``.
+
+    Returns True when the ioctl succeeds. Missing devices, non-Linux hosts,
+    and permission or sandbox failures are logged at debug level and return
+    False so a rip can continue.
+    """
+    if not sys.platform.startswith('linux'):
+        log.debug('Tray lock skipped on %s: not Linux', device)
+        return False
+    if not device:
+        log.debug('Tray lock skipped: no device')
+        return False
+    try:
+        from ready2rip.util import validate_device_path
+
+        device = validate_device_path(device)
+    except ValueError as exc:
+        log.debug('Tray lock skipped for %s: %s', device, exc)
+        return False
+
+    try:
+        fd = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as exc:
+        log.debug('Tray lock open failed on %s: %s', device, exc)
+        return False
+
+    try:
+        import fcntl
+
+        fcntl.ioctl(fd, _CDROM_LOCKDOOR, 1 if locked else 0)
+        return True
+    except OSError as exc:
+        log.debug('CDROM_LOCKDOOR %s failed on %s: %s', 'lock' if locked else 'unlock', device, exc)
+        return False
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+@contextmanager
+def locked_tray(device: str) -> Iterator[None]:
+    """Keep *device* tray locked for the duration of the block.
+
+    Unlock always runs, including when the body raises. Lock failures do not
+    abort the caller.
+    """
+    set_tray_lock(device, True)
+    try:
+        yield
+    finally:
+        set_tray_lock(device, False)
+
+
 def eject_drive(
     device: str = '/dev/sr0',
     *,
@@ -184,7 +245,7 @@ def eject_drive(
         return False, str(exc)
 
     tries = max(1, int(attempts))
-    last_err = 'Eject failed'
+    last_err = _('Eject failed')
     for attempt in range(tries):
         if attempt > 0:
             time.sleep(max(0.0, float(delay_s)))
@@ -214,21 +275,21 @@ def eject_drive(
     return False, last_err
 
 
-def empty_tray_copy(state: DriveTrayState, device: str) -> tuple[str, str] | None:
+def empty_tray_copy(state: DriveTrayState) -> tuple[str, str] | None:
     """Status-page title and description for an empty or missing drive."""
     if state is DriveTrayState.TRAY_OPEN:
         return (
-            'Tray Open',
-            f'The drive tray is open on {device}. Insert a disc and close the tray.',
+            _('Tray Open'),
+            _('The drive tray is open. Insert a disc and close the tray.'),
         )
     if state is DriveTrayState.NO_DISC:
         return (
-            'No Disc',
-            f'Tray is closed but no disc is in {device}. Insert an audio CD.',
+            _('No Disc'),
+            _('The tray is closed, but there is no disc in the drive. Insert an audio CD.'),
         )
     if state is DriveTrayState.MISSING:
         return (
-            'Drive Not Found',
-            f'Cannot open {device}. Check the optical device path in Preferences.',
+            _('Drive Not Found'),
+            _('No disc drive connected. Connect a disc drive and try again.'),
         )
     return None

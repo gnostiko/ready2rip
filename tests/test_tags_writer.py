@@ -18,19 +18,34 @@ from ready2rip.tags.writer import (
 )
 
 
-def test_artist_names_multi_value_and_feat() -> None:
+def test_artist_names_follow_each_style() -> None:
     value = 'Main; Guest; Other'
-    assert _artist_names_for_tags(value, style='semicolon') == [
+    assert _artist_names_for_tags(value, style='separate') == [
         'Main',
         'Guest',
         'Other',
     ]
+    assert _artist_names_for_tags(value, style='semicolon') == ['Main; Guest; Other']
     assert _artist_names_for_tags(value, style='slash') == [
         'Main',
         'Guest',
         'Other',
     ]
     assert _artist_names_for_tags(value, style='feat') == ['Main feat. Guest & Other']
+    assert _artist_names_for_tags(value, style='feat_title') == ['Main']
+
+
+def test_semicolon_artist_tag_is_not_resplit() -> None:
+    album = AlbumMetadata(
+        title='Album',
+        artist='Main; Guest',
+        tracks=[TrackMetadata(number=1, title='Song', artist='Main; Guest')],
+    )
+    values = tag_values(album, 1, artist_style='semicolon')
+    assert values['artist'] == ('Main; Guest',)
+    assert values['album_artist'] == ('Main; Guest',)
+    assert values['artists'] == ('Main', 'Guest')
+    assert values['album_artists'] == ('Main', 'Guest')
 
 
 def test_people_tag_values_never_keeps_semicolon_blob() -> None:
@@ -118,7 +133,7 @@ def test_vorbis_writes_date_barcode_isrc() -> None:
     assert audio['BARCODE'] == ['0123456789012']
     assert audio['ISRC'] == ['USRC17607839']
     assert audio['CATALOGNUMBER'] == ['CAT']
-    # Release Details fields are written (Picard names); non-UUID IDs are not.
+    # Release Details fields are written; non-UUID IDs are not.
     assert audio['RELEASECOUNTRY'] == ['GB']
     assert 'MUSICBRAINZ_ALBUMID' not in audio
     # Malformed IDs are not written, and nothing is invented for missing values.
@@ -208,8 +223,8 @@ def test_vorbis_encoder_and_encoded_by() -> None:
     assert audio['ENCODED-BY'] == ['ready2rip 0.4.65']
     assert 'COMMENT' not in audio
 
-    _write_vorbis(audio, tag_values(album, 1, encoder='LAME 3.100', encoded_by=None))
-    assert audio['ENCODER'] == ['LAME 3.100']
+    _write_vorbis(audio, tag_values(album, 1, encoder='ffmpeg (libmp3lame)', encoded_by=None))
+    assert audio['ENCODER'] == ['ffmpeg (libmp3lame)']
     assert 'ENCODED-BY' not in audio
     assert 'COMMENT' not in audio
 

@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="data/icons/hicolor/512x512/apps/io.github.gnostiko.ready2rip.png" width="128" alt="Ready2Rip icon">
+<img src="data/icons/hicolor/512x512/apps/io.github.gnostiko.ready2rip.png" width="128" alt="Ready to Rip icon">
 
-# Ready2Rip
+# Ready to Rip
 
 Secure CD ripper
 
-Ready2Rip lets you accurately rip audio CDs to lossless files with automatic metadata, cover art, lyrics, ReplayGain and more.
+Copy an audio CD into your Music folder. Ready to Rip looks up the release, lets you correct the album and track details, and writes tagged files with cover art, lyrics, and ReplayGain.
 
 <a href="https://flathub.org/apps/io.github.gnostiko.ready2rip">
   <img width="200" alt="Get it on Flathub" src="https://flathub.org/api/badge?locale=en">
@@ -15,41 +15,41 @@ Ready2Rip lets you accurately rip audio CDs to lossless files with automatic met
 </div>
 
 <p align="center">
-  <img src="data/screenshots/main.png" width="49%" alt="Ready2Rip main window">
-  <img src="data/screenshots/main-dark.png" width="49%" alt="Ready2Rip in dark style">
+  <img src="data/screenshots/main.png" width="49%" alt="Ripping a CD">
+  <img src="data/screenshots/track-details.png" width="49%" alt="Track credits">
 </p>
 
 <details>
 <summary><b>More screenshots</b></summary>
 
 <p align="center">
-  <img src="data/screenshots/track-details.png" width="49%" alt="Expanded track metadata">
   <img src="data/screenshots/preferences-ripping.png" width="49%" alt="Ripping preferences">
   <img src="data/screenshots/preferences-output.png" width="49%" alt="Output preferences">
-  <img src="data/screenshots/main-narrow.png" width="24%" alt="Narrow window layout">
+  <img src="data/screenshots/preferences-metadata.png" width="49%" alt="Metadata preferences">
+  <img src="data/screenshots/main-narrow.png" width="24%" alt="Narrow layout">
 </p>
 
 </details>
 
 ## Features
 
-- **Secure extraction.** libcdio-paranoia with drive sample-offset correction, dual-pass Test & Copy with drive-cache defeat, and AccurateRip verification.
-- **Lossless archive formats with an optional portable copy.** FLAC, WAV, AIFF, WavPack or ALAC, plus MP3, AAC, Opus or Ogg Vorbis encoded from the same ripped PCM.
-- **Extensive tagging.** Automatic MusicBrainz lookup, search by disc ID or release URL, editable album and track fields, covers from the Cover Art Archive and iTunes, and lyrics from LRCLIB as tags, `.lrc`/`.txt` files, or both.
-- **Built for archivists.** Rip logs with an EAC-style checksum, CUE sheets, full disc images, Hidden Track One Audio (saved as track 00), CD-TEXT/MCN/ISRC read from the disc, and mixed-mode / CD-Extra data tracks.
-- **Built for GNOME.** GTK 4 and libadwaita, with an adaptive layout that works down to narrow windows.
+- **Secure extraction.** libcdio-paranoia with drive sample-offset correction, dual-pass Test & Copy with drive-cache defeat, and AccurateRip verification. Fast First Pass is on by default and keeps a single fast read only when AccurateRip confirms the track.
+- **Lossless archive formats with an optional portable copy.** FLAC, ALAC, WavPack, WAV or AIFF, plus MP3, AAC, Opus or Ogg Vorbis encoded from the same ripped PCM.
+- **Extensive tagging.** Automatic MusicBrainz lookup, search by disc ID or release URL, editable album and track fields, covers from the Cover Art Archive and the iTunes Search API, and lyrics from LRCLIB as tags, `.lrc`/`.txt` files, or both. Multiple artists can be written as separate tags or as a single credit.
+- **Built for archivists.** Rip logs with a Rijndael-256 checksum, CUE sheets that record pre-emphasis, full disc images, Hidden Track One Audio (saved as track 00), CD-TEXT/MCN/ISRC read from the disc, and mixed-mode / CD-Extra data tracks.
+- **A GNOME interface.** GTK 4 and libadwaita. Wide windows show album details beside the track list. Preferences can be searched, and file and folder naming have their own page.
 
 ## Usage
 
-1. **Insert a CD.** Ready2Rip detects it and lists the tracks.
-2. **Check the metadata.** If it picked the wrong release, search by disc ID or paste a MusicBrainz release URL.
-3. **Rip.** Press Rip or <kbd>Ctrl</kbd>+<kbd>R</kbd>. Files go to your Music folder.
+1. **Insert a CD.** Ready to Rip detects it and lists the tracks. You can also open an audio CD from the desktop.
+2. **Check the metadata.** If it picked the wrong release, search by disc ID or paste a MusicBrainz release URL. You can edit the details or drop a cover onto the artwork.
+3. **Rip.** Press Rip or <kbd>Ctrl</kbd>+<kbd>R</kbd>. The drive tray stays locked until the rip finishes, is cancelled, or fails. Files go to your Music folder. A finished rip can show a summary with a button to open that folder.
 
 <details>
 <summary><b>Tips</b></summary>
 
-- The first time you rip, or when you switch drives, Ready2Rip offers to measure your drive's sample offset. AccurateRip needs it, and you can also look it up on [AccurateRip's drive offset list](http://accuraterip.com/driveoffsets.htm).
-- By default, files are written as `{album_artist}/{dated_album}/{disc_track} - {title}` under your Music folder, where `{disc_track}` becomes `1-01` on multi-disc albums. You can pick a preset or write your own album-folder and filename templates in Preferences, with a live preview.
+- The first time you use a drive, Ready to Rip offers to measure its sample offset. Each optical drive keeps its own offset. AccurateRip needs it, and you can also look it up on [AccurateRip's drive offset list](http://accuraterip.com/driveoffsets.htm).
+- By default, files are written as `{album_artist}/{dated_album}/{disc_track} - {title}` under your Music folder, where `{disc_track}` becomes `1-01` on multi-disc albums. Preferences has a File & Folder Naming page where you can pick a preset or write your own templates, with a live preview.
 
 </details>
 
@@ -57,7 +57,7 @@ Ready2Rip lets you accurately rip audio CDs to lossless files with automatic met
 
 ### Architecture
 
-Ready2Rip is a Python 3.11+ GTK 4 / libadwaita application (`Adw.Application`) built on PyGObject. Preferences are stored in GSettings (`io.github.gnostiko.ready2rip`) through `SettingsStore`, and runtime paths and the version come from a `config.py` generated by Meson.
+Ready to Rip is a Python 3.11+ GTK 4 / libadwaita application (`Adw.Application`) built on PyGObject. Preferences are stored in GSettings (`io.github.gnostiko.ready2rip`) through `SettingsStore`, and runtime paths and the version come from a `config.py` generated by Meson.
 
 - **UI and engine are separated.** The rip engine (`ready2rip.rip`) is composed of mixins for extraction, paranoia control, encoding, verification and Copy Image. Many helpers (CUE sheets, naming, rip-log checksums, progress mapping, adaptive-layout rules) import no GTK, so they can be unit-tested without a display.
 - **Background work stays off the main loop.** Disc probing, metadata lookups, artwork and lyrics downloads, and ripping run on worker threads. Results are delivered back to the GTK main loop with `GLib.idle_add`.
@@ -66,9 +66,9 @@ Ready2Rip is a Python 3.11+ GTK 4 / libadwaita application (`Adw.Application`) b
 
 ### Ripping pipeline
 
-1. **Detect and inspect the disc.** Ready2Rip reads the TOC and checks the drive's lead-in/lead-out overread capability. It reads CD-TEXT, MCN and ISRC from the disc over MMC commands; these only fill gaps that online metadata leaves empty. It detects INDEX 00 pregaps with `cdrdao` when installed, otherwise by binary-searching the Q subchannel.
+1. **Detect and inspect the disc.** Ready to Rip reads the TOC, including the pre-emphasis flag on each track, and checks the drive's lead-in/lead-out overread capability. It reads CD-TEXT, MCN and ISRC from the disc over MMC commands; these only fill gaps that online metadata leaves empty. It detects INDEX 00 pregaps by binary-searching the Q subchannel.
 2. **Look up metadata.** MusicBrainz lookup by Disc ID, with fuzzy TOC matching and CD stubs as fallbacks, plus cover art and optional lyrics (see [Metadata, artwork and lyrics](#metadata-artwork-and-lyrics)).
-3. **Extract and verify.** HTOA (if present), then each selected track, then any mixed-mode data tracks. Each audio track is read with `cd-paranoia`, checked for exact TOC length in Secure mode, and compared with AccurateRip.
+3. **Extract and verify.** The tray is locked for the rip and unlocked before Auto-Eject. HTOA (if present), then each selected track, then any mixed-mode data tracks. Each audio track is read with `cd-paranoia`, checked for exact TOC length in Secure mode, and compared with AccurateRip.
 4. **Encode.** The ripped WAV is encoded to the Archive Format, and optionally to the Portable Copy, with FFmpeg. Lossless encodes are decoded again and compared with the source PCM.
 5. **Tag and analyze.** Metadata, artwork and lyrics are written with mutagen. Track gain is calculated while ripping, and ReplayGain values are written as tracks finish.
 6. **Finish.** ReplayGain album values, the CUE sheet, the rip log and the archival outcome are written, and a desktop notification reports the result.
@@ -83,40 +83,41 @@ Ready2Rip is a Python 3.11+ GTK 4 / libadwaita application (`Adw.Application`) b
 
 | Mode | `cd-paranoia` flags | Passes | Notes |
 | --- | --- | --- | --- |
-| **Secure** (default) | `--never-skip=500 -X -o 8 -e` | Test & Copy | Full paranoia; aborts rather than silently skipping. The only mode that can report Secure OK. |
-| **Normal** | `--never-skip=500 -o 8 -e` | Single | Paranoia with repair/interpolation allowed; no Test & Copy. |
+| **Secure** (default) | `--never-skip=40 -X -o 8 -e` | Test & Copy | Full paranoia; aborts rather than silently skipping. The only mode that can report Secure OK. Fast First Pass is on by default. |
 | **Burst** | `-Z -e` | Single | Paranoia disabled; fastest; never Secure-grade. |
 
+- **Fast First Pass** (on by default) tries one fast read first when Secure mode, AccurateRip, and a calibrated drive offset are all available. The fast read is kept only when AccurateRip matches. Otherwise it is discarded and Secure Test & Copy starts from scratch. Copy Image stays on standard Secure Test & Copy.
 - **Drive offset.** A non-zero sample offset is passed as `-O <offset>`. With libcdio-paranoia, `--force-overread` is added when the offset is non-zero and the drive can overread the relevant edge. If the drive cannot overread, the missing edge samples are filled with silence. AccurateRip still verifies, because it skips the first and last 5 sectors.
-- **Test & Copy.** Secure mode reads each track twice and compares CRC32 of the PCM. Between the two reads, Ready2Rip defeats the drive's audio cache by seeking to and reading a distant, non-overlapping part of the disc. On a mismatch, the pair is retried up to 3 more times (4 attempts in total).
-- **Burst Fallback** (off by default) allows one burst re-read of a track or image after the Secure retries are exhausted. Fallback burst audio is not CRC-verified and makes the rip non-archival.
+- **Read recovery.** libcdio-paranoia gets a 30-second MMC timeout so a damaged sector fails into retry instead of hanging. The first Secure pass runs at the drive's default speed. After a failed pass, abort-on-skip, or Test & Copy mismatch, later retries use 8× and then 4×. Burst and the Fast First Pass initial read stay at default speed.
+- **Test & Copy.** Secure mode reads each track twice and compares CRC32 of the PCM. Between the two reads, Ready to Rip defeats the drive's audio cache by seeking to and reading a distant, non-overlapping part of the disc. On a mismatch, the pair is retried up to 3 more times (4 attempts in total).
+- **Salvage Failed Tracks** (off by default) allows one fast re-read of a track or image after the Secure retries are exhausted. Salvaged audio is not CRC-verified and makes the rip non-archival.
 - **Offset calibration.** Drive setup rips reference audio and uses `ar_offset_scan` to find the offset whose AccurateRip checksums match the database, within a 180-second budget.
 
 ### Verification and outcomes
 
-- **AccurateRip.** Ready2Rip computes AccurateRip disc IDs and CRC v1/v2 for each track, fetches the disc record from `accuraterip.com`, and classifies each track as match, mismatch, not in database, or error.
-- **Lossless encode check.** After encoding FLAC, WavPack, ALAC or AIFF, Ready2Rip decodes the output with FFmpeg and compares the MD5 of the decoded PCM with the MD5 of the source WAV's data chunk. WAV output is the ripped PCM itself.
+- **AccurateRip.** Ready to Rip computes AccurateRip disc IDs and CRC v1/v2 for each track, fetches the disc record from `accuraterip.com`, and classifies each track as match, mismatch, not in database, or error.
+- **Lossless encode check.** After encoding FLAC, WavPack, ALAC or AIFF, Ready to Rip decodes the output with FFmpeg and compares the MD5 of the decoded PCM with the MD5 of the source WAV's data chunk. WAV output is the ripped PCM itself.
 - **Outcome tiers.** A finished rip reports three separate signals:
   - **Secure OK**: a clean Secure dual-pass.
   - **DB verified**: AccurateRip confirmed the tracks.
   - **Archival OK**: the overall archival result.
 - **What fails a rip.** Insecure fallback burst extraction, skipped existing tracks that were not re-verified, and verification infrastructure errors. AccurateRip mismatches and discs missing from the database are recorded as warnings in the log and summary, but never fail the rip.
-- **Rip log.** The optional detailed log records the TOC, drive, test/copy CRCs, AccurateRip results, burst use and encoder settings. It ends with an EAC-compatible checksum: Rijndael-256 CBC over the UTF-16-LE log text.
-- **CUE sheets.** Per-track rips get a multi-file CUE with INDEX 00 pregaps appended to the previous track. Copy Image gets a single-file image CUE. Data tracks are listed too.
+- **Rip log.** The optional detailed log records the TOC, drive, test/copy CRCs, AccurateRip results, burst use, encoder settings, and pre-emphasis on tracks that use it. It ends with a Rijndael-256 CBC checksum over the UTF-16-LE log text.
+- **CUE sheets.** Per-track rips get a multi-file CUE with INDEX 00 pregaps appended to the previous track. Copy Image gets a single-file image CUE. A pre-emphasized track gets `FLAGS PRE`. Data tracks are listed too.
 
 ### Encoding and formats
 
-All encoding is done by `ffmpeg`. Ready2Rip does not call standalone `flac`, `lame`, `opusenc` or `wavpack` binaries. The ripped PCM is passed through unchanged: no gain, EQ, fade, channel remix or forced resampling.
+All encoding is done by `ffmpeg`. Ready to Rip does not call standalone encoder binaries. The ripped PCM is passed through unchanged: no gain, EQ, fade, channel remix or forced resampling.
 
 | Role | Format | Encoder | Settings | Container |
 | --- | --- | --- | --- | --- |
 | Archive | FLAC | `flac` | `-compression_level` 0–8 (default 5) | `.flac` |
+| Archive | ALAC | `alac` | lossless | `.m4a` |
+| Archive | WavPack | `wavpack` | Fast / Normal / High / Very high (default High) | `.wv` |
 | Archive | WAV | none (PCM copy) | uncompressed CDDA PCM | `.wav` |
 | Archive | AIFF | `pcm_s16be` | classic AIFF, PCM unaltered | `.aiff` |
-| Archive | WavPack | `wavpack` | Fast / Normal / High / Very high (default High) | `.wv` |
-| Archive | ALAC | `alac` | lossless | `.m4a` |
 | Portable | MP3 | `libmp3lame` | VBR `-V9`…`-V0` or CBR 128–320 kbps (default V0) | `.mp3` |
-| Portable | AAC | native `aac` (AAC-LC) | VBR or CBR 128–320 kbps (default CBR 256) | `.m4a` |
+| Portable | AAC | native `aac` (AAC-LC) | CBR 128–320 kbps, or VBR 3 (~200 kbps) and VBR 5 (~270 kbps) (default CBR 256) | `.m4a` |
 | Portable | Opus | `libopus` | VBR bitrate (default 160 kbps) | `.opus` |
 | Portable | Ogg Vorbis | `libvorbis` | `-q:a` 4–10 (default 5) | `.ogg` |
 
@@ -125,13 +126,13 @@ AAC uses FFmpeg's native `aac` encoder, not `libfdk_aac`. The Portable Copy can 
 ### Metadata, artwork and lyrics
 
 - **MusicBrainz.** Lookups follow MusicBrainz guidance for CD rippers: exact Disc ID or fuzzy TOC match, then CD stubs, then text, barcode or catalogue-number search. Requests send the app's User-Agent and stay within 1 request per second. The Disc ID is computed from the TOC, using `libdiscid` through ctypes when available. Results are cached per disc across restarts.
-- **Cover art.** Covers come from the Cover Art Archive and the iTunes Search API (both on by default). Ready2Rip picks the highest-quality candidate and saves a full-resolution `cover.jpg` in the lossless album folder (unless a `cover.jpg` or `cover.png` is already there). Embedded covers are resized to a configurable longest edge (default 600 px; up to 800 px for lossy and 1200 px for lossless embeds). Embedding is on by default for lossy files and off for lossless files.
+- **Cover art.** Covers come from the Cover Art Archive and the iTunes Search API (both on by default). Ready to Rip picks the highest-quality candidate and saves a full-resolution `cover.jpg` in the lossless album folder (unless a `cover.jpg` or `cover.png` is already there). Embedded covers are resized to a configurable longest edge (default 600 px; up to 800 px for lossy and 1200 px for lossless embeds). Embedding is on by default for lossy files and off for lossless files.
 - **Lyrics.** Plain and synced lyrics come from [LRCLIB](https://lrclib.net) (off by default). For lossless rips they can be embedded as tags, written as `.lrc`/`.txt` sidecars, or both.
 - **ReplayGain.** Loudness is measured with FFmpeg's `ebur128` filter using the ReplayGain 2.0 reference of −18 LUFS, with true peak. Track gain is calculated while ripping, and album gain is applied at the end.
 
 ### Tagging
 
-Tags are written with mutagen according to one table (`tags/tag_table.py`) that maps each value to its key in every container. Names follow the [MusicBrainz Picard tag mapping](https://picard-docs.musicbrainz.org/en/latest/appendices/tag_mapping.html) where Picard defines one.
+Tags are written with mutagen according to one table (`tags/tag_table.py`) that maps each value to its key in every container.
 
 | Container formats | Tag type |
 | --- | --- |
@@ -144,12 +145,12 @@ Tags are written with mutagen according to one table (`tags/tag_table.py`) that 
 - **Tag Detail: Complete** adds release country, status, type and disambiguation; MusicBrainz release, release group, recording, release track, artist, album artist and disc IDs; original date and year; media; lyricist, conductor, producer, engineer, mixer, performer, ensemble and orchestra; and work/movement fields.
 - **Sort names** (artist, album artist, composer) are controlled by a separate toggle.
 - **Encoder tags.** `ENCODER` always records the codec tool and version. `ENCODED-BY` ("Ready2Rip <version>") is optional.
-- **Gapless AAC.** Ready2Rip writes the iTunes `iTunSMPB` gapless tag for AAC in `.m4a`, derived from the encoded file's own edit list.
-- **Multiple artists** can be written as `A; B; C`, `A / B / C`, or `A feat. B & C`.
+- **Gapless AAC.** Ready to Rip writes the iTunes `iTunSMPB` gapless tag for AAC in `.m4a`, derived from the encoded file's own edit list.
+- **Multiple artists** can be written as separate `ARTIST` tags, a single `A; B; C` string, `A feat. B & C`, or the primary artist with guests on the title. Single-string modes also write MusicBrainz `ARTISTS` / `ALBUMARTISTS`.
 
 ## Install
 
-Install Ready2Rip from [Flathub](https://flathub.org/apps/io.github.gnostiko.ready2rip) with GNOME Software or KDE Discover, or from a terminal:
+Install Ready to Rip from [Flathub](https://flathub.org/apps/io.github.gnostiko.ready2rip) with GNOME Software or KDE Discover, or from a terminal:
 
 ```bash
 flatpak install flathub io.github.gnostiko.ready2rip
@@ -177,7 +178,7 @@ The AppImage bundles FFmpeg 9.1, so no separate host `ffmpeg` install is needed.
 
 ## Build from source
 
-You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, Pillow, libcdio-paranoia (`cd-paranoia`, not classic Xiph `cdparanoia`), and `ffmpeg` with the `flac`, `libmp3lame`, `libopus`, `libvorbis`, `wavpack` and `alac` encoders. `cdrdao` is optional and adds INDEX 00 pregap detection.
+You need Python 3.11 or newer, PyGObject with GTK 4 and libadwaita, mutagen, Pillow, libcdio-paranoia (`cd-paranoia`), and `ffmpeg` with the `flac`, `libmp3lame`, `libopus`, `libvorbis`, `wavpack` and `alac` encoders.
 
 ```bash
 # Fedora (use RPM Fusion's full ffmpeg for MP3)

@@ -17,7 +17,9 @@ gi.require_version('Adw', '1')
 
 from gi.repository import Adw, GLib, Gtk
 
+from ready2rip.i18n import C_, _, ngettext
 from ready2rip.metadata.release_search import ReleaseCandidate, match_badge, match_tooltip
+from ready2rip.ui.release_thumbs import CoverThumbLoader, make_thumb_slot
 
 
 class ChooseReleaseDialog(Adw.Dialog):
@@ -31,22 +33,24 @@ class ChooseReleaseDialog(Adw.Dialog):
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
-        self.set_title('Choose Release')
+        self.set_title(_('Choose Release'))
         self.set_content_width(560)
         self._candidates = list(candidates)
         self._disc_track_count = max(0, int(disc_track_count or 0))
         self._chosen: ReleaseCandidate | None = None
         self._rows: list[tuple[Gtk.CheckButton, ReleaseCandidate]] = []
+        self._thumbs = CoverThumbLoader()
+        self.connect('closed', lambda *_: self._thumbs.close())
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.set_show_start_title_buttons(False)
         header.set_show_end_title_buttons(False)
-        cancel = Gtk.Button(label='Cancel')
+        cancel = Gtk.Button(label=C_('button', 'Cancel'))
         cancel.connect('clicked', lambda *_: self.close())
         header.pack_start(cancel)
 
-        self._apply_btn = Gtk.Button(label='Use Selected')
+        self._apply_btn = Gtk.Button(label=_('Use Selected'))
         self._apply_btn.add_css_class('suggested-action')
         self._apply_btn.connect('clicked', self._on_apply)
         header.pack_end(self._apply_btn)
@@ -60,13 +64,16 @@ class ChooseReleaseDialog(Adw.Dialog):
         scroll.set_max_content_height(520)
         clamp = Adw.Clamp(maximum_size=520, tightening_threshold=400)
         if self._disc_track_count > 0:
-            description = (
-                f'Choose the release that matches this disc ({self._disc_track_count} tracks)'
-            )
+            # Translators: {n} is the inserted disc track count.
+            description = ngettext(
+                'Choose the release that matches this disc ({n} track)',
+                'Choose the release that matches this disc ({n} tracks)',
+                self._disc_track_count,
+            ).format(n=self._disc_track_count)
         else:
-            description = 'Choose the release that matches this disc'
+            description = _('Choose the release that matches this disc')
         group = Adw.PreferencesGroup(
-            title='Matches',
+            title=_('Matches'),
             description=description,
             margin_top=12,
             margin_bottom=12,
@@ -77,7 +84,7 @@ class ChooseReleaseDialog(Adw.Dialog):
         group_root: Gtk.CheckButton | None = None
         for i, cand in enumerate(self._candidates):
             # ActionRow title/subtitle are Pango markup (& in labels breaks otherwise).
-            title = GLib.markup_escape_text(cand.title or 'Unknown Album')
+            title = GLib.markup_escape_text(cand.title or _('Unknown Album'))
             if cand.disambiguation:
                 alpha = '<span alpha="60%">'
                 title += f' {alpha}({GLib.markup_escape_text(cand.disambiguation)})</span>'
@@ -94,6 +101,10 @@ class ChooseReleaseDialog(Adw.Dialog):
             elif group_root is not None:
                 check.set_group(group_root)
             row.add_prefix(check)
+            slot, frame = make_thumb_slot()
+            row.add_prefix(slot)
+            if cand.release_id:
+                self._thumbs.queue(cand.release_id, frame)
             row.set_activatable_widget(check)
 
             text, style = match_badge(cand, self._disc_track_count)

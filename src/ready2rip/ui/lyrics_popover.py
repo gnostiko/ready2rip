@@ -9,6 +9,7 @@ gi.require_version('Gtk', '4.0')
 
 from gi.repository import Gtk, Pango
 
+from ready2rip.i18n import _
 from ready2rip.metadata.lyrics import LyricsView
 
 # Keep the popover readable on small windows and tall on big ones.
@@ -36,7 +37,7 @@ def build_lyrics_popover(view: LyricsView | None, number: int) -> Gtk.Popover:
     box.set_margin_end(0)
 
     if view is None:
-        empty = Gtk.Label(label='No lyrics', xalign=0.0)
+        empty = Gtk.Label(label=_('No lyrics'), xalign=0.0)
         empty.add_css_class('dimmed')
         empty.set_margin_start(12)
         empty.set_margin_end(12)
@@ -47,7 +48,7 @@ def build_lyrics_popover(view: LyricsView | None, number: int) -> Gtk.Popover:
     header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     header.set_margin_start(12)
     header.set_margin_end(12)
-    title = Gtk.Label(label=view.title or f'Track {number:02d}', xalign=0.0)
+    title = Gtk.Label(label=view.title or _('Track {n}').format(n=f'{number:02d}'), xalign=0.0)
     title.add_css_class('heading')
     title.set_ellipsize(Pango.EllipsizeMode.END)
     title.set_max_width_chars(TEXT_CHARS)
@@ -81,7 +82,13 @@ def build_lyrics_popover(view: LyricsView | None, number: int) -> Gtk.Popover:
     popover.set_child(box)
     popover.update_property(
         [Gtk.AccessibleProperty.LABEL],
-        [f'{view.caption} lyrics: {view.title or f"Track {number:02d}"}'],
+        [
+            # Translators: {caption} is Synced or Plain; {title} is the track title.
+            _('{caption} lyrics: {title}').format(
+                caption=view.caption,
+                title=view.title or _('Track {n}').format(n=f'{number:02d}'),
+            )
+        ],
     )
 
     def _focus_scroller(_popover) -> None:

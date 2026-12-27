@@ -19,6 +19,7 @@ gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gdk, Gtk
 
+from ready2rip.i18n import _
 from ready2rip.metadata.album_edit import mark_album_edited
 from ready2rip.metadata.models import AlbumMetadata
 from ready2rip.metadata.release_details import (
@@ -44,6 +45,7 @@ from ready2rip.metadata.release_details import (
     normalize_status,
     release_url,
 )
+from ready2rip.ui.album_edit import constrain_column_row
 
 if TYPE_CHECKING:
     from ready2rip.window import Ready2RipWindow
@@ -60,43 +62,45 @@ class ReleaseDetails:
         self._editable = True
         self._editing = False
 
-        self.expander = Adw.ExpanderRow(title='Additional Release Tags')
-        self._edit_button = Gtk.Button(label='Edit', valign=Gtk.Align.CENTER)
+        self.expander = Adw.ExpanderRow(title=_('Additional Release Tags'))
+        self._edit_button = Gtk.Button(label=_('Edit'), valign=Gtk.Align.CENTER)
         self._edit_button.add_css_class('flat')
         self._edit_button.connect('clicked', self._on_edit_clicked)
         self.expander.add_suffix(self._edit_button)
         group.add(self.expander)
 
         self._empty_row = Adw.ActionRow(
-            title='No Additional Release Tags Yet',
-            subtitle='Choose Edit to add a label, catalog number, barcode and more',
+            title=_('No Additional Release Tags Yet'),
+            subtitle=_('Choose Edit to add a label, catalog number, barcode and more'),
             use_markup=False,
         )
         self._empty_row.add_css_class('dimmed')
+        constrain_column_row(self._empty_row)
         self.expander.add_row(self._empty_row)
 
         for spec in TEXT_FIELDS_TOP:
             self._add_entry(spec)
         self._status_row, self._status_items = self._add_combo(
-            'Release Status', 'status', RELEASE_STATUSES
+            _('Release Status'), 'status', RELEASE_STATUSES
         )
         self._type_row, self._type_items = self._add_combo(
-            'Release Type', 'release_group_primary_type', RELEASE_TYPES
+            _('Release Type'), 'release_group_primary_type', RELEASE_TYPES
         )
         for spec in TEXT_FIELDS_EDITION + TEXT_FIELDS_ARTIST:
             self._add_entry(spec)
 
-        self._compilation = Adw.SwitchRow(title='Compilation')
+        self._compilation = Adw.SwitchRow(title=_('Compilation'))
         self._compilation.connect('notify::active', self._on_compilation)
         self.expander.add_row(self._compilation)
-        self._views['compilation'] = self._add_view('Compilation')
+        self._views['compilation'] = self._add_view(_('Compilation'))
 
-        self._release_id_row = self._add_id_row('MusicBrainz Release ID')
-        self._group_id_row = self._add_id_row('MusicBrainz Release Group ID')
-        self._artist_id_row = self._add_id_row('MusicBrainz Album Artist ID')
-        self._disc_id_row = self._add_id_row('MusicBrainz Disc ID')
+        self._release_id_row = self._add_id_row(_('MusicBrainz Release ID'))
+        self._group_id_row = self._add_id_row(_('MusicBrainz Release Group ID'))
+        self._artist_id_row = self._add_id_row(_('MusicBrainz Album Artist ID'))
+        self._disc_id_row = self._add_id_row(_('MusicBrainz Disc ID'))
 
-        self._open_row = Adw.ActionRow(title='Open in MusicBrainz', activatable=True)
+        self._open_row = Adw.ActionRow(title=_('Open in MusicBrainz'), activatable=True)
+        constrain_column_row(self._open_row)
         self._open_row.add_suffix(
             Gtk.Image(
                 icon_name='adw-external-link-symbolic',
@@ -122,12 +126,16 @@ class ReleaseDetails:
         """Read-only "property" row (title above, value below)."""
         row = Adw.ActionRow(title=title, use_markup=False, subtitle_selectable=True)
         row.add_css_class('property')
+        constrain_column_row(row)
         self.expander.add_row(row)
         return row
 
     def _add_entry(self, spec: TextField) -> Adw.EntryRow:
-        self._views[spec.attr] = self._add_view(spec.title)
-        row = Adw.EntryRow(title=spec.title)
+        title = _(spec.title)
+        self._views[spec.attr] = self._add_view(title)
+        row = Adw.EntryRow(title=title)
+        constrain_column_row(row)
+        row.connect('map', lambda *_args: constrain_column_row(row))
         row.connect('changed', self._on_entry_changed, spec.attr)
         self.expander.add_row(row)
         self._entries[spec.attr] = row
@@ -135,22 +143,38 @@ class ReleaseDetails:
 
     def _add_combo(self, title: str, attr: str, choices: tuple[str, ...]):
         self._views[attr] = self._add_view(title)
-        items = Gtk.StringList.new(choice_list(choices, ''))
+        canonical = choice_list(choices, '')
+        items = Gtk.StringList.new([self._display_choice(value) for value in canonical])
         row = Adw.ComboRow(title=title, model=items)
+        constrain_column_row(row)
         row.connect('notify::selected', self._on_combo_changed, attr)
         self.expander.add_row(row)
+        row._ready2rip_choices = canonical  # type: ignore[attr-defined]
         return row, items
+
+    @staticmethod
+    def _display_choice(value: str) -> str:
+        """Show a translated label; stored MusicBrainz values stay English."""
+        if not value:
+            return ''
+        if value == NOT_SET or value in RELEASE_STATUSES or value in RELEASE_TYPES:
+            return _(value)
+        return value
 
     def _add_id_row(self, title: str) -> Adw.ActionRow:
         row = Adw.ActionRow(title=title, subtitle_selectable=True)
         row.add_css_class('property')
+        constrain_column_row(row)
         copy = Gtk.Button(
             icon_name='edit-copy-symbolic',
             valign=Gtk.Align.CENTER,
-            tooltip_text='Copy',
+            tooltip_text=_('Copy'),
             css_classes=['flat'],
         )
-        copy.update_property([Gtk.AccessibleProperty.LABEL], [f'Copy {title}'])
+        # Translators: {field} is the identifier row title.
+        copy.update_property(
+            [Gtk.AccessibleProperty.LABEL], [_('Copy {field}').format(field=title)]
+        )
         copy.connect('clicked', lambda *_: self._copy(row.get_subtitle() or ''))
         row.add_suffix(copy)
         self.expander.add_row(row)
@@ -190,8 +214,10 @@ class ReleaseDetails:
 
     def _set_combo(self, row, items: Gtk.StringList, choices, current: str) -> None:
         wanted = choice_list(choices, current)
-        if [items.get_string(i) for i in range(items.get_n_items())] != wanted:
-            items.splice(0, items.get_n_items(), wanted)
+        shown = [self._display_choice(value) for value in wanted]
+        if [items.get_string(i) for i in range(items.get_n_items())] != shown:
+            items.splice(0, items.get_n_items(), shown)
+        row._ready2rip_choices = wanted  # type: ignore[attr-defined]
         row.set_selected(wanted.index(current) if current else 0)
 
     def sync(self) -> None:
@@ -210,7 +236,7 @@ class ReleaseDetails:
         finally:
             self._suppress = False
         note = compilation_note(album)
-        self._compilation.set_subtitle(note)
+        self._compilation.set_subtitle(_(note) if note else '')
         self._compilation.set_sensitive(self._editable and not forced)
 
         # Edit mode shows the editors; otherwise the values, filled ones only.
@@ -225,17 +251,21 @@ class ReleaseDetails:
         rtype = normalize_release_type(album.release_group_primary_type) if album else ''
         self._status_row.set_visible(editing)
         self._type_row.set_visible(editing)
-        shown += self._show_view('status', status, editing)
-        shown += self._show_view('release_group_primary_type', rtype, editing)
+        shown += self._show_view('status', self._display_choice(status) if status else '', editing)
+        shown += self._show_view(
+            'release_group_primary_type',
+            self._display_choice(rtype) if rtype else '',
+            editing,
+        )
         self._compilation.set_visible(editing)
         comp_text = ''
         if active:
             reason = compilation_reason(album)
             comp_text = {
-                REASON_VARIOUS: 'Yes · Various Artists',
-                REASON_TYPE: 'Yes · MusicBrainz compilation',
-                REASON_ARTISTS: 'Yes · tracks by different artists',
-            }.get(reason, 'Yes')
+                REASON_VARIOUS: _('Yes · Various Artists'),
+                REASON_TYPE: _('Yes · MusicBrainz compilation'),
+                REASON_ARTISTS: _('Yes · tracks by different artists'),
+            }.get(reason, _('Yes'))
         shown += self._show_view('compilation', comp_text, editing)
         ids = any(row.get_subtitle() for row in self._id_rows())
         self._empty_row.set_visible(not editing and not shown and not ids)
@@ -256,7 +286,7 @@ class ReleaseDetails:
         button = self._edit_button
         has_album = self._window._album is not None and self._window._disc is not None
         button.set_sensitive(self._editable and has_album)
-        button.set_label('Done' if self._editing else 'Edit')
+        button.set_label(_('Done') if self._editing else _('Edit'))
         if self._editing:
             button.remove_css_class('flat')
             button.add_css_class('suggested-action')
@@ -324,8 +354,9 @@ class ReleaseDetails:
         album = self._album_for_edit()
         if album is None:
             return
-        item = row.get_selected_item()
-        value = item.get_string() if item is not None else ''
+        choices = getattr(row, '_ready2rip_choices', None) or []
+        idx = int(row.get_selected())
+        value = choices[idx] if 0 <= idx < len(choices) else ''
         setattr(album, attr, '' if value == NOT_SET else value)
         self._commit(album)
 
@@ -346,7 +377,7 @@ class ReleaseDetails:
         display = Gdk.Display.get_default()
         if display is not None:
             display.get_clipboard().set(text)
-        self._window._toast('Copied')
+        self._window._toast(_('Copied'))
 
     def _on_open(self, *_args) -> None:
         url = release_url(self._window._album)

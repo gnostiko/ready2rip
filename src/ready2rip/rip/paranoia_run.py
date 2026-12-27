@@ -183,6 +183,11 @@ def run_paranoia_streaming(
         )
         if register_proc is not None:
             register_proc(proc)
+        # Cancel can land between Popen and registration; stop immediately.
+        if cancelled():
+            stop_process(proc)
+            code = proc.returncode if proc.returncode is not None else -1
+            return parse_paranoia_stderr('', exit_code=code)
         assert proc.stderr is not None
         fd = proc.stderr.fileno()
         os.set_blocking(fd, False)

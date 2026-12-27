@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ready2rip.i18n import _, ngettext
+from ready2rip.startup_gate import RipKind
 from ready2rip.ui._window_shared import (
     DriveSetupDialog,
     DriveTrayState,
@@ -41,10 +43,9 @@ class DriveMonitorMixin:
         self._probe_in_flight = True
         # Keep the empty-state page honest while the worker reads the drive.
         if self.stack.get_visible_child_name() == 'empty':
-            self.status_page.set_title('Reading Disc')
+            self.status_page.set_title(_('Reading Disc'))
             self.status_page.set_description(
-                f'Reading the table of contents on {device}…\n'
-                'This can take a few seconds after you insert a CD.'
+                _('Reading the disc…\nThis can take a few seconds after you insert a CD.')
             )
 
         def work():
@@ -76,9 +77,11 @@ class DriveMonitorMixin:
             status, info, ids, err = result
             try:
                 if err is not None or status is None:
-                    self.status_page.set_title('Drive probe failed')
+                    self.status_page.set_title(_('Drive Probe Failed'))
                     self.status_page.set_description(
-                        f'{err or "Unknown error"}\nCheck the Device path in Preferences › Ripping.'
+                        _('{error}\nConnect a disc drive and try again.').format(
+                            error=err or _('Unknown error')
+                        )
                     )
                 else:
                     self._apply_probe_result(
@@ -95,7 +98,7 @@ class DriveMonitorMixin:
                 if reason == 'startup':
                     self._start_drive_monitor()
 
-        run_in_background(work, on_done, name=f'ready2rip-probe-{reason}')
+        run_in_background(work, on_done, name=f'ready2rip-probe-{reason}', owner=self)
 
     def _drive_poll_interval_ms(self) -> int:
         """Poll faster while waiting for a disc; back off when stable."""
@@ -131,30 +134,85 @@ class DriveMonitorMixin:
 
     def _poll_drive(self, *, force_refresh: bool) -> None:
         """Schedule a non-blocking tray check (never ioctl/cdparanoia on GTK thread)."""
-        if self._ripping or self._probe_in_flight or self._poll_in_flight:
+        if (
+            self._ripping
+            or getattr(self, '_rip_art_pending', False)
+            or self._probe_in_flight
+            or self._poll_in_flight
+        ):
             return
         device = self._current_device()
         self._device = device
         self._poll_generation += 1
         generation = self._poll_generation
         self._poll_in_flight = True
+        selected = device
 
         def work():
-            try:
-                return query_drive_status(device)
-            except Exception as exc:
-                log.debug('Drive poll failed: %s', exc)
-                return None
+            from ready2rip.disc.enumerate import enumerate_optical_drives, pick_active_drive
 
-        def on_done(status) -> None:
+            try:
+                drives = enumerate_optical_drives(allow_sgio=False)
+            except Exception as exc:
+                log.debug('Drive enumeration failed: %s', exc)
+                drives = []
+            states: dict[str, str] = {}
+            statuses = {}
+            for drive in drives:
+                try:
+                    st = query_drive_status(drive.device)
+                except Exception as exc:
+                    log.debug('Drive poll failed on %s: %s', drive.device, exc)
+                    continue
+                statuses[drive.device] = st
+                states[drive.device] = st.state.value
+            chosen = pick_active_drive(
+                drives,
+                selected_device=selected,
+                tray_states=states,
+            )
+            if chosen is None:
+                return None, {}, selected
+            status = statuses.get(chosen.device)
+            if status is None:
+                try:
+                    status = query_drive_status(chosen.device)
+                except Exception as exc:
+                    log.debug('Drive poll failed: %s', exc)
+                    return None, states, chosen.device
+            return status, states, chosen.device
+
+        def on_done(payload) -> None:
             self._poll_in_flight = False
             if generation != self._poll_generation:
                 return
-            if status is None or self._ripping or self._probe_in_flight:
+            if payload is None or self._ripping or self._probe_in_flight:
                 return
-            self._handle_drive_poll_result(device, status, force_refresh=force_refresh)
+            status, states, chosen = payload
+            prev_device = self._device
+            if chosen:
+                self._sync_connected_drives(states)
+            else:
+                self._sync_connected_drives(states)
+            if status is None:
+                if not states:
+                    from ready2rip.disc.drive_status import DriveStatus, DriveTrayState
 
-        run_in_background(work, on_done, name='ready2rip-drive-poll')
+                    missing = DriveStatus(
+                        device='',
+                        state=DriveTrayState.MISSING,
+                        message=_('No disc drive connected'),
+                    )
+                    self._handle_drive_poll_result('', missing, force_refresh=True)
+                return
+            switched = bool(chosen and prev_device and chosen != prev_device)
+            self._handle_drive_poll_result(
+                chosen or self._current_device(),
+                status,
+                force_refresh=force_refresh or switched,
+            )
+
+        run_in_background(work, on_done, name='ready2rip-drive-poll', owner=self)
 
     def _handle_drive_poll_result(
         self,
@@ -171,12 +229,12 @@ class DriveMonitorMixin:
         if prev != state or force_refresh:
             self._last_tray_state = state
 
-        empty = empty_tray_copy(state, device)
+        empty = empty_tray_copy(state)
         if empty is not None:
             if prev is not state:
                 if state is DriveTrayState.TRAY_OPEN or state is DriveTrayState.NO_DISC:
                     self._auto_rip_disc_key = None
-                    self._auto_rip_pending = False
+                    self.startup_gate.note_disc_removed()
                 title, description = empty
                 self._clear_disc_ui_for_empty(
                     title=title,
@@ -188,8 +246,10 @@ class DriveMonitorMixin:
             if prev is not DriveTrayState.NOT_READY:
                 if self.stack.get_visible_child_name() == 'empty':
                     self._set_status_page_icon(None)
-                    self.status_page.set_title('Drive Not Ready')
-                    self.status_page.set_description('Waiting for the drive to finish spinning up…')
+                    self.status_page.set_title(_('Drive Not Ready'))
+                    self.status_page.set_description(
+                        _('Waiting for the drive to finish spinning up…')
+                    )
             return
 
         if state is DriveTrayState.DISC_OK:
@@ -230,7 +290,8 @@ class DriveMonitorMixin:
         self._set_lookup_controls_sensitive(False)
         self._set_status_page_icon(icon_name)
         self.status_page.set_title(title)
-        self.status_page.set_description(description)
+        hint = self._multidisc_insert_hint()
+        self.status_page.set_description(hint or description)
         self._rebuild_track_list(None)
         self._fill_album_edit_fields(None)
         self._update_album_header(None, None)
@@ -245,18 +306,25 @@ class DriveMonitorMixin:
         return f'toc:{info.device}:{info.track_count}:{total}'
 
     def _maybe_schedule_auto_rip(self, disc_key: str) -> None:
+        gate = self.startup_gate
         settings = self.store.get()
         if not settings.auto_rip:
             return
-        if self._ripping or self._auto_rip_pending:
+        if self._ripping or gate.pending_rip is RipKind.AUTO:
             return
         if disc_key == self._auto_rip_disc_key:
             return
-        self._auto_rip_pending = True
-        self._toast('Auto-rip starting…')
+        if not gate.ready:
+            gate.request_rip(RipKind.AUTO)
+            return
+        gate.note_auto_rip_scheduled()
+        self._toast(_('Auto-rip starting…'))
 
         def _start() -> bool:
-            self._auto_rip_pending = False
+            if not gate.ready:
+                gate.request_rip(RipKind.AUTO)
+                return GLib.SOURCE_REMOVE
+            gate.clear_auto_rip()
             if self._ripping:
                 return GLib.SOURCE_REMOVE
             if self._disc is None or not self._disc.tracks:
@@ -282,11 +350,11 @@ class DriveMonitorMixin:
 
     def _refresh_disc(self, *, from_monitor: bool = False) -> None:
         """Kick off a background probe (never blocks the GTK main loop)."""
-        device = self._current_device()
+        device = self._sync_connected_drives() or self._current_device()
         self._device = device
         if not from_monitor and self.stack.get_visible_child_name() == 'empty':
-            self.status_page.set_title('Looking for a Disc')
-            self.status_page.set_description(f'Looking for an audio CD on {device}…')
+            self.status_page.set_title(_('Looking for a Disc'))
+            self.status_page.set_description(_('Looking for an audio CD…'))
         self._start_async_probe(
             device,
             reason='refresh',
@@ -308,7 +376,7 @@ class DriveMonitorMixin:
         self._drive_status = status
         self._last_tray_state = status.state
 
-        empty = empty_tray_copy(status.state, device)
+        empty = empty_tray_copy(status.state)
         if empty is not None:
             title, description = empty
             self._clear_disc_ui_for_empty(
@@ -333,26 +401,30 @@ class DriveMonitorMixin:
             self._set_lookup_controls_sensitive(False)
             self._set_status_page_icon(None)
             if status.state is DriveTrayState.NOT_READY:
-                self.status_page.set_title('Drive Not Ready')
+                self.status_page.set_title(_('Drive Not Ready'))
                 self.status_page.set_description(
-                    'Waiting for the drive to finish loading the disc…'
+                    _('Waiting for the drive to finish loading the disc…')
                 )
             else:
                 from ready2rip.util import find_cdparanoia
 
                 if find_cdparanoia() is None:
-                    self.status_page.set_title('cd-paranoia Required')
+                    self.status_page.set_title(_('cd-paranoia Required'))
                     self.status_page.set_description(
-                        'A disc is in the drive, but libcdio-paranoia was not found.\n'
-                        'Install it (Debian/Ubuntu: sudo apt install cd-paranoia; '
-                        'Fedora: sudo dnf install libcdio-paranoia), then '
-                        're-insert the disc or reopen Ready2Rip.'
+                        _(
+                            'A disc is in the drive, but libcdio-paranoia was not found.\n'
+                            'Install it (Debian/Ubuntu: sudo apt install cd-paranoia; '
+                            'Fedora: sudo dnf install libcdio-paranoia), then '
+                            're-insert the disc or reopen Ready to Rip.'
+                        )
                     )
                 else:
-                    self.status_page.set_title('No Audio CD Detected')
+                    self.status_page.set_title(_('No Audio CD Detected'))
                     self.status_page.set_description(
-                        f'A disc is present on {device}, but no audio tracks were found. '
-                        'Insert an audio CD.'
+                        _(
+                            'A disc is in the drive, but no audio tracks were found. '
+                            'Insert an audio CD.'
+                        )
                     )
             self._album = None
             self._rebuild_track_list(None)
@@ -405,32 +477,55 @@ class DriveMonitorMixin:
             self._prepare_embed_artwork()
             self._show_artwork(cached_art, announce=True)
 
+        pending = getattr(self, '_multidisc_continue', None)
+        if restored and pending and self._album is not None:
+            rid = (self._album.musicbrainz_release_id or '').strip()
+            if rid and rid != str(pending.get('release_id') or ''):
+                self._multidisc_continue = None
+
         if restored:
             origin = self._format_metadata_origin(
                 self._album.source if self._album is not None else None
             )
-            if origin != 'No metadata':
+            if origin != _('No metadata'):
                 self._toast(origin)
             else:
                 self._toast(
-                    f'Restored cached metadata · {info.track_count} tracks',
+                    ngettext(
+                        'Restored cached metadata · {n} track',
+                        'Restored cached metadata · {n} tracks',
+                        info.track_count,
+                    ).format(n=info.track_count),
                     timeout=3,
                 )
         else:
             n_data = len(info.data_tracks)
             if n_data:
                 self._toast(
-                    f'Found {info.track_count} audio tracks · {n_data} data',
+                    ngettext(
+                        'Found {n} audio track · {data} data',
+                        'Found {n} audio tracks · {data} data',
+                        info.track_count,
+                    ).format(n=info.track_count, data=n_data),
                     timeout=3,
                 )
             else:
-                self._toast(f'Found {info.track_count} audio tracks', timeout=3)
+                self._toast(
+                    ngettext(
+                        'Found {n} audio track',
+                        'Found {n} audio tracks',
+                        info.track_count,
+                    ).format(n=info.track_count),
+                    timeout=3,
+                )
 
         # Seed / gap-fill from CD-TEXT, MCN, and ISRC on the disc.
         self._start_disc_meta_enrich(force_ui=not restored)
 
-        # Only auto-lookup when we have nothing useful cached.
-        if settings.auto_lookup_metadata and not restored:
+        # Continue the same multi-disc release when the next disc is inserted.
+        if not restored and self._start_multidisc_continue():
+            pass
+        elif settings.auto_lookup_metadata and not restored:
             self._start_metadata_lookup()
 
         # Auto-rip when a new disc is detected (especially via monitor).
@@ -445,22 +540,52 @@ class DriveMonitorMixin:
 
         def on_closed(*_a) -> None:
             self.sync_options_from_store()
-            self.set_drive_setup_open(False)
-            pending = self._pending_rip_after_setup
-            self._pending_rip_after_setup = False
-            if pending:
-                if not needs_drive_setup(self.store):
+            pending = self.set_drive_setup_open(False)
+            saved = not needs_drive_setup(self.store)
+            if pending is RipKind.MANUAL:
+                if saved:
                     self._start_rip_after_offset_check()
                 else:
-                    self._toast('Calibrate the sample offset before ripping')
+                    self._toast(_('Calibrate the sample offset before ripping'))
+            elif pending is RipKind.AUTO and saved:
+                self._start_rip()
 
         dialog.connect('closed', on_closed)
         dialog.present(self)
 
-    def set_drive_setup_open(self, is_open: bool) -> None:
+    def set_drive_setup_open(self, is_open: bool) -> RipKind | None:
         """Block metadata lookup while the drive-setup popup is showing."""
-        was_open = self._setup_dialog_open
-        self._setup_dialog_open = is_open
-        if was_open and not is_open and self._pending_auto_lookup:
-            self._pending_auto_lookup = False
-            self._start_metadata_lookup()
+        was_open = self.startup_gate.setup_dialog_open
+        pending = None
+        if is_open:
+            self.startup_gate.open_setup()
+        elif was_open:
+            pending = self.startup_gate.close_setup(saved=not needs_drive_setup(self.store))
+        if was_open and not is_open:
+            resume = getattr(self, '_resume_pending_auto_lookup', None)
+            if callable(resume):
+                resume()
+            elif self._pending_auto_lookup:
+                self._pending_auto_lookup = False
+                self._start_metadata_lookup()
+        return pending
+
+    def _note_drive_offset_ready(self) -> None:
+        """Return the startup gate to READY when the active drive is configured."""
+        if needs_drive_setup(self.store):
+            return
+        if not self.startup_gate.mark_ready():
+            return
+        kind = self.startup_gate.take_ready_rip()
+        if kind is RipKind.MANUAL and not getattr(self, '_closed', False):
+            self._start_rip()
+            return
+        disc = getattr(self, '_disc', None)
+        if disc is None or not getattr(disc, 'tracks', None):
+            return
+        if not self.store.get().auto_rip:
+            return
+        identity = getattr(self, '_disc_identity_key', None)
+        if not callable(identity):
+            return
+        self._maybe_schedule_auto_rip(identity(disc, getattr(self, '_ids', None)))

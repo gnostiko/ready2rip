@@ -45,6 +45,7 @@
 <radialGradient id="b12" gradientUnits="userSpaceOnUse" cx="76.8" cy="22.7" r="52.0"><stop offset="0.000" stop-color="#b69dda" stop-opacity="0.850"/><stop offset="0.125" stop-color="#b69dda" stop-opacity="0.807"/><stop offset="0.250" stop-color="#b69dda" stop-opacity="0.686"/><stop offset="0.375" stop-color="#b69dda" stop-opacity="0.516"/><stop offset="0.500" stop-color="#b69dda" stop-opacity="0.333"/><stop offset="0.625" stop-color="#b69dda" stop-opacity="0.174"/><stop offset="0.750" stop-color="#b69dda" stop-opacity="0.064"/><stop offset="0.875" stop-color="#b69dda" stop-opacity="0.010"/><stop offset="1.000" stop-color="#b69dda" stop-opacity="0.000"/></radialGradient>
 <radialGradient id="b13" gradientUnits="userSpaceOnUse" cx="98.2" cy="33.7" r="52.2"><stop offset="0.000" stop-color="#b8c4b0" stop-opacity="0.850"/><stop offset="0.125" stop-color="#b8c4b0" stop-opacity="0.807"/><stop offset="0.250" stop-color="#b8c4b0" stop-opacity="0.686"/><stop offset="0.375" stop-color="#b8c4b0" stop-opacity="0.516"/><stop offset="0.500" stop-color="#b8c4b0" stop-opacity="0.333"/><stop offset="0.625" stop-color="#b8c4b0" stop-opacity="0.174"/><stop offset="0.750" stop-color="#b8c4b0" stop-opacity="0.064"/><stop offset="0.875" stop-color="#b8c4b0" stop-opacity="0.010"/><stop offset="1.000" stop-color="#b8c4b0" stop-opacity="0.000"/></radialGradient>
 </defs>
+  <g transform="translate(64 64) scale(1.056604) translate(-64 -64)">
 <path d="M12 63V65A52 52 0 0 0 116 65V63H114A50 50 0 0 1 14 63Z" fill="url(#chin)"/>
 <path d="M64 11a52 52 0 1 0 0 104 52 52 0 1 0 0-104ZM64 45.5a17.5 17.5 0 1 1 0 35 17.5 17.5 0 1 1 0-35Z" fill="url(#topRim)"/>
 <g clip-path="url(#metal)">
@@ -72,4 +73,5 @@
 <path d="M56.57 64A7.5 7.5 0 1 0 71.43 64A7.5 7.5 0 0 1 56.57 64Z" fill="url(#holeWall)" fill-opacity=".30"/>
 <path d="M56.57 64A7.5 7.5 0 1 0 71.43 64" fill="none" stroke="#9a9996" stroke-opacity=".55" stroke-width=".85"/>
 <circle cx="64" cy="63" r="7.75" fill="none" stroke="#9a9996" stroke-opacity=".92" stroke-width=".95"/>
+  </g>
 </svg>

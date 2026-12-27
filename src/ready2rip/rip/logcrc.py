@@ -9,21 +9,21 @@ from __future__ import annotations
 
 import re
 
-from ready2rip.eac_rijndael import rijndael
+from ready2rip.rijndael import rijndael
 
 # Fixed 256-bit key for the log checksum signature.
-_EAC_KEY = bytes.fromhex('9378716cf13e4265ae55338e940b376184da389e50647726b35f6f341ee3efd9')
+_LOG_KEY = bytes.fromhex('9378716cf13e4265ae55338e940b376184da389e50647726b35f6f341ee3efd9')
 _CHECKSUM_RE = re.compile(
     r'\n\n==== Log checksum [A-F0-9]{64} ====\s*\n?\Z',
     re.IGNORECASE,
 )
 
 
-def eac_log_checksum(text: str) -> str:
+def log_checksum(text: str) -> str:
     """Return 64-char uppercase hex log checksum for *text* (unsigned body)."""
     body = text.replace('\r', '').replace('\n', '')
     body = body.replace('\ufeff', '').replace('\ufffe', '')
-    cipher = rijndael(key=_EAC_KEY, block_size=32)
+    cipher = rijndael(key=_LOG_KEY, block_size=32)
     plaintext = body.encode('utf-16-le')
     checksum = b'\x00' * 32
     for i in range(0, len(plaintext), 32):
@@ -38,8 +38,8 @@ def strip_existing_checksum(text: str) -> str:
     return _CHECKSUM_RE.sub('', text)
 
 
-def append_eac_checksum(text: str) -> str:
+def append_log_checksum(text: str) -> str:
     """Append a ``==== Log checksum … ====`` footer to *text* (replacing any prior one)."""
     body = strip_existing_checksum(text).rstrip() + '\n'
-    digest = eac_log_checksum(body)
+    digest = log_checksum(body)
     return f'{body}\n==== Log checksum {digest} ====\n'

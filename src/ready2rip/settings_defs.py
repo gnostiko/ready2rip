@@ -3,13 +3,15 @@
 
 from __future__ import annotations
 
+from ready2rip.i18n import N_, _
+
 # Primary rip formats — lossless / PCM only.
 ENCODERS = (
+    ('flac', 'FLAC'),
+    ('alac', 'ALAC'),
+    ('wavpack', 'WavPack'),
     ('wav', 'WAV'),
     ('aiff', 'AIFF'),
-    ('flac', 'FLAC'),
-    ('wavpack', 'WavPack'),
-    ('alac', 'ALAC'),
 )
 
 ENCODER_IDS = frozenset(e[0] for e in ENCODERS)
@@ -26,18 +28,18 @@ ALSO_ENCODER_IDS = frozenset(e[0] for e in ALSO_ENCODERS)
 
 # Where secondary encodes are written relative to the album folder.
 ALSO_FOLDER_LAYOUTS = (
-    ('format_subdir', 'Subfolder by Format'),
-    ('same_folder', 'Same Album Folder'),
-    ('custom_folder', 'Custom Folder'),
+    ('format_subdir', N_('Subfolder by Format')),
+    ('same_folder', N_('Same Album Folder')),
+    ('custom_folder', N_('Custom Folder')),
 )
 
 ALSO_FOLDER_LAYOUT_IDS = frozenset(e[0] for e in ALSO_FOLDER_LAYOUTS)
 
 # Where fetched lyrics are saved for lossless rips (Metadata › Lyrics › Save In).
 LYRICS_SAVE_MODES = (
-    ('both', 'Tags and Sidecar Files'),
-    ('embed', 'Tags'),
-    ('sidecar', 'Sidecar Files'),
+    ('both', N_('Tags and Sidecar Files')),
+    ('embed', N_('Tags')),
+    ('sidecar', N_('Sidecar Files')),
 )
 LYRICS_SAVE_MODE_IDS = frozenset(m[0] for m in LYRICS_SAVE_MODES)
 DEFAULT_LYRICS_SAVE_MODE = 'both'
@@ -52,8 +54,8 @@ def normalize_lyrics_save_mode(value: str | None) -> str:
 
 # Metadata › Tags › Tag Detail — which tags to write (Sort Names is separate).
 TAG_DETAILS = (
-    ('standard', 'Standard'),
-    ('complete', 'Complete'),
+    ('standard', N_('Standard')),
+    ('complete', N_('Complete')),
 )
 TAG_DETAIL_IDS = frozenset(t[0] for t in TAG_DETAILS)
 DEFAULT_TAG_DETAIL = 'standard'
@@ -78,16 +80,16 @@ def quality_row_title(fmt: str) -> str:
     """Preferences row title for a codec's compression, quality, or bitrate."""
     key = (fmt or '').strip().lower()
     if key in ('flac', 'wavpack'):
-        return 'Compression'
+        return _('Compression')
     if key == 'opus':
-        return 'Bitrate'
-    return 'Quality'
+        return _('Bitrate')
+    return _('Quality')
 
 
 def normalize_also_encode_format(value: str | None) -> str:
     """Secondary encode is always a lossy companion codec."""
     raw = (value or '').strip().lower()
-    # Legacy qaac preference → AAC.
+    # Legacy also-encode id kept only so old settings migrate to AAC.
     if raw == 'qaac':
         return 'aac'
     if raw in ALSO_ENCODER_IDS:
@@ -119,8 +121,10 @@ def with_default_marker(label: str, is_default: bool) -> str:
     if not is_default:
         return label
     if label.endswith(')'):
-        return f'{label[:-1]}, Default)'
-    return f'{label} (Default)'
+        # Translators: {label} is a quality preset; Default marks the factory choice.
+        return _('{label}, Default)').format(label=label[:-1])
+    # Translators: {label} is a quality preset; Default marks the factory choice.
+    return _('{label} (Default)').format(label=label)
 
 
 # FLAC compression levels shown in the Encoding panel (ffmpeg ``flac``
@@ -130,10 +134,10 @@ def with_default_marker(label: str, is_default: bool) -> str:
 # expect), so only the four distinct steps up to 8 are offered.
 DEFAULT_FLAC_COMPRESSION = 5
 FLAC_LEVELS = (
-    (0, '0 (Fastest)'),
-    (3, '3 (Fast)'),
-    (5, '5 (Default)'),
-    (8, '8 (Smallest)'),
+    (0, N_('0 (Fastest)')),
+    (3, N_('3 (Fast)')),
+    (5, N_('5 (Default)')),
+    (8, N_('8 (Smallest)')),
 )
 FLAC_LEVEL_IDS = frozenset(level for level, _label in FLAC_LEVELS)
 
@@ -150,10 +154,10 @@ def normalize_flac_compression(value: object) -> int:
 # time for very little size (level 8 is ~14x slower than 3 for ~0.3 %
 # smaller), so the presets stop at level 4.
 WAVPACK_LEVELS = (
-    ('fast', 'Fast'),
-    ('normal', 'Normal'),
-    ('high', 'High (Default)'),
-    ('veryhigh', 'Very High'),
+    ('fast', N_('Fast')),
+    ('normal', N_('Normal')),
+    ('high', N_('High (Default)')),
+    ('veryhigh', N_('Very High')),
 )
 WAVPACK_LEVEL_IDS = frozenset(level for level, _label in WAVPACK_LEVELS)
 DEFAULT_WAVPACK_LEVEL = 'high'
@@ -177,26 +181,25 @@ def rip_log_wavpack_level(level: str) -> str:
     return key
 
 
-# MP3 presets: LAME's three named VBR presets (-V0 "extreme", -V2 "standard",
-# -V4 "medium"), a compact -V6, and the usual CBR steps for players that need
-# a fixed rate — lowest quality → highest. The kbps in a VBR label is LAME's
-# documented average for 44.1 kHz stereo.
+# MP3 presets: VBR -V0, -V2, -V4 and -V6, plus the usual CBR steps for players
+# that need a fixed rate — lowest quality → highest. The kbps in a VBR label is
+# the typical average for 44.1 kHz stereo.
 DEFAULT_MP3_QUALITY = 'v0'
 MP3_QUALITIES = (
-    ('v6', 'V6 (~115 kbps)'),
-    ('v4', 'V4 (~165 kbps)'),
-    ('v2', 'V2 (~190 kbps)'),
-    ('v0', 'V0 (~245 kbps)'),
-    ('cbr128', '128 kbps CBR'),
-    ('cbr192', '192 kbps CBR'),
-    ('cbr256', '256 kbps CBR'),
-    ('cbr320', '320 kbps CBR'),
+    ('v6', N_('V6 (~115 kbps)')),
+    ('v4', N_('V4 (~165 kbps)')),
+    ('v2', N_('V2 (~190 kbps)')),
+    ('v0', N_('V0 (~245 kbps)')),
+    ('cbr128', N_('128 kbps CBR')),
+    ('cbr192', N_('192 kbps CBR')),
+    ('cbr256', N_('256 kbps CBR')),
+    ('cbr320', N_('320 kbps CBR')),
 )
 
 MP3_QUALITY_IDS = frozenset(q[0] for q in MP3_QUALITIES)
 
 # Ids older versions offered (and the schema still allows) → nearest preset by
-# LAME's average bitrate; CBR 160 rounds up so nothing silently drops in rate.
+# typical VBR bitrate; CBR 160 rounds up so nothing silently drops in rate.
 _LEGACY_MP3_QUALITIES = {
     'v9': 'v6',
     'v8': 'v6',
@@ -207,9 +210,8 @@ _LEGACY_MP3_QUALITIES = {
     'cbr160': 'cbr192',
 }
 
-# Opus VBR target bitrates (kbps) — lowest → highest. Xiph's recommended
-# settings call 96-128 kbps stereo good for music storage and 128 "pretty much
-# transparent"; 320 sat past anything libopus can use.
+# Opus VBR target bitrates (kbps) — lowest → highest. 96–128 kbps stereo is
+# enough for music storage; 320 sat past anything libopus can use.
 DEFAULT_OPUS_BITRATE = 160
 OPUS_BITRATES = (64, 96, 128, 160, 192, 256)
 
@@ -226,12 +228,12 @@ def normalize_opus_bitrate(value: object) -> int:
 # is the experimental twoloop quality scale.
 DEFAULT_AAC_QUALITY = 'cbr256'
 AAC_QUALITIES = (
-    ('cbr128', '128 kbps CBR'),
-    ('cbr192', '192 kbps CBR'),
-    ('cbr256', '256 kbps CBR'),
-    ('cbr320', '320 kbps CBR'),
-    ('vbr3', 'VBR 3'),
-    ('vbr5', 'VBR 5 (Highest)'),
+    ('cbr128', N_('128 kbps CBR')),
+    ('cbr192', N_('192 kbps CBR')),
+    ('cbr256', N_('256 kbps CBR')),
+    ('cbr320', N_('320 kbps CBR')),
+    ('vbr3', N_('VBR 3 (~200 kbps)')),
+    ('vbr5', N_('VBR 5 (~270 kbps)')),
 )
 
 AAC_QUALITY_IDS = frozenset(q[0] for q in AAC_QUALITIES)
@@ -248,11 +250,11 @@ _LEGACY_AAC_QUALITIES = {
 # usual average for 44.1 kHz stereo; actual VBR rates vary with the music.
 DEFAULT_VORBIS_QUALITY = 'q5'
 VORBIS_QUALITIES = (
-    ('q4', 'Q4 (~128 kbps)'),
-    ('q5', 'Q5 (~160 kbps)'),
-    ('q6', 'Q6 (~192 kbps)'),
-    ('q8', 'Q8 (~256 kbps)'),
-    ('q10', 'Q10 (~500 kbps)'),
+    ('q4', N_('Q4 (~128 kbps)')),
+    ('q5', N_('Q5 (~160 kbps)')),
+    ('q6', N_('Q6 (~192 kbps)')),
+    ('q8', N_('Q8 (~256 kbps)')),
+    ('q10', N_('Q10 (~500 kbps)')),
 )
 
 VORBIS_QUALITY_IDS = frozenset(q[0] for q in VORBIS_QUALITIES)
@@ -278,11 +280,10 @@ def mp3_quality_from_bitrate(bitrate: int) -> str:
 def ffmpeg_args_for_mp3_quality(quality: str) -> list[str]:
     """ffmpeg ``libmp3lame`` flags for a stored mp3-quality id.
 
-    ``-q:a n`` is LAME's ``-V n``. CBR presets use ``-b:a`` plus
-    ``-compression_level 2`` (LAME's ``-q 2``, i.e. ``-h``, "recommended"):
-    ffmpeg otherwise leaves LAME's library default of 3, which skips substep
-    shaping. VBR needs no such flag, as LAME's VBR mode always uses its best
-    algorithm (the output is byte-identical with or without it).
+    ``-q:a n`` selects VBR quality ``n``. CBR presets use ``-b:a`` plus
+    ``-compression_level 2``: ffmpeg otherwise leaves the library default of 3,
+    which skips substep shaping. VBR needs no such flag; its output is
+    byte-identical with or without it.
     """
     q = normalize_mp3_quality(quality)
     if q.startswith('v') and q[1:].isdigit():
@@ -336,7 +337,8 @@ def rip_log_aac_quality(quality: str) -> str:
 
 
 def opus_bitrate_label(bitrate: int) -> str:
-    return f'{int(bitrate)} kbps VBR'
+    # Translators: {n} is the Opus bitrate in kbps.
+    return _('{n} kbps VBR').format(n=int(bitrate))
 
 
 def normalize_vorbis_quality(value: str | None) -> str:
@@ -363,10 +365,10 @@ def rip_log_vorbis_quality(quality: str) -> str:
 
 # When an output path already exists (re-rip / same templates).
 EXISTING_FILE_POLICIES = (
-    ('overwrite', 'Overwrite'),
-    ('ask', 'Ask'),
-    ('skip', 'Skip Existing'),
-    ('version', 'Keep Both'),
+    ('overwrite', N_('Overwrite')),
+    ('ask', N_('Ask')),
+    ('skip', N_('Skip Existing')),
+    ('version', N_('Keep Both')),
 )
 EXISTING_FILE_POLICY_IDS = frozenset(p[0] for p in EXISTING_FILE_POLICIES)
 DEFAULT_EXISTING_FILES_POLICY = 'overwrite'
@@ -380,16 +382,23 @@ def normalize_existing_files_policy(value: str | None) -> str:
 
 
 RIP_MODES = (
-    ('archival', 'Secure'),
-    ('normal', 'Normal'),
-    ('burst', 'Burst'),
+    ('archival', N_('Secure')),
+    ('burst', N_('Burst')),
 )
 RIP_MODE_IDS = frozenset(m[0] for m in RIP_MODES)
 DEFAULT_RIP_MODE = 'archival'
 
 
+def fast_first_pass_shown(rip_mode: str | None, verify_accuraterip: bool) -> bool:
+    """Preferences row is available only for Secure with AccurateRip on."""
+    return normalize_rip_mode(rip_mode) == 'archival' and bool(verify_accuraterip)
+
+
 def normalize_rip_mode(value: str | None) -> str:
     raw = (value or '').strip().lower()
+    # Legacy single-pass Normal upgrades to Secure.
+    if raw == 'normal':
+        return DEFAULT_RIP_MODE
     if raw in RIP_MODE_IDS:
         return raw
     return DEFAULT_RIP_MODE
@@ -403,13 +412,13 @@ def migrate_rip_mode_from_legacy(
 ) -> str:
     """Resolve rip-mode from gschema, falling back to legacy bools once."""
     raw = (stored or '').strip().lower()
+    if raw == 'normal':
+        return 'archival'
     if raw in RIP_MODE_IDS:
         return raw
     if burst_mode:
         return 'burst'
-    if test_and_copy:
-        return 'archival'
-    return 'normal'
+    return 'archival'
 
 
 def derive_extract_flags(rip_mode: str | None) -> tuple[str, bool, bool]:
@@ -421,18 +430,18 @@ def derive_extract_flags(rip_mode: str | None) -> tuple[str, bool, bool]:
 # Embed sizes. Lossy caps at 800 px; lossless allows up to 1200.
 DEFAULT_ARTWORK_MAX_SIZE = 600
 ARTWORK_SIZES = (
-    (300, '300 px'),
-    (500, '500 px'),
-    (600, '600 px'),
-    (800, '800 px'),
+    (300, N_('300 px')),
+    (500, N_('500 px')),
+    (600, N_('600 px')),
+    (800, N_('800 px')),
 )
 ARTWORK_SIZES_LOSSLESS = (
-    (300, '300 px'),
-    (500, '500 px'),
-    (600, '600 px'),
-    (800, '800 px'),
-    (1000, '1000 px'),
-    (1200, '1200 px'),
+    (300, N_('300 px')),
+    (500, N_('500 px')),
+    (600, N_('600 px')),
+    (800, N_('800 px')),
+    (1000, N_('1000 px')),
+    (1200, N_('1200 px')),
 )
 ARTWORK_SIZE_IDS = frozenset(px for px, _label in ARTWORK_SIZES)
 ARTWORK_SIZE_LOSSLESS_IDS = frozenset(px for px, _label in ARTWORK_SIZES_LOSSLESS)

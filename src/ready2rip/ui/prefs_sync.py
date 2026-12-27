@@ -28,11 +28,12 @@ def sync_options_from_store(
     prefs = window.prefs
     if settings is None:
         settings = window.store.get()
+    if settings is None:
+        return
     ids = [e[0] for e in ENCODERS]
 
     handlers = [
         (prefs._existing_files_row, prefs._on_existing_files_changed),
-        (prefs._device_row, prefs._on_device_path_changed),
         (prefs._encoder_row, prefs._on_encoder_changed),
         (prefs._quality_row, prefs._on_quality_changed),
         (prefs._also_encode_row, prefs._on_also_encode_toggled),
@@ -45,11 +46,13 @@ def sync_options_from_store(
         (prefs._data_tracks_row, prefs._on_bound_switch_toggled),
         (prefs._copy_image_row, prefs._on_copy_image_toggled),
         (prefs._ar_row, prefs._on_ar_toggled),
+        (prefs._fast_first_pass_row, prefs._on_adaptive_secure_toggled),
         (prefs._burst_row, prefs._on_bound_switch_toggled),
         (prefs._log_row, prefs._on_bound_switch_toggled),
         (prefs._cue_row, prefs._on_bound_switch_toggled),
         (prefs._auto_rip_row, prefs._on_auto_rip_toggled),
         (prefs._auto_eject_row, prefs._on_bound_switch_toggled),
+        (prefs._post_rip_summary_row, prefs._on_bound_switch_toggled),
         (prefs._mb_row, prefs._on_mb_toggled),
         (prefs._auto_lookup_row, prefs._on_bound_switch_toggled),
         (prefs._tag_detail_row, prefs._on_tag_detail_changed),
@@ -74,7 +77,9 @@ def sync_options_from_store(
             prefs._existing_files,
             normalize_existing_files_policy(settings.existing_files),
         )
-        prefs._device_row.set_text(settings.device or '/dev/sr0')
+        refresh = getattr(prefs, 'refresh_drive_picker', None)
+        if callable(refresh):
+            refresh()
         window.naming_section.load(settings)
         prefs.select_combo(prefs._encoder_row, ids, settings.encode_format)
         # Force quality combo to reload from store values.
@@ -111,12 +116,14 @@ def sync_options_from_store(
         prefs._data_tracks_row.set_active(settings.rip_data_tracks)
         prefs._copy_image_row.set_active(settings.copy_image)
         prefs._ar_row.set_active(settings.verify_accuraterip)
+        prefs._fast_first_pass_row.set_active(bool(getattr(settings, 'adaptive_secure', True)))
         prefs._burst_row.set_active(settings.burst_fallback)
         prefs._sync_rip_mode_sensitivity(rip_mode)
         prefs._log_row.set_active(settings.write_rip_log)
         prefs._cue_row.set_active(settings.write_cue_file)
         prefs._auto_rip_row.set_active(settings.auto_rip)
         prefs._auto_eject_row.set_active(settings.auto_eject)
+        prefs._post_rip_summary_row.set_active(settings.show_post_rip_summary)
         prefs.set_feature_expander(prefs._mb_row, settings.use_musicbrainz)
         prefs._auto_lookup_row.set_active(settings.auto_lookup_metadata)
         prefs.select_combo(

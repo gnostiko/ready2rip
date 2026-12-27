@@ -13,7 +13,7 @@
 
     <!-- Main window geometry (saved on close, restored on launch). -->
     <key name="window-width" type="i">
-      <default>920</default>
+      <default>1100</default>
       <summary>Main window width</summary>
     </key>
 
@@ -338,18 +338,23 @@
     </key>
 
     <key name="artist-style" type="s">
-      <default>'semicolon'</default>
+      <default>'separate'</default>
       <summary>How multiple artists appear in tags and filenames</summary>
       <description>
-        semicolon — A; B; C. slash — A / B / C in filenames. Tags use native
-        multi-value artist fields for those styles. feat — artist becomes
-        "A feat. B &amp; C" (single value); title stays clean. Applies to tags
-        and to album folder and track filename templates.
+        separate — native multi-value ARTIST and ALBUMARTIST; filenames use
+        A; B; C. semicolon — a single A; B; C string in ARTIST and
+        ALBUMARTIST, plus ARTISTS and ALBUMARTISTS when there are two or
+        more artists. feat — a single "A feat. B &amp; C" string in ARTIST;
+        title stays clean; plus ARTISTS and ALBUMARTISTS. feat_title —
+        primary artist only in ARTIST, guests appended to TITLE as
+        "Title (feat. B &amp; C)", plus ARTISTS and ALBUMARTISTS. Applies to
+        tags and to album folder and track filename templates.
       </description>
       <choices>
+        <choice value='separate'/>
         <choice value='semicolon'/>
-        <choice value='slash'/>
         <choice value='feat'/>
+        <choice value='feat_title'/>
       </choices>
     </key>
 
@@ -368,8 +373,13 @@
       <description>After extraction, compare track CRCs to the AccurateRip database.</description>
     </key>
 
+    <key name="drive-profiles" type="s">
+      <default>'{}'</default>
+      <summary>Per-drive sample offset profiles (versioned JSON)</summary>
+    </key>
+
     <key name="drive-sample-offset" type="i">
-      <range min="-2000" max="2000"/>
+      <range min="-2940" max="2940"/>
       <default>0</default>
       <summary>CD drive sample read offset</summary>
       <description>
@@ -430,10 +440,10 @@
       <summary>Extraction mode</summary>
       <description>
         Extract profile (not a verification outcome). Secure OK only applies
-        to a clean Secure dual-pass; Normal/Burst never report Secure OK.
+        to a clean Secure dual-pass; Burst never reports Secure OK.
         archival (Secure) — secure paranoia (-X), abort-on-skip, test &amp; copy (default).
-        normal — single-pass paranoia with repair/interpolation; no test &amp; copy.
         burst — single-pass -Z (paranoia off); not Secure-grade.
+        A stored legacy value of normal is read as archival (Secure).
         AccurateRip “DB verified” is separate from Secure OK.
         Legacy burst-mode / test-and-copy keys migrate into this setting.
       </description>
@@ -445,6 +455,18 @@
       <description>
         Legacy. Prefer rip-mode=burst. When rip-mode is unset/empty, true maps
         to burst extraction (cdparanoia -Z, no test &amp; copy).
+      </description>
+    </key>
+
+    <key name="adaptive-secure" type="b">
+      <default>true</default>
+      <summary>Fast first pass in Secure mode</summary>
+      <description>
+        On by default. With AccurateRip and a calibrated drive offset,
+        a track whose first fast read matches AccurateRip is accepted
+        without a second secure read. A mismatch or a track missing
+        from AccurateRip discards that read and runs full Secure
+        test and copy.
       </description>
     </key>
 
@@ -555,6 +577,15 @@
       <summary>Eject the disc after a successful rip</summary>
       <description>
         When enabled, open the drive tray after a rip finishes successfully.
+      </description>
+    </key>
+
+    <key name="show-post-rip-summary" type="b">
+      <default>true</default>
+      <summary>Show a summary after a rip finishes</summary>
+      <description>
+        When enabled, show a short summary with the album, result, and a button
+        to open the folder after a rip finishes.
       </description>
     </key>
 

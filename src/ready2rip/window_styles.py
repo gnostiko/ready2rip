@@ -22,6 +22,19 @@ def window_css() -> str:
     force a stylesheet reload.
     """
     return """
+.ready2rip-sidebar-toolbar,
+.ready2rip-sidebar-toolbar headerbar,
+.ready2rip-sidebar-pane,
+.ready2rip-sidebar-pane > viewport {
+    background-color: var(--sidebar-bg-color);
+}
+window:backdrop .ready2rip-sidebar-toolbar,
+window:backdrop .ready2rip-sidebar-toolbar headerbar,
+window:backdrop .ready2rip-sidebar-pane,
+window:backdrop .ready2rip-sidebar-pane > viewport {
+    background-color: var(--sidebar-backdrop-color);
+}
+
 .ready2rip-art-group {
     margin: 0;
 }
@@ -45,12 +58,17 @@ def window_css() -> str:
 }
 
 .ready2rip-cover-frame {
-    /* Keep Adwaita's .card radius (12px, same as the boxed list beside it);
-       the frame clips the picture with overflow: hidden (set in code). */
+    /* Match the boxed list radius; the frame clips the picture with
+       overflow: hidden (set in code). No drop shadow. */
     border-radius: 12px;
+    box-shadow: none;
 }
 .ready2rip-cover-frame.ready2rip-cover-empty {
     background-color: color-mix(in srgb, var(--window-fg-color) 6%, transparent);
+}
+.ready2rip-cover-frame.ready2rip-cover-drop {
+    /* No resting border, so the drop highlight has to set the full border. */
+    border: 2px solid var(--accent-bg-color);
 }
 .ready2rip-cover-picture {
     border-radius: 12px;
@@ -70,6 +88,9 @@ label.ready2rip-cover-bubble {
 }
 /* Album uses stock AdwEntryRow metrics (header min-height 50px, 12px
    side margins). Avoid compact overrides that fight Adwaita. */
+.ready2rip-album-entry image.edit-icon {
+    opacity: 0;
+}
 
 .ready2rip-rip-bar {
     background-color: var(--window-bg-color);
@@ -95,11 +116,12 @@ button.ready2rip-setup-icon:hover {
     min-height: 50px;
 }
 .ready2rip-track-header {
-    opacity: 0.85;
+    /* Match Adwaita dim-label readability without competing with track rows. */
+    opacity: 0.65;
 }
 .ready2rip-track-header .ready2rip-track-row {
     padding: 0 12px;
-    min-height: 50px;
+    min-height: 36px;
 }
 .ready2rip-track-lead {
     min-width: 3.6em;
@@ -187,6 +209,26 @@ def progress_value_text(fraction: float, status: str = '') -> str:
     percent = round(max(0.0, min(1.0, fraction)) * 100)
     status = (status or '').strip()
     return f'{percent}% · {status}' if status else f'{percent}%'
+
+
+def rip_progress_caption(
+    fraction: float,
+    *,
+    track_number: int = 0,
+    track_count: int = 0,
+    disc_wide: bool = False,
+) -> str:
+    """Right-aligned rip caption: ``Track 4 of 11 · 36%``, or ``36%`` disc-wide."""
+    from ready2rip.i18n import _
+
+    percent = round(max(0.0, min(1.0, fraction)) * 100)
+    if disc_wide or int(track_number) <= 0 or int(track_count) <= 0:
+        return f'{percent}%'
+    return _('Track {n} of {total} · {percent}%').format(
+        n=int(track_number),
+        total=int(track_count),
+        percent=percent,
+    )
 
 
 _window_provider: Any | None = None

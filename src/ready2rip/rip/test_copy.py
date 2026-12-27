@@ -61,6 +61,7 @@ def run_secure_test_and_copy(
     test_crc_tick: TickFn | None = None,
     copy_crc_tick: TickFn | None = None,
     on_mismatch: Callable[[str, str, int], None] | None = None,
+    on_attempt: Callable[[int], None] | None = None,
     on_before_burst: TickFn | None = None,
     unlink_test_after_crc: bool = True,
     compute_peak: bool = False,
@@ -124,6 +125,8 @@ def run_secure_test_and_copy(
     for attempt in range(attempts):
         if cancelled():
             break
+        if on_attempt is not None:
+            on_attempt(attempt)
         try:
             need_test_extract = not (reuse_initial_test and attempt == 0)
             if need_test_extract:

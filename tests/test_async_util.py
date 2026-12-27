@@ -100,3 +100,27 @@ def test_run_in_background_skips_closed_owner() -> None:
     with patch('ready2rip.ui.async_util.GLib.idle_add', side_effect=fake_idle_add):
         run_in_background(lambda: 'x', owner.on_done, name='test-closed')
         assert idle_ran.wait(timeout=2.0)
+
+
+def test_run_in_background_skips_closed_owner_for_nested_callback() -> None:
+    class Owner:
+        _closed = True
+
+    owner = Owner()
+    called = threading.Event()
+    idle_ran = threading.Event()
+
+    def on_done(_value: str) -> None:
+        called.set()
+
+    def fake_idle_add(cb, *args):
+        cb(*args)
+        idle_ran.set()
+        return 0
+
+    with patch('ready2rip.ui.async_util.GLib.idle_add', side_effect=fake_idle_add):
+        thread = run_in_background(lambda: 'x', on_done, name='test-nested-closed', owner=owner)
+        assert idle_ran.wait(timeout=2.0)
+        thread.join(timeout=2.0)
+
+    assert not called.is_set()

@@ -23,6 +23,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
+from ready2rip.i18n import _, ngettext
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.metadata.providers import (
     MB_BASE,
@@ -110,7 +111,7 @@ class ReleaseCandidate:
             return ''
         counts: dict[str, int] = {}
         for fmt in self.formats:
-            counts[fmt or 'Unknown'] = counts.get(fmt or 'Unknown', 0) + 1
+            counts[fmt or _('Unknown')] = counts.get(fmt or _('Unknown'), 0) + 1
         parts = [f'{n}×{fmt}' if n > 1 else fmt for fmt, n in counts.items()]
         return ' + '.join(parts)
 
@@ -120,8 +121,15 @@ class ReleaseCandidate:
             return ''
         if len(self.medium_track_counts) == 1:
             n = self.medium_track_counts[0]
-            return f'{n} track' if n == 1 else f'{n} tracks'
-        return ' + '.join(str(n) for n in self.medium_track_counts) + ' tracks'
+            return ngettext('{n} track', '{n} tracks', n).format(n=n)
+        discs = len(self.medium_track_counts)
+        tracks = ' + '.join(str(n) for n in self.medium_track_counts)
+        # Translators: {discs} is the disc count; {tracks} is a list like "10 + 9".
+        return ngettext(
+            '{discs} disc · {tracks} tracks',
+            '{discs} discs · {tracks} tracks',
+            discs,
+        ).format(discs=discs, tracks=tracks)
 
     @property
     def is_cd(self) -> bool:
@@ -129,7 +137,7 @@ class ReleaseCandidate:
 
     def subtitle(self) -> str:
         """Row subtitle: artist · year · country · label · format · tracks."""
-        bits = [self.artist or 'Unknown Artist']
+        bits = [self.artist or _('Unknown Artist')]
         for value in (
             self.year,
             self.country,
@@ -466,40 +474,59 @@ def match_badge(candidate: ReleaseCandidate, disc_track_count: int) -> tuple[str
     """(label, style) for the row's match indicator. Style: success/warning/dim."""
     level = candidate.match
     if candidate.is_stub:
-        return 'CD Stub', 'warning'
+        return _('CD Stub'), 'warning'
     if level is MatchLevel.DISC_ID:
-        return 'Disc ID Match', 'success'
+        return _('Disc ID Match'), 'success'
     if level is MatchLevel.TOC:
-        return 'TOC Match', 'success'
+        return _('TOC Match'), 'success'
     if level is MatchLevel.LENGTHS:
-        return 'Lengths Match', 'success'
+        return _('Lengths Match'), 'success'
     if level is MatchLevel.TRACKS:
-        return f'{disc_track_count} Tracks', 'dim'
+        # Translators: {n} is the disc track count.
+        return ngettext('{n} Track', '{n} Tracks', disc_track_count).format(
+            n=disc_track_count
+        ), 'dim'
     if level is MatchLevel.MISMATCH:
         counts = candidate.medium_track_counts or (
             [len(candidate.album.tracks)] if candidate.album else []
         )
         if len(counts) == 1:
-            return f'{counts[0]} ≠ {disc_track_count} Tracks', 'warning'
-        return 'Track Count Differs', 'warning'
+            # Translators: {release} and {disc} are track counts.
+            return _('{release} ≠ {disc} Tracks').format(
+                release=counts[0], disc=disc_track_count
+            ), 'warning'
+        return _('Track Count Differs'), 'warning'
     return '', 'dim'
 
 
 def match_tooltip(candidate: ReleaseCandidate, disc_track_count: int) -> str:
     level = candidate.match
     if candidate.is_stub:
-        return 'Unverified CD stub submitted for this Disc ID; it is not a MusicBrainz release'
+        return _('Unverified CD stub submitted for this Disc ID; it is not a MusicBrainz release')
     if level is MatchLevel.DISC_ID:
-        return 'This release lists the inserted disc’s Disc ID'
+        return _('This release lists the inserted disc’s Disc ID')
     if level is MatchLevel.TOC:
-        return 'MusicBrainz matched the disc’s table of contents (track count and lengths)'
+        return _('MusicBrainz matched the disc’s table of contents (track count and lengths)')
     if level is MatchLevel.LENGTHS:
         delta = candidate.max_length_delta_s or 0.0
-        return f'Track count and lengths match the disc (within {delta:.0f} s)'
+        # Translators: {seconds} is the largest track-length difference, in seconds.
+        return _('Track count and lengths match the disc (within {seconds} s)').format(
+            seconds=f'{delta:.0f}'
+        )
     if level is MatchLevel.TRACKS:
-        return f'A medium of this release has {disc_track_count} tracks, like the disc'
+        # Translators: {n} is the inserted disc track count.
+        return ngettext(
+            'A medium of this release has {n} track, like the disc',
+            'A medium of this release has {n} tracks, like the disc',
+            disc_track_count,
+        ).format(n=disc_track_count)
     if level is MatchLevel.MISMATCH:
-        return f'No medium of this release has {disc_track_count} tracks'
+        # Translators: {n} is the inserted disc track count.
+        return ngettext(
+            'No medium of this release has {n} track',
+            'No medium of this release has {n} tracks',
+            disc_track_count,
+        ).format(n=disc_track_count)
     return ''
 
 
@@ -552,12 +579,13 @@ def friendly_error(message: str) -> str:
     text = (message or '').strip()
     low = text.lower()
     if '503' in low or '429' in low or 'busy' in low or 'rate' in low:
-        return 'MusicBrainz is busy right now. Try again in a minute.'
+        return _('MusicBrainz is busy right now. Try again in a minute.')
     if 'timed out' in low or 'timeout' in low:
-        return 'MusicBrainz took too long to respond. Check your connection and try again.'
+        return _('MusicBrainz took too long to respond. Check your connection and try again.')
     if not text:
-        return 'Something went wrong while talking to MusicBrainz.'
-    return f'Something went wrong while talking to MusicBrainz ({text}).'
+        return _('Something went wrong while talking to MusicBrainz.')
+    # Translators: {detail} is the underlying error text.
+    return _('Something went wrong while talking to MusicBrainz ({detail}).').format(detail=text)
 
 
 def is_offline_error(message: str | None) -> bool:
@@ -590,7 +618,7 @@ class ReleaseSearchClient:
     def _raise_if_failed(self, data: dict[str, Any] | None, *, allow_404: bool = False) -> None:
         if data is not None:
             return
-        err = self.provider.last_error or 'MusicBrainz request failed'
+        err = self.provider.last_error or _('MusicBrainz request failed')
         if allow_404 and 'HTTP 404' in err:
             return
         raise SearchError(err, offline=is_offline_error(err))
@@ -660,18 +688,26 @@ class ReleaseSearchClient:
         return parse_release_list(data)
 
     def load_release(
-        self, release_id: str, *, discid: str = '', disc_track_count: int = 0
+        self,
+        release_id: str,
+        *,
+        discid: str = '',
+        disc_track_count: int = 0,
+        disc_position: int = 0,
     ) -> AlbumMetadata:
         """Full release (credits per Detailed credits, genres)."""
         if self.cancel_event.is_set():
             raise LookupCancelled
         album = self.provider.get_release(
-            release_id, discid=discid, preferred_track_count=disc_track_count
+            release_id,
+            discid=discid,
+            preferred_track_count=disc_track_count,
+            preferred_medium_position=disc_position,
         )
         if self.cancel_event.is_set():
             raise LookupCancelled
         if album is None:
-            err = self.provider.last_error or 'Could not load that release'
+            err = self.provider.last_error or _('Could not load that release')
             raise SearchError(err, offline=is_offline_error(err))
         return album
 

@@ -39,19 +39,20 @@ def test_riplog_outcome_fail() -> None:
     assert 'No errors occurred' not in text
 
 
-def test_riplog_outcome_normal_not_labeled_burst() -> None:
+def test_riplog_outcome_legacy_normal_not_labeled_burst() -> None:
     log = RipLog()
-    log.rip_mode = 'normal'
+    log.rip_mode = 'archival'
     log.burst_mode = False
     log.set_outcome(
         secure_ok=False,
         db_verified=False,
         archival_ok=False,
-        summary='Normal extract',
+        summary='Secure extract',
     )
     log.finish()
     text = log.render()
-    assert 'Outcome: Pass FAIL · Normal ·' in text
+    assert 'Outcome: Pass FAIL · not Secure OK ·' in text
+    assert 'Normal' not in text
     assert 'burst' not in text.lower().split('outcome:')[1].split('\n')[0]
 
 

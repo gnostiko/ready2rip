@@ -4,8 +4,8 @@
 ffmpeg before 9.1 defaults to an MP4 movie timescale of 1000 (milliseconds). The edit-list
 segment duration is stored in movie-timescale units, so at 44.1 kHz a track
 whose length is not a whole number of milliseconds gets an edit list that is
-off by up to 44 samples. Players that honour the edit list (ffmpeg 9.x, Apple)
-then drop those samples at the end of the track. ready2rip passes
+off by up to 44 samples. Players that honour the edit list
+then drop those samples at the end of the track. Ready to Rip passes
 ``-movie_timescale 44100`` for M4A output so the edit list counts samples.
 """
 

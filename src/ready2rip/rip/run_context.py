@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ready2rip.accuraterip import AccurateRipResult, AccurateRipVerifier
+from ready2rip.i18n import _
 from ready2rip.replaygain import ReplayGainTracker
 from ready2rip.rip.engine_types import (
     EmbedArtworkSet,
@@ -49,6 +50,8 @@ class RipRunContext:
     defeat_cache: bool = False
     expected_sizes: dict[int, int] = field(default_factory=dict)
     ar_verifier: AccurateRipVerifier | None = None
+    # Disc-level Fast First Pass gate, decided after the AccurateRip lookup.
+    adaptive_secure_active: bool = False
     disc_track_count: int = 0
     unit_index: float = 0.0
     total_units: float = 1.0
@@ -73,16 +76,27 @@ class RipRunContext:
             'htoa_ripped': self.htoa_ripped,
             'test_copy_mismatches': self.test_copy_mismatches,
             'log_dir': self.primary_audio_dir,
+            'track_count': self._primary_track_count(),
         }
         kwargs.update(overrides)
         return finish_result(**kwargs)
+
+    def _primary_track_count(self) -> int:
+        """Primary CD audio tracks for this run, excluding HTOA and copies."""
+        if bool(getattr(self.job, 'copy_image', False)):
+            disc = getattr(self.job, 'disc_info', None)
+            count = int(getattr(disc, 'track_count', 0) or 0)
+            if count <= 0:
+                count = int(getattr(self.job, 'disc_track_count', 0) or 0)
+            return max(0, count)
+        return len([number for number in self.tracks if int(number) > 0])
 
     def cancelled(self, **overrides: Any) -> RipResult:
         """Finish as a user cancel."""
         return self.finish(
             False,
             cancelled=True,
-            error='Cancelled',
+            error=_('Cancelled'),
             archival_ok=False,
             **overrides,
         )

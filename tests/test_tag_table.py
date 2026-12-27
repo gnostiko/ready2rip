@@ -149,10 +149,13 @@ def test_number_pairs_share_keys_only_where_packed() -> None:
 
 
 def test_tag_values_fill_every_row() -> None:
-    values = _values(_album())
+    # Single-string styles write ARTISTS; Separate Tags leaves those rows empty.
+    values = _values(_album(), artist_style='semicolon')
     assert set(values) == set(TAG_ROWS)
     empty = sorted(name for name, found in values.items() if not found)
     assert empty == []
+    separate = _values(_album(), artist_style='separate')
+    assert separate['artists'] == () and separate['album_artists'] == ()
     for row in TAG_TABLE:
         if row.kind is not Kind.MULTI:
             assert len(values[row.name]) == 1, row.name
@@ -385,7 +388,7 @@ def _expected(fmt: Format, row: TagRow, key: str, values) -> object:
     return found
 
 
-@pytest.mark.parametrize('style', ['semicolon', 'feat'])
+@pytest.mark.parametrize('style', ['separate', 'semicolon', 'feat', 'feat_title'])
 @pytest.mark.parametrize('name', list(FORMATS))
 def test_every_supported_row_survives_the_pipeline(name: str, style: str, tmp_path) -> None:
     mutagen = pytest.importorskip('mutagen')
@@ -399,7 +402,10 @@ def test_every_supported_row_survives_the_pipeline(name: str, style: str, tmp_pa
     for row in TAG_TABLE:
         for key in row.keys(fmt):
             got = _read(audio, fmt, row, key, values)
-            assert got == _expected(fmt, row, key, values), f'{name} {row.name} ({key})'
+            if not values[row.name]:
+                assert got is None, f'{name} {row.name} ({key})'
+            else:
+                assert got == _expected(fmt, row, key, values), f'{name} {row.name} ({key})'
     _check_ffprobe(path, album, values)
 
 

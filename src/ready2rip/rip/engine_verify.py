@@ -3,10 +3,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ready2rip.i18n import _
 from ready2rip.rip._engine_shared import (
     AccurateRipConfidence,
     AccurateRipResult,
@@ -36,6 +36,22 @@ if TYPE_CHECKING:
 
 
 class VerifyMixin:
+    def _fast_first_pass_confirmed(
+        self,
+        ar_verifier: AccurateRipVerifier | None,
+        wav_path: Path,
+        track_no: int,
+    ) -> bool:
+        """True only when AccurateRip matches this fast-read WAV."""
+        if ar_verifier is None or not wav_path.is_file():
+            return False
+        try:
+            result = ar_verifier.verify_wav(wav_path, track_no)
+        except Exception:
+            log.warning('Fast first pass AccurateRip check failed for track %s', track_no)
+            return False
+        return result.confidence == AccurateRipConfidence.MATCH and not bool(result.local)
+
     @staticmethod
     def _record_image_verify_load_failure(
         disc: DiscInfo,
@@ -84,7 +100,7 @@ class VerifyMixin:
         ar_results: list[AccurateRipResult],
         notes: list[str],
         rip_log: RipLog | None,
-        report: Callable[[RipState, float, str], None],
+        report: TrackReportFn,
         crc_verified: bool | None = None,
     ) -> None:
         """TOC-split a continuous image WAV; AccurateRip and/or local Verify icons."""
@@ -94,11 +110,11 @@ class VerifyMixin:
             return
         # AccurateRip off: still emit local OK per track once the image is readable.
         if ar_verifier is None:
-            report(RipState.VERIFYING, 0.72, 'Confirming disc image tracks…')
+            report(RipState.VERIFYING, 0.72, _('Confirming disc image tracks…'))
             for track in disc.tracks:
                 if self._cancelled:
                     break
-                ar = local_verify_ok(track.number, message='Image track ripped OK')
+                ar = local_verify_ok(track.number, message=_('Image track ripped OK'))
                 attach_crc_verified(ar, crc_verified)
                 report(
                     RipState.VERIFYING,
@@ -109,7 +125,7 @@ class VerifyMixin:
                 )
             return
 
-        report(RipState.VERIFYING, 0.70, 'Opening disc image for verification…')
+        report(RipState.VERIFYING, 0.70, _('Opening disc image for verification…'))
 
         try:
             image_view_cm = open_cdda_wav_mmap(wav_path)
@@ -117,6 +133,7 @@ class VerifyMixin:
             msg = f'Image PCM load failed: {exc}'
             log.warning('%s', msg)
             notes.append(msg)
+            ui_msg = _('Image PCM load failed: {error}').format(error=exc)
             # Fail closed: empty results would otherwise skip archival checks.
             self._record_image_verify_load_failure(
                 disc,
@@ -137,7 +154,7 @@ class VerifyMixin:
                 report(
                     RipState.VERIFYING,
                     0.72,
-                    msg,
+                    ui_msg,
                     track_number=track.number,
                     verify_result=ar,
                 )
@@ -164,7 +181,7 @@ class VerifyMixin:
                 report(
                     RipState.VERIFYING,
                     frac,
-                    f'Verifying image track {track.number}…',
+                    _('Verifying image track {n}…').format(n=track.number),
                 )
                 expected = max(0, int(track.length_sectors)) * 2352
                 pcm = image_track_pcm_from_view(
@@ -204,7 +221,15 @@ class VerifyMixin:
                     report(
                         RipState.VERIFYING,
                         frac,
-                        msg,
+                        # Translators: {n} is the track number; {start} and {file_start} are LBAs.
+                        _(
+                            'Track {n}: empty PCM slice in image '
+                            '(start={start}, file_start={file_start})'
+                        ).format(
+                            n=track.number,
+                            start=track.start_sector,
+                            file_start=file_start,
+                        ),
                         track_number=track.number,
                         verify_result=ar,
                     )
@@ -252,7 +277,6 @@ class VerifyMixin:
         ar_results: list[AccurateRipResult],
         log_entry: TrackLogEntry | None,
         idx: float,
-        total_units: float,
         report: TrackReportFn,
         outputs: list[Path],
         track_output_pairs: list[tuple[int, Path]],
@@ -294,7 +318,6 @@ class VerifyMixin:
                 ar_results=ar_results,
                 log_entry=log_entry,
                 idx=idx,
-                total_units=total_units,
                 report=report,
             )
             return True
@@ -408,7 +431,6 @@ class VerifyMixin:
         ar_results: list[AccurateRipResult],
         log_entry: TrackLogEntry | None,
         idx: float,
-        total_units: float,
         report: TrackReportFn,
     ) -> None:
         """One PCM load for peak/CRC log fields + AccurateRip."""
@@ -421,8 +443,7 @@ class VerifyMixin:
             RipState.VERIFYING,
             index=idx,
             sub=0.82,
-            message=f'Verifying track {track_no}…',
-            total_units=total_units,
+            message=_('Verifying track {n}…').format(n=track_no),
         )
         pcm: bytes | None = None
         try:
@@ -454,6 +475,5 @@ class VerifyMixin:
                 index=idx,
                 sub=0.85,
                 message=ar.message,
-                total_units=total_units,
                 verify_result=ar,
             )

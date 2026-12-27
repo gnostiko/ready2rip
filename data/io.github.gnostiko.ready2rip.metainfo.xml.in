@@ -3,16 +3,16 @@
   <id>@APPLICATION_ID@</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>Ready2Rip</name>
+  <name>Ready to Rip</name>
   <summary>Secure CD ripper</summary>
   <description>
-    <p>Ready2Rip lets you accurately rip audio CDs with automatic metadata, cover art, lyrics, ReplayGain and more.</p>
-    <p>Features:</p>
+    <p>Copy an audio CD into your Music folder. Review the album and track details, then rip only the tracks you want.</p>
+    <p>MusicBrainz fills in titles, artists, and other tags. Choose a different release, edit anything that looks wrong, or drop a cover onto the artwork before ripping.</p>
+    <p>Secure mode reads each track twice and can confirm the audio with AccurateRip. Fast First Pass keeps a single quick read only when that check succeeds. Finished files can include cover art, lyrics, and ReplayGain.</p>
     <ul>
-      <li>Archive formats with an optional portable copy</li>
-      <li>Extensive tagging</li>
-      <li>Tools for archivists</li>
-      <li>Built for the GNOME desktop environment</li>
+      <li>Save FLAC, ALAC, WavPack, WAV, or AIFF, plus an optional MP3, AAC, Opus, or Ogg Vorbis copy</li>
+      <li>Download cover art and lyrics for the finished files</li>
+      <li>Save a rip log, CUE sheet, disc image, hidden track, or mixed-mode data tracks</li>
     </ul>
   </description>
   <launchable type="desktop-id">@APPLICATION_ID@.desktop</launchable>
@@ -23,39 +23,59 @@
     <name>Joell Alejandro</name>
   </developer>
   <branding>
-    <color type="primary" scheme_preference="light">#D3D5D9</color>
-    <color type="primary" scheme_preference="dark">#25272B</color>
-  </branding>
+  <color type="primary" scheme_preference="light">#a8c9f5</color>
+  <color type="primary" scheme_preference="dark">#16335e</color>
+</branding>
   <provides>
     <id>org.ready2rip.Ready2Rip</id>
   </provides>
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/main.png</image>
-      <caption>Album details, cover art, and track list while ripping a CD</caption>
+      <caption>Ripping a CD</caption>
     </screenshot>
     <screenshot environment="gnome:dark">
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/main-dark.png</image>
-      <caption>Album details, cover art, and track list in dark style</caption>
-    </screenshot>
-    <screenshot>
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/track-details.png</image>
-      <caption>Expanded track credits including composer, lyricist, and performers</caption>
+      <caption>Track credits</caption>
     </screenshot>
-    <screenshot>
+    <screenshot environment="gnome:dark">
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/preferences-ripping.png</image>
-      <caption>Ripping preferences for the drive, AccurateRip, and Secure mode</caption>
+      <caption>Ripping preferences</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/preferences-output.png</image>
-      <caption>Output preferences for Archive Format, album folder, and track filename</caption>
+      <caption>Output preferences</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/preferences-metadata.png</image>
+      <caption>Metadata preferences</caption>
     </screenshot>
     <screenshot environment="gnome:dark">
       <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/main-narrow.png</image>
-      <caption>Narrow layout with cover art and album details in dark style</caption>
+      <caption>Narrow layout</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.7.0" date="2026-12-26">
+      <description>
+        <ul>
+          <li>The app is now named Ready to Rip</li>
+          <li>Redesigned the main window, with album details beside the track list on wide screens</li>
+          <li>Improved drive setup, with a separate sample offset for each optical drive</li>
+          <li>Fast First Pass keeps a single fast read when AccurateRip confirms the track</li>
+          <li>Rip Mode is Secure or Burst, and failed Secure tracks can be salvaged with one fast read</li>
+          <li>Secure retries slow down on difficult discs, and the drive tray stays locked while ripping</li>
+          <li>CUE sheets and rip logs record pre-emphasis when a track uses it</li>
+          <li>Pregaps are detected from the disc</li>
+          <li>Rip logs include the catalog, ISRC, and elapsed time</li>
+          <li>The Ripper tag uses the new app name</li>
+          <li>More control over how multiple artists are written to tags and file names</li>
+          <li>Clearer Preferences, including search and a separate page for file and folder naming</li>
+          <li>Better desktop integration for opening discs, showing rip progress, and finishing a rip</li>
+          <li>A finished rip can show a summary with a button to open the folder</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.6" date="2026-12-20">
       <description>
         <p>Polished the app icon.</p>

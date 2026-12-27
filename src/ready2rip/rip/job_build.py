@@ -99,6 +99,7 @@ def job_from_settings(
         rip_mode=mode,
         burst_mode=burst,
         burst_fallback=settings.burst_fallback and mode == 'archival',
+        adaptive_secure=bool(getattr(settings, 'adaptive_secure', True)),
         write_rip_log=settings.write_rip_log,
         write_cue_file=settings.write_cue_file,
         test_and_copy=test_and_copy,

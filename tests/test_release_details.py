@@ -101,7 +101,8 @@ def test_release_details_has_release_level_fields_only() -> None:
     for title in ('Producer', 'Engineer', 'Mixer', 'Ensemble', 'Orchestra', 'Conductor'):
         assert f"'{title}'" not in ui
     assert 'CREDIT_FIELDS' not in ui and '_credit_rows' not in ui
-    assert "title='Additional Release Tags'" in ui
+    assert "title=_('Additional Release Tags')" in ui
+    assert "title=_('Release Details')" not in ui
     assert "title='Release Details'" not in ui
     assert 'of {total} filled' not in ui
 

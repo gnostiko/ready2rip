@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from ready2rip.i18n import _
+
 log = logging.getLogger(__name__)
 
 # CDDA frames per sector (588 stereo samples × 4 bytes = 2352).
@@ -42,6 +44,16 @@ class OverreadCapability:
         if self.lead_out and not self.lead_in:
             return 'Lead-Out only'
         return 'No'
+
+    def ui_label(self) -> str:
+        """Translated overread capability for Preferences and rip status."""
+        if self.both:
+            return _('Yes')
+        if self.lead_in and not self.lead_out:
+            return _('Lead-In only')
+        if self.lead_out and not self.lead_in:
+            return _('Lead-Out only')
+        return _('No')
 
 
 def offset_margin_sectors(sample_offset: int) -> int:
@@ -145,14 +157,32 @@ def probe_overread(
 def overread_usage_label(sample_offset: int, overread: OverreadCapability) -> str:
     """Short phrase: whether detected overread is applied for *sample_offset*."""
     if int(sample_offset) == 0:
-        return 'not used (offset 0)'
+        return _('not used (offset 0)')
     if overread.both:
-        return 'used for offset edges'
+        return _('used for offset edges')
     if overread.lead_in and not overread.lead_out:
-        return 'partially used (lead-in only; lead-out silence fill)'
+        return _('partially used (lead-in only; lead-out silence fill)')
     if overread.lead_out and not overread.lead_in:
-        return 'partially used (lead-out only; lead-in silence fill)'
-    return 'not used (silence fill)'
+        return _('partially used (lead-out only; lead-in silence fill)')
+    return _('not used (silence fill)')
+
+
+def format_overread_progress(sample_offset: int, overread: OverreadCapability) -> str:
+    """Rip status line after the lead-in / lead-out probe."""
+    # Translators: {detected} is the overread result; {usage} says whether it is used.
+    return _('Overread: {detected} · {usage}').format(
+        detected=overread.ui_label(),
+        usage=overread_usage_label(int(sample_offset), overread),
+    )
+
+
+def is_overread_progress_message(message: str) -> bool:
+    """True when *message* is the post-probe overread status line."""
+    text = (message or '').strip()
+    if not text:
+        return False
+    prefix = _('Overread: {detected} · {usage}').split('{', 1)[0]
+    return text.startswith(prefix) if prefix else text.startswith('Overread:')
 
 
 def format_overread_settings_status(
@@ -167,21 +197,29 @@ def format_overread_settings_status(
     """
     if not probed:
         return (
-            'Not probed yet',
-            'Detected when sample offset is calibrated (or on the next rip). '
-            'Overread is only used when offset ≠ 0.',
+            _('Not probed yet'),
+            _(
+                'Detected when sample offset is calibrated (or on the next rip). '
+                'Overread is only used when offset ≠ 0.'
+            ),
         )
-    detected = overread.log_label
+    detected = overread.ui_label()
     usage = overread_usage_label(sample_offset, overread)
-    subtitle = f'Detected: {detected} · {usage[0].upper()}{usage[1:]}'
+    # Translators: {detected} is Yes/No/Lead-In only; {usage} is how overread is applied.
+    subtitle = _('Detected: {detected} · {usage}').format(
+        detected=detected,
+        usage=usage[:1].upper() + usage[1:] if usage else usage,
+    )
     tip_bits = [
-        f'Detected lead-in/out overread: {detected}.',
-        f'For offset {int(sample_offset):+d}: {usage}.',
+        # Translators: {detected} is the overread capability.
+        _('Detected lead-in/out overread: {detected}.').format(detected=detected),
+        # Translators: {offset} is the signed sample offset; {usage} is the usage phrase.
+        _('For offset {offset}: {usage}.').format(offset=f'{int(sample_offset):+d}', usage=usage),
     ]
     if int(sample_offset) != 0 and not overread.any:
-        tip_bits.append('This drive cannot overread; missing edge samples are silence-filled.')
+        tip_bits.append(_('This drive cannot overread; missing edge samples are silence-filled.'))
     elif int(sample_offset) == 0:
-        tip_bits.append('Offset 0 needs no lead-in/out samples.')
+        tip_bits.append(_('Offset 0 needs no lead-in/out samples.'))
     return subtitle, ' '.join(tip_bits)
 
 

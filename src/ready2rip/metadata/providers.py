@@ -85,6 +85,7 @@ class MusicBrainzProvider:
         *,
         discid: str = '',
         preferred_track_count: int = 0,
+        preferred_medium_position: int = 0,
     ) -> AlbumMetadata | None:
         params = {'fmt': 'json', 'inc': _MB_RELEASE_INC_MEDIA}
         url = f'{MB_BASE}/release/{urllib.parse.quote(release_id)}?{urllib.parse.urlencode(params)}'
@@ -95,6 +96,7 @@ class MusicBrainzProvider:
             data,
             discid=discid,
             preferred_track_count=preferred_track_count,
+            preferred_medium_position=preferred_medium_position,
         )
         # Nested release-group payloads sometimes omit genres; one extra call.
         if album is not None and album.musicbrainz_release_group_id:
@@ -233,6 +235,7 @@ class MusicBrainzProvider:
         discid: str,
         *,
         preferred_track_count: int = 0,
+        preferred_medium_position: int = 0,
     ) -> AlbumMetadata | None:
         if not release:
             return None
@@ -283,6 +286,16 @@ class MusicBrainzProvider:
                 chosen = medium
                 medium_position = int(medium.get('position') or 1)
                 disc_listed = discid
+                break
+        if chosen is None and preferred_medium_position > 0 and media:
+            for medium in media:
+                if int(medium.get('position') or 0) != int(preferred_medium_position):
+                    continue
+                n = len(medium.get('tracks') or [])
+                if preferred_track_count > 0 and n != preferred_track_count:
+                    break
+                chosen = medium
+                medium_position = int(medium.get('position') or preferred_medium_position)
                 break
         if chosen is None and preferred_track_count > 0 and media:
             for medium in media:
@@ -438,7 +451,8 @@ def _credit_parts(credit: Any) -> list[tuple[str, str, str]]:
     for item in credit:
         if not isinstance(item, dict):
             continue
-        artist = item.get('artist') if isinstance(item.get('artist'), dict) else {}
+        raw_artist = item.get('artist')
+        artist = raw_artist if isinstance(raw_artist, dict) else {}
         name = str(item.get('name') or artist.get('name') or '').strip()
         if not name:
             continue

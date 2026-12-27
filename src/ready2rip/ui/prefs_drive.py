@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any
 
 import gi
 
+from ready2rip.i18n import _
+
 gi.require_version('Adw', '1')
 from gi.repository import Adw
 
@@ -15,14 +17,20 @@ if TYPE_CHECKING:
 
 
 def build_drive_settings(prefs: PreferencesController, settings: Any) -> None:
-    """Populate device group: path, calibration, overread status."""
+    """Populate device group: picker, calibration, overread status."""
     window = prefs.window
-    prefs._device_row = Adw.EntryRow(title='Device')
-    prefs._device_row.set_text(settings.device or '/dev/sr0')
-    prefs._device_row.set_tooltip_text('Optical drive path (for example /dev/sr0)')
-    prefs._device_row.connect('changed', prefs._on_device_path_changed)
-    prefs.add_pref(window.device_group, prefs._device_row)
+    prefs._drive_combo_handler = None
+    prefs._device_row = None
+    prefs.refresh_drive_picker()
     prefs.build_calibration_row()
-    prefs._overread_row = Adw.ActionRow(title='Overread')
+    prefs._overread_row = Adw.ActionRow(title=_('Overread'))
     prefs.add_pref(window.device_group, prefs._overread_row)
     window.update_overread_row()
+
+
+def drive_picker_kind(count: int) -> str:
+    if count <= 0:
+        return 'none'
+    if count == 1:
+        return 'one'
+    return 'many'

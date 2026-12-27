@@ -8,7 +8,6 @@ from ready2rip.rip.engine_types import RipJob
 from ready2rip.rip.job_extract import job_extract_mode, sync_job_extract_flags
 from ready2rip.rip.secure import (
     burst_paranoia_flags,
-    normal_paranoia_flags,
     paranoia_flags_for_mode,
     secure_paranoia_flags,
 )
@@ -22,57 +21,55 @@ from ready2rip.settings_defs import (
 def test_normalize_rip_mode() -> None:
     assert normalize_rip_mode('ARCHIVAL') == 'archival'
     assert normalize_rip_mode('nope') == 'archival'
+    assert normalize_rip_mode('normal') == 'archival'
+    assert normalize_rip_mode('NORMAL') == 'archival'
 
 
 def test_migrate_from_legacy_bools() -> None:
     assert migrate_rip_mode_from_legacy(burst_mode=True, test_and_copy=True) == 'burst'
     assert migrate_rip_mode_from_legacy(burst_mode=False, test_and_copy=True) == 'archival'
-    assert migrate_rip_mode_from_legacy(burst_mode=False, test_and_copy=False) == 'normal'
+    assert migrate_rip_mode_from_legacy(burst_mode=False, test_and_copy=False) == 'archival'
     assert (
         migrate_rip_mode_from_legacy(burst_mode=True, test_and_copy=False, stored='normal')
-        == 'normal'
+        == 'archival'
+    )
+    assert migrate_rip_mode_from_legacy(burst_mode=False, test_and_copy=True, stored='normal') == (
+        'archival'
     )
 
 
 def test_paranoia_flags_match_cdparanoia_semantics() -> None:
-    """Archival secure: -X abort-on-skip. Normal: repair ok. Burst: -Z."""
+    """Archival secure: -X abort-on-skip. Burst: -Z."""
     secure = secure_paranoia_flags()
-    normal = normal_paranoia_flags()
     burst = burst_paranoia_flags()
 
     assert '-X' in secure
-    assert any(f.startswith('--never-skip=') for f in secure)
+    assert '--never-skip=40' in secure
+    assert '--never-skip=500' not in secure
     assert '-o' in secure
     assert '-e' in secure
-
-    assert '-X' not in normal
-    assert any(f.startswith('--never-skip=') for f in normal)
-    assert '-Z' not in normal
 
     assert '-Z' in burst
     assert '-X' not in burst
 
     assert paranoia_flags_for_mode('secure') == secure
     assert paranoia_flags_for_mode('archival') == secure  # unknown → secure
-    assert paranoia_flags_for_mode('normal') == normal
+    assert paranoia_flags_for_mode('normal') == secure
     assert paranoia_flags_for_mode('burst') == burst
 
 
 def test_paranoia_cmd_base_uses_mode_flags() -> None:
     eng = RipEngine()
     secure = eng._paranoia_cmd_base('cdparanoia', '/dev/sr0', mode='secure')
-    normal = eng._paranoia_cmd_base('cdparanoia', '/dev/sr0', mode='normal')
     burst = eng._paranoia_cmd_base('cdparanoia', '/dev/sr0', mode='burst')
     assert '-X' in secure
-    assert '-X' not in normal
     assert '-Z' in burst
     assert '-Z' not in secure
-    assert '-Z' not in normal
 
 
 def test_derive_extract_flags() -> None:
     assert derive_extract_flags('archival') == ('archival', False, True)
-    assert derive_extract_flags('normal') == ('normal', False, False)
+    assert derive_extract_flags('normal') == ('archival', False, True)
     assert derive_extract_flags('burst') == ('burst', True, False)
 
 
@@ -95,11 +92,12 @@ def test_job_extract_mode_tokens() -> None:
     assert archival.burst_mode is False
     assert job_extract_mode(archival) == 'secure'
 
-    normal = _job(rip_mode='normal')
-    sync_job_extract_flags(normal)
-    assert normal.test_and_copy is False
-    assert normal.burst_mode is False
-    assert job_extract_mode(normal) == 'normal'
+    legacy = _job(rip_mode='normal')
+    sync_job_extract_flags(legacy)
+    assert legacy.rip_mode == 'archival'
+    assert legacy.test_and_copy is True
+    assert legacy.burst_mode is False
+    assert job_extract_mode(legacy) == 'secure'
 
     burst = _job(rip_mode='burst')
     sync_job_extract_flags(burst)
@@ -146,7 +144,6 @@ def test_format_extract_mode_labels() -> None:
         ),
         test_and_copy=True,
     )
-    assert 'normal' in ExtractMixin._format_extract_mode(_ext('normal'), test_and_copy=False)
     assert 'burst' in ExtractMixin._format_extract_mode(_ext('burst'), test_and_copy=False)
 
 
@@ -172,7 +169,7 @@ def test_apply_extract_to_log_no_self_nameerror() -> None:
         wav_bytes=0,
     )
     extracted = _TrackExtract(
-        mode='normal',
+        mode='secure',
         test_crc='',
         copy_crc='abcd',
         peak=0.5,
@@ -191,7 +188,7 @@ def test_apply_extract_to_log_no_self_nameerror() -> None:
         expected_bytes=1000,
         test_and_copy=False,
     )
-    assert 'normal' in entry.extract_mode
+    assert 'secure' in entry.extract_mode
 
 
 def test_apply_extract_to_log_intentional_burst_not_errors() -> None:

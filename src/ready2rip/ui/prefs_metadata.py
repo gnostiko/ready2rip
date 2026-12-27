@@ -11,6 +11,7 @@ gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gtk
 
+from ready2rip.i18n import N_, _
 from ready2rip.settings import (
     ARTWORK_SIZES,
     ARTWORK_SIZES_LOSSLESS,
@@ -42,8 +43,8 @@ def build_embed_size_expander(
         enabled=enabled,
         handler=on_toggle,
     )
-    size_row = Adw.ComboRow(title='Size')
-    size_row.set_model(Gtk.StringList.new([label for _px, label in sizes]))
+    size_row = Adw.ComboRow(title=_('Size'))
+    size_row.set_model(Gtk.StringList.new([_(label) for _px, label in sizes]))
     prefs._select_art_size_row(size_row, size, values=[px for px, _ in sizes])
     size_row.connect('notify::selected', on_size)
     expander.add_row(size_row)
@@ -51,24 +52,25 @@ def build_embed_size_expander(
 
 
 # Hints live in a header ⓘ popover, never as a group description.
-ARTWORK_HELP = (
+ARTWORK_HELP = N_(
     'Covers are saved at full size as cover.jpg in the album folder. Embedded covers '
     'are scaled so their longest edge matches Size.\n\n'
     'Archive Format is the lossless encode chosen on the Output page; Portable Copy is the '
     'optional MP3, AAC, Opus or Ogg Vorbis companion. WAV and AIFF keep an embedded cover in an ID3 '
     'chunk, which some players ignore.'
 )
-LYRICS_HELP = (
+LYRICS_HELP = N_(
     'Lyrics are saved with the Archive Format only. Sidecar files are .lrc (synced) '
     'or .txt, next to each track.'
 )
-TAGS_HELP = (
+TAGS_HELP = N_(
     '<b>Tag Detail</b>\n'
     'Standard covers what most players use. Complete adds MusicBrainz IDs, '
-    'detailed credits and release details for library tools like Roon, Plex '
-    'and Picard.\n\n'
+    'detailed credits and release details.\n\n'
     '<b>Multiple Artists</b>\n'
-    'Sets how several artists are written in tags and in file and folder names.\n\n'
+    'Separate Tags writes each artist as its own ARTIST value. Semicolon, '
+    'feat. in Artist, and feat. in Title write one artist string and also '
+    'ARTISTS / ALBUMARTISTS. Tags and file and folder names follow the same layout.\n\n'
     '<b>Sort Names</b>\n'
     'Files artists by surname (“Mayer, John”) without changing how they are shown. '
     'Works at both Tag Detail levels.\n\n'
@@ -87,12 +89,12 @@ def build_metadata_rows(prefs: PreferencesController, settings: Any) -> None:
 
     # Lookup: MusicBrainz is the source; when it is off nothing else applies.
     prefs._mb_row = prefs.make_feature_expander(
-        title='MusicBrainz',
+        title=_('MusicBrainz'),
         enabled=settings.use_musicbrainz,
         handler=prefs._on_mb_toggled,
     )
     prefs._auto_lookup_row = prefs.make_switch_row(
-        title='Look Up Automatically',
+        title=_('Look Up Automatically'),
         active=settings.auto_lookup_metadata,
         store_key='auto_lookup_metadata',
     )
@@ -101,20 +103,20 @@ def build_metadata_rows(prefs: PreferencesController, settings: Any) -> None:
 
     # Artwork
     prefs.window.artwork_group.set_header_suffix(
-        info_button(display, ARTWORK_HELP, 'About Artwork')
+        info_button(display, _(ARTWORK_HELP), _('About Artwork'))
     )
     prefs._fetch_art_row = prefs.make_feature_expander(
-        title='Download Artwork',
+        title=_('Download Artwork'),
         enabled=settings.fetch_artwork,
         handler=prefs._on_fetch_art_toggled,
     )
     prefs._art_caa_row = prefs.make_switch_row(
-        title='Cover Art Archive',
+        title=_('Cover Art Archive'),
         active=settings.artwork_source_caa,
         handler=prefs._on_art_caa_toggled,
     )
     prefs._art_itunes_row = prefs.make_switch_row(
-        title='iTunes',
+        title=_('iTunes'),
         active=settings.artwork_source_itunes,
         handler=prefs._on_art_itunes_toggled,
     )
@@ -126,7 +128,7 @@ def build_metadata_rows(prefs: PreferencesController, settings: Any) -> None:
     prefs._art_size_values_lossless = [px for px, _label in ARTWORK_SIZES_LOSSLESS]
     prefs._embed_lossless_row, prefs._art_size_lossless_row = build_embed_size_expander(
         prefs,
-        title='Embed in Archive Format',
+        title=_('Embed in Archive Format'),
         enabled=settings.embed_artwork_lossless,
         size=settings.artwork_max_size_lossless,
         sizes=ARTWORK_SIZES_LOSSLESS,
@@ -135,7 +137,7 @@ def build_metadata_rows(prefs: PreferencesController, settings: Any) -> None:
     )
     prefs._embed_lossy_row, prefs._art_size_lossy_row = build_embed_size_expander(
         prefs,
-        title='Embed in Portable Copy',
+        title=_('Embed in Portable Copy'),
         enabled=settings.embed_artwork,
         size=settings.artwork_max_size,
         sizes=ARTWORK_SIZES,
@@ -146,16 +148,18 @@ def build_metadata_rows(prefs: PreferencesController, settings: Any) -> None:
     prefs.add_pref(prefs.window.artwork_group, prefs._embed_lossy_row)
 
     # Lyrics: fetching and saving are one feature; the save choice is its sub-row.
-    prefs.window.lyrics_group.set_header_suffix(info_button(display, LYRICS_HELP, 'About Lyrics'))
+    prefs.window.lyrics_group.set_header_suffix(
+        info_button(display, _(LYRICS_HELP), _('About Lyrics'))
+    )
     prefs._lyrics_save_modes = [mid for mid, _label in LYRICS_SAVE_MODES]
     prefs._fetch_lyrics_row = prefs.make_feature_expander(
-        title='Fetch Lyrics',
+        title=_('Fetch Lyrics'),
         enabled=settings.fetch_lyrics,
         handler=prefs._on_fetch_lyrics_toggled,
     )
-    prefs._lyrics_mode_row = Adw.ComboRow(title='Save In')
+    prefs._lyrics_mode_row = Adw.ComboRow(title=_('Save In'))
     prefs._lyrics_mode_row.set_model(
-        Gtk.StringList.new([label for _mid, label in LYRICS_SAVE_MODES])
+        Gtk.StringList.new([_(label) for _mid, label in LYRICS_SAVE_MODES])
     )
     prefs.select_combo(
         prefs._lyrics_mode_row,
@@ -168,11 +172,11 @@ def build_metadata_rows(prefs: PreferencesController, settings: Any) -> None:
 
     # Tags: Tag Detail, Multiple Artists, Sort Names, ReplayGain, Ripper Tag.
     prefs.window.tags_group.set_header_suffix(
-        info_button(display, TAGS_HELP, 'About Tags', markup=True)
+        info_button(display, _(TAGS_HELP), _('About Tags'), markup=True)
     )
     prefs._tag_details = [mid for mid, _label in TAG_DETAILS]
-    prefs._tag_detail_row = Adw.ComboRow(title='Tag Detail')
-    prefs._tag_detail_row.set_model(Gtk.StringList.new([label for _mid, label in TAG_DETAILS]))
+    prefs._tag_detail_row = Adw.ComboRow(title=_('Tag Detail'))
+    prefs._tag_detail_row.set_model(Gtk.StringList.new([_(label) for _mid, label in TAG_DETAILS]))
     prefs.select_combo(
         prefs._tag_detail_row,
         prefs._tag_details,
@@ -180,8 +184,10 @@ def build_metadata_rows(prefs: PreferencesController, settings: Any) -> None:
     )
     prefs._tag_detail_row.connect('notify::selected', prefs._on_tag_detail_changed)
     prefs._artist_styles = [sid for sid, _label in ARTIST_STYLES]
-    prefs._artist_style_row = Adw.ComboRow(title='Multiple Artists')
-    prefs._artist_style_row.set_model(Gtk.StringList.new([label for _sid, label in ARTIST_STYLES]))
+    prefs._artist_style_row = Adw.ComboRow(title=_('Multiple Artists'))
+    prefs._artist_style_row.set_model(
+        Gtk.StringList.new([_(label) for _sid, label in ARTIST_STYLES])
+    )
     prefs.select_combo(
         prefs._artist_style_row,
         prefs._artist_styles,
@@ -189,17 +195,17 @@ def build_metadata_rows(prefs: PreferencesController, settings: Any) -> None:
     )
     prefs._artist_style_row.connect('notify::selected', prefs._on_artist_style_changed)
     prefs._write_sort_names_row = prefs.make_switch_row(
-        title='Sort Names',
+        title=_('Sort Names'),
         active=settings.write_sort_names,
         store_key='write_sort_names',
     )
     prefs._rg_row = prefs.make_switch_row(
-        title='ReplayGain',
+        title=_('ReplayGain'),
         active=settings.apply_replaygain,
         store_key='apply_replaygain',
     )
     prefs._ripper_tag_row = prefs.make_switch_row(
-        title='Ripper Tag',
+        title=_('Ripper Tag'),
         active=settings.add_ripper_tag,
         store_key='add_ripper_tag',
     )

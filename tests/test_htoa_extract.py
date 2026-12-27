@@ -9,7 +9,6 @@ from unittest.mock import MagicMock, patch
 from ready2rip.disc.htoa import HtoaInfo, extract_htoa
 from ready2rip.rip.secure import (
     burst_paranoia_flags,
-    normal_paranoia_flags,
     secure_paranoia_flags,
 )
 
@@ -45,14 +44,6 @@ def test_htoa_secure_uses_abort_on_skip(tmp_path: Path) -> None:
     cmd = _capture_cmd(tmp_path, mode='secure')
     for flag in secure_paranoia_flags():
         assert flag in cmd
-    assert '-Z' not in cmd
-
-
-def test_htoa_normal_allows_repair(tmp_path: Path) -> None:
-    cmd = _capture_cmd(tmp_path, mode='normal')
-    for flag in normal_paranoia_flags():
-        assert flag in cmd
-    assert '-X' not in cmd
     assert '-Z' not in cmd
 
 

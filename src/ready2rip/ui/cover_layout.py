@@ -7,6 +7,8 @@ from __future__ import annotations
 # Tracks list on screen at 1000×700 even with large text / 125 % scaling.
 COVER_EDGE_MIN = 128
 COVER_EDGE_MAX = 320
+# Two-pane sidebar: inset around the cover and Album card, matching left_pane_box.
+TWO_PANE_PANE_PADDING = 24
 # Fraction of the content width / visible height the square may take.
 _WIDE_WIDTH_SHARE = 0.32
 _WIDE_HEIGHT_SHARE = 0.40
@@ -30,18 +32,55 @@ def fitted_cover_size(src_width: int, src_height: int, edge: int) -> tuple[int, 
     return max(1, min(edge, round(edge * width / height))), edge
 
 
-def cover_frame_halign(*, stacked: bool, frame_width: int, edge: int) -> str:
+def cover_frame_halign(
+    *,
+    stacked: bool,
+    frame_width: int,
+    edge: int,
+    two_pane: bool = False,
+) -> str:
     """Horizontal align of the cover frame in the Artwork column.
 
     Tall covers are narrower than the slot and are centered so they do not
     hug the leading edge. Wide and square covers fill the slot width, so
-    ``start`` and ``center`` look the same; the wide layout still reports
-    ``start``. When the groups are stacked the frame is always centered,
-    like the Artwork column itself.
+    ``start`` and ``center`` look the same; the stacked-wide layout still
+    reports ``start``. Narrow, stacked, and two-pane layouts center the frame.
     """
-    if stacked or int(frame_width) < int(edge):
+    if two_pane or stacked or int(frame_width) < int(edge):
         return 'center'
     return 'start'
+
+
+def two_pane_cover_edge(column_width: int = 0, card_width: int = 0) -> int:
+    """Square cover edge for the fixed two-pane sidebar.
+
+    *column_width* is the sidebar width. The framed square fills that width
+    minus the 24 px side padding. *card_width* is ignored: the sidebar does
+    not resize from the Album card.
+    """
+    from ready2rip.ui.adaptive import TWO_PANE_COLUMN_WIDTH
+
+    del card_width
+    width = int(column_width) if column_width > 0 else TWO_PANE_COLUMN_WIDTH
+    card = max(1, width - 2 * TWO_PANE_PANE_PADDING)
+    fit = card
+    target = max(COVER_EDGE_MIN, fit)
+    return max(1, min(target, fit))
+
+
+def preserved_narrow_cover_edge(mid_edge: int, content_width: int) -> int:
+    """Keep the mid-layout cover size when the window collapses to narrow.
+
+    *mid_edge* is the side-by-side square. The narrow view keeps that edge
+    unless the content width, already inside the horizontal margins, is
+    smaller. A missing mid size falls back to the stacked cover rule.
+    """
+    edge = int(mid_edge)
+    if edge <= 0:
+        return cover_edge(content_width, 0, stacked=True)
+    if content_width > 0:
+        edge = min(edge, int(content_width))
+    return max(1, edge)
 
 
 def cover_edge(content_width: int, visible_height: int, *, stacked: bool) -> int:
@@ -67,49 +106,26 @@ def cover_edge(content_width: int, visible_height: int, *, stacked: bool) -> int
     return edge - (edge % 2)
 
 
-# Wide layout: the cover matches the Album list. The list keeps stock Adwaita
-# row heights (AdwEntryRow header min-height 50 px, a comfortable touch
-# target), so it is the floor; with room to spare the cover grows with the
-# window and the rows share the extra height evenly, up to this factor.
-ALBUM_ROW_GROWTH_MAX = 1.2
 # Album entries stay readable beside the cover (else the breakpoint stacks).
 ALBUM_MIN_WIDTH = 240
 ART_ALBUM_SPACING = 18
-_WIDE_MATCH_WIDTH_SHARE = 0.38
-_WIDE_MATCH_HEIGHT_SHARE = 0.50
 
 
 def matched_cover_edge(list_height: int, content_width: int, visible_height: int) -> int:
-    """Wide-layout cover edge that equals the Album list height or exceeds it.
+    """Stacked-wide cover edge that matches the Album list height.
 
-    *list_height* is the list's natural height with stock rows. The window may
-    make the cover larger (rows then grow to match, at most
-    ALBUM_ROW_GROWTH_MAX); it is never smaller than the list unless the width
-    cannot fit both, which the narrow breakpoint normally prevents.
+    *list_height* is the list's natural height with stock rows. The cover
+    follows that height and does not stretch the rows. It shrinks only when
+    the width cannot fit the cover beside a usable Album list.
     """
+    del visible_height  # bottom-edge resize must not shift the cover
     if list_height <= 0:
-        return cover_edge(content_width, visible_height, stacked=False)
-    target = list_height
-    room = []
+        target = cover_edge(content_width, 0, stacked=False)
+    else:
+        target = int(list_height)
     if content_width > 0:
-        room.append(content_width * _WIDE_MATCH_WIDTH_SHARE)
-    if visible_height > 0:
-        room.append(visible_height * _WIDE_MATCH_HEIGHT_SHARE)
-    if room:
-        target = max(list_height, min(int(min(room)), int(list_height * ALBUM_ROW_GROWTH_MAX)))
-    if content_width > 0:
-        fit = content_width - ART_ALBUM_SPACING - ALBUM_MIN_WIDTH
-        target = min(target, max(COVER_EDGE_MIN, fit))
-    return max(COVER_EDGE_MIN, int(target))
-
-
-def distribute_extra_height(base_heights: list[int], extra: int) -> list[int]:
-    """Row heights that add *extra* px to *base_heights*, spread evenly.
-
-    The remainder goes to the first rows so the total is exact.
-    """
-    n = len(base_heights)
-    if n == 0 or extra <= 0:
-        return list(base_heights)
-    share, rem = divmod(int(extra), n)
-    return [h + share + (1 if i < rem else 0) for i, h in enumerate(base_heights)]
+        # cover + 18 + Album minimum must stay inside the content width,
+        # including when text scale or zoom shrinks the usable width.
+        fit = int(content_width) - ART_ALBUM_SPACING - ALBUM_MIN_WIDTH
+        target = min(target, fit)
+    return max(1, int(target))

@@ -175,7 +175,7 @@ def test_adw_toast_has_no_use_underline() -> None:
 def test_undo_toast_path_does_not_call_missing_apis() -> None:
     text = (SRC / 'ui' / 'window_metadata.py').read_text(encoding='utf-8')
     assert 'set_use_underline' not in text
-    assert "button='Undo'" in text
+    assert "button=_('Undo')" in text
     assert 'make_toast(' in text
     import ast
 

@@ -11,6 +11,7 @@ gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gtk
 
+from ready2rip.i18n import _
 from ready2rip.settings import (
     EXISTING_FILE_POLICIES,
     normalize_existing_files_policy,
@@ -25,30 +26,29 @@ def build_files_naming_settings(prefs: PreferencesController, settings: Any) -> 
     # HIG: show the chosen folder as a row subtitle and pick it with the file
     # chooser (portal-aware) instead of a free-text path entry. Empty setting =
     # the Music folder; a reset button appears only for a custom folder.
-    prefs._output_row = Adw.ActionRow(title='Output Folder')
+    prefs._output_row = Adw.ActionRow(title=_('Output Folder'))
     prefs._output_row.set_use_markup(False)  # paths may contain & or <
     prefs._output_row.add_css_class('property')
     reset = Gtk.Button(icon_name='edit-undo-symbolic')
-    reset.set_tooltip_text('Use Music Folder')
-    reset.update_property([Gtk.AccessibleProperty.LABEL], ['Use Music Folder'])
+    reset.set_tooltip_text(_('Use Music Folder'))
+    reset.update_property([Gtk.AccessibleProperty.LABEL], [_('Use Music Folder')])
     reset.add_css_class('flat')
     reset.set_valign(Gtk.Align.CENTER)
     reset.connect('clicked', prefs._on_reset_output_folder)
     prefs._output_reset_button = reset
     prefs._output_row.add_suffix(reset)
     browse = prefs.folder_browse_button(prefs._on_choose_output_folder)
-    browse.update_property([Gtk.AccessibleProperty.LABEL], ['Choose Output Folder'])
+    browse.update_property([Gtk.AccessibleProperty.LABEL], [_('Choose Output Folder')])
     prefs._output_row.add_suffix(browse)
     prefs._output_row.set_activatable_widget(browse)
     prefs._refresh_output_row()
     prefs.add_pref(prefs.window.destination_group, prefs._output_row)
 
     prefs._existing_files = [sid for sid, _label in EXISTING_FILE_POLICIES]
-    prefs._existing_files_row = Adw.ComboRow(title='Existing Files')
+    prefs._existing_files_row = Adw.ComboRow(title=_('Existing Files'))
     prefs._existing_files_row.set_model(
-        Gtk.StringList.new([label for _sid, label in EXISTING_FILE_POLICIES])
+        Gtk.StringList.new([_(label) for _sid, label in EXISTING_FILE_POLICIES])
     )
-    prefs._existing_files_row.set_tooltip_text('What to do when an output file already exists')
     prefs.select_combo(
         prefs._existing_files_row,
         prefs._existing_files,

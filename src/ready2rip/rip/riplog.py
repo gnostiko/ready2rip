@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import array
 import logging
+import os
 import sys
 import wave
 import zlib
@@ -16,9 +17,9 @@ from ready2rip import config
 from ready2rip.accuraterip import AccurateRipConfidence, AccurateRipResult
 from ready2rip.disc.probe import DiscInfo
 from ready2rip.metadata.models import AlbumMetadata
-from ready2rip.paths import sanitize_component, track_meta_for
-from ready2rip.rip.eac_logcrc import append_eac_checksum
+from ready2rip.paths import atomic_write_text, sanitize_component, track_meta_for
 from ready2rip.rip.encode import encode_command_summary
+from ready2rip.rip.logcrc import append_log_checksum
 from ready2rip.settings_defs import (
     rip_log_aac_quality,
     rip_log_mp3_quality,
@@ -41,6 +42,65 @@ _ENGLISH_MONTHS = (
     'November',
     'December',
 )
+
+
+def _detect_read_backend() -> tuple[str, str]:
+    """Return ``(binary path or name, version)`` for the paranoia reader."""
+    try:
+        from ready2rip.util import find_cdparanoia
+
+        binary = find_cdparanoia() or ''
+    except Exception:
+        binary = ''
+    if not binary:
+        return 'cd-paranoia', ''
+    version = ''
+    try:
+        import subprocess
+
+        completed = subprocess.run(
+            [binary, '--version'],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        blob = (completed.stdout or '') + '\n' + (completed.stderr or '')
+        for line in blob.splitlines():
+            text = line.strip()
+            if text:
+                version = text.split()[-1] if ' ' in text else text
+                break
+    except Exception:
+        version = ''
+    return binary, version
+
+
+def _format_elapsed_short(seconds: float) -> str:
+    total = max(0, round(float(seconds)))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f'{hours}h {minutes}m {secs}s'
+    return f'{minutes}m {secs}s'
+
+
+def _disc_catalog(disc: DiscInfo | None, album: AlbumMetadata | None) -> str:
+    for value in (
+        getattr(disc, 'mcn', '') if disc is not None else '',
+        getattr(album, 'barcode', '') if album is not None else '',
+    ):
+        text = str(value or '').strip()
+        if text:
+            return text
+    return ''
+
+
+def _track_isrc(album: AlbumMetadata | None, number: int) -> str:
+    meta = track_meta_for(album, number)
+    if meta is None:
+        return ''
+    return (meta.isrc or '').strip()
 
 
 def _format_log_time(when: datetime) -> str:
@@ -105,6 +165,11 @@ class RipLog:
         self.sample_offset: int = 0
         self.offset_configured: bool = False
         self.overread_label: str = 'No'
+        self.overread = None
+        self.force_overread: bool = False
+        self.read_binary: str = ''
+        self.read_binary_version: str = ''
+        self.log_directory: Path | None = None
         self.encode_format: str = 'flac'
         self.flac_compression: int = 5
         self.wavpack_compression: str = 'high'
@@ -120,6 +185,8 @@ class RipLog:
         self.rip_mode: str = 'archival'
         self.burst_mode: bool = False
         self.burst_fallback: bool = False
+        self.adaptive_secure: bool = False
+        self.copy_image: bool = False
         self.verify_accuraterip: bool = True
         self.apply_replaygain: bool = True
         # Filled by finish_result before write.
@@ -184,7 +251,15 @@ class RipLog:
         self.sample_offset = job.sample_offset
         self.offset_configured = bool(getattr(job, 'offset_configured', False))
         overread = getattr(job, 'overread', None)
+        self.overread = overread
         self.overread_label = overread.log_label if overread is not None else 'No'
+        try:
+            from ready2rip.rip.paranoia_cmd import want_force_overread
+
+            self.force_overread = want_force_overread(self.sample_offset, overread)
+        except Exception:
+            self.force_overread = False
+        self.read_binary, self.read_binary_version = _detect_read_backend()
         self.encode_format = job.encode_format
         self.flac_compression = job.flac_compression
         self.wavpack_compression = getattr(job, 'wavpack_compression', None) or 'high'
@@ -202,6 +277,8 @@ class RipLog:
         self.rip_mode = (getattr(job, 'rip_mode', None) or 'archival').strip().lower()
         self.burst_mode = bool(getattr(job, 'burst_mode', False))
         self.burst_fallback = job.burst_fallback
+        self.adaptive_secure = bool(getattr(job, 'adaptive_secure', False))
+        self.copy_image = bool(getattr(job, 'copy_image', False))
         self.verify_accuraterip = job.verify_accuraterip
         self.apply_replaygain = job.apply_replaygain
         self.add_ripper_tag = bool(getattr(job, 'add_ripper_tag', True))
@@ -250,12 +327,13 @@ class RipLog:
     def _render_header(self) -> list[str]:
         """Banner, album identity, drive, and offset lines."""
         lines: list[str] = []
-        app = config.APPLICATION_NAME
+        app = 'Ready to Rip'
         ver = config.APPLICATION_VERSION
         started = _format_log_time(self.started_at)
         if self.finished_at is not None:
             finished = _format_log_time(self.finished_at)
-            lines.append(f'{app} {ver} — {started} → {finished}')
+            elapsed = _format_elapsed_short((self.finished_at - self.started_at).total_seconds())
+            lines.append(f'{app} {ver} — {started} → {finished} ({elapsed})')
         else:
             lines.append(f'{app} {ver} — {started}')
         lines.append('')
@@ -279,6 +357,9 @@ class RipLog:
             id_bits.append(f'AccurateRip {self.accuraterip_disc_id}')
         if id_bits:
             lines.append(' · '.join(id_bits))
+        catalog = _disc_catalog(self.disc, self.album)
+        if catalog:
+            lines.append(f'Catalog: {catalog}')
         lines.append('')
 
         if self.drive_model:
@@ -311,16 +392,13 @@ class RipLog:
         rip_mode = (getattr(self, 'rip_mode', '') or '').strip().lower()
         if self.burst_mode or all_burst or rip_mode == 'burst':
             read_mode = 'Burst (-Z)'
-            read_cmd = 'cdparanoia -w -Z -e (-O when calibrated)'
+            read_cmd = self._read_command(mode='burst')
         elif any_burst:
             read_mode = 'Secure + burst fallback'
-            read_cmd = 'cdparanoia -w --never-skip=500 -X -o 8 (burst: -Z)'
-        elif rip_mode == 'normal':
-            read_mode = 'Normal'
-            read_cmd = 'cdparanoia -w --never-skip=500 -o 8 (-O when calibrated; repair OK)'
+            read_cmd = self._read_command(mode='secure', burst_also=True)
         else:
             read_mode = 'Secure'
-            read_cmd = 'cdparanoia -w --never-skip=500 -X -o 8 (-O when calibrated)'
+            read_cmd = self._read_command(mode='secure')
         read_bits = [read_mode]
         if self.burst_mode or rip_mode == 'burst':
             read_bits.append('no test&copy')
@@ -329,7 +407,9 @@ class RipLog:
         else:
             read_bits.append('no test&copy')
         if self.burst_fallback and not self.burst_mode and rip_mode != 'burst':
-            read_bits.append('burst fallback on')
+            read_bits.append('salvage failed tracks')
+        if self.adaptive_secure and rip_mode == 'archival' and not self.copy_image:
+            read_bits.append('fast first pass on')
         if self.defeat_audio_cache:
             read_bits.append('defeat cache')
         else:
@@ -340,7 +420,10 @@ class RipLog:
             read_bits.append('no data tracks')
         lines.append(' · '.join(read_bits))
         lines.append(f'Read: {read_cmd}')
-        gap_bits: list[str] = []
+
+        gap_bits = [
+            'gaps kept in the disc image' if self.copy_image else 'append to previous track'
+        ]
         if self.disc is not None:
             src = (getattr(self.disc, 'pregap_source', '') or '').strip()
             if src:
@@ -350,8 +433,7 @@ class RipLog:
             )
             if gap_tracks:
                 gap_bits.append(f'{gap_tracks} track(s) with INDEX 00')
-        if gap_bits:
-            lines.append('Gaps: ' + ' · '.join(gap_bits))
+        lines.append('Gaps: ' + ' · '.join(gap_bits))
         lines.append('')
 
         fmt = (self.encode_format or '').strip().lower()
@@ -425,7 +507,7 @@ class RipLog:
             )
 
         tag_bits = [
-            # Encoded by = Ready2Rip version; Encoder = codec tool string.
+            # Encoded by = Ready to Rip version; Encoder = codec tool string.
             f'Encoded by (ripper) {"yes" if self.add_ripper_tag else "no"}',
             'Encoder (codec) yes',
         ]
@@ -492,7 +574,7 @@ class RipLog:
         ):
             lines.append('Disc image')
             if self.image_path is not None:
-                lines.append(f'     Filename {self.image_path}')
+                lines.append(f'     Filename {self._log_filename(self.image_path)}')
             if self.image_extract_mode:
                 lines.append(f'     Extract  {self.image_extract_mode}')
             if self.image_test_crc and self.image_copy_crc:
@@ -507,20 +589,95 @@ class RipLog:
             lines.append('')
         return lines
 
+    def _read_command(self, *, mode: str, burst_also: bool = False) -> str:
+        """Backend name, version, and the flags this rip actually uses."""
+        from ready2rip.rip.paranoia_cmd import build_paranoia_argv
+        from ready2rip.rip.secure import SECURE_RETRY_SPEEDS
+
+        binary = self.read_binary
+        version = self.read_binary_version
+        if not binary:
+            binary, version = _detect_read_backend()
+            self.read_binary = binary
+            self.read_binary_version = version
+        argv = build_paranoia_argv(
+            binary or 'cd-paranoia',
+            self.device or '/dev/sr0',
+            mode=mode,
+            sample_offset=self.sample_offset if self.offset_configured else 0,
+            force_overread=self.force_overread,
+        )
+        # Drop the device selector; the Drive line already names it.
+        flags: list[str] = []
+        skip_next = False
+        for token in argv[1:]:
+            if skip_next:
+                skip_next = False
+                continue
+            if token == '-d':
+                skip_next = True
+                continue
+            flags.append(token)
+        name = Path(binary).name if binary else 'cd-paranoia'
+        head = f'{name} {version}'.strip() if version else name
+        text = f'{head} {" ".join(flags)}'.strip()
+        if burst_also:
+            text += ' (burst: -Z)'
+        elif not self.offset_configured:
+            text += ' (-O when calibrated)'
+        if mode != 'burst' and SECURE_RETRY_SPEEDS:
+            speeds = ', '.join(str(speed) for speed in SECURE_RETRY_SPEEDS)
+            text += f'; retries add -S {speeds}'
+        return text
+
+    def _log_filename(self, path: Path) -> str:
+        """Path relative to the log directory, or the basename on another root."""
+        base = self.log_directory
+        if base is None and self.log_path is not None:
+            base = self.log_path.parent
+        if base is None:
+            return path.name
+        try:
+            resolved = path if path.is_absolute() else (base / path)
+            base_resolved = base if base.is_absolute() else base.resolve()
+            if resolved.anchor != base_resolved.anchor:
+                return path.name
+            return str(resolved.resolve().relative_to(base_resolved.resolve()))
+        except (OSError, ValueError):
+            try:
+                if path.anchor and base.anchor and path.anchor != base.anchor:
+                    return path.name
+                return Path(os.path.relpath(path, base)).as_posix()
+            except ValueError:
+                return path.name
+
+    def _track_pre_emphasis(self, number: int) -> bool:
+        if self.disc is None:
+            return False
+        for track in self.disc.tracks:
+            if track.number == number:
+                return bool(track.pre_emphasis)
+        return False
+
     def _render_track(self, entry: TrackLogEntry) -> list[str]:
         """Per-track Filename / CRC / AccurateRip / Copy status block."""
         lines: list[str] = []
         lines.append(f'Track {entry.number:2d}')
         if entry.output_path is not None:
-            lines.append(f'     Filename {entry.output_path}')
+            lines.append(f'     Filename {self._log_filename(entry.output_path)}')
         elif entry.filename:
             lines.append(f'     Filename {entry.filename}')
         elif self.image_path is not None:
             lines.append(f'     Source   disc image ({self.image_path.name})')
         for extra in entry.extra_outputs:
-            lines.append(f'     Also     {extra}')
+            lines.append(f'     Also     {self._log_filename(extra)}')
         if entry.title:
             lines.append(f'     Title    {entry.title}')
+        isrc = _track_isrc(self.album, entry.number)
+        if isrc:
+            lines.append(f'     ISRC {isrc}')
+        if self._track_pre_emphasis(entry.number):
+            lines.append('     Pre-emphasis')
         stats: list[str] = []
         if entry.peak_percent is not None:
             stats.append(f'peak {entry.peak_percent:.1f}%')
@@ -658,8 +815,6 @@ class RipLog:
                 secure = 'Secure OK'
             elif self.burst_mode or rip_mode == 'burst':
                 secure = 'Burst mode'
-            elif rip_mode == 'normal':
-                secure = 'Normal'
             else:
                 secure = 'not Secure OK'
             if self.outcome_db_verified:
@@ -697,7 +852,7 @@ class RipLog:
         lines.append('End of status report')
         lines.append('')
         # Interchangeable log signature (Rijndael-256 CBC XOR).
-        return append_eac_checksum('\n'.join(lines))
+        return append_log_checksum('\n'.join(lines))
 
     def default_log_filename(self) -> str:
         artist = sanitize_component((self.album.artist if self.album else '') or 'Unknown Artist')
@@ -709,7 +864,8 @@ class RipLog:
         directory.mkdir(parents=True, exist_ok=True)
         name = filename or self.default_log_filename()
         path = directory / name
-        path.write_text(self.render(), encoding='utf-8')
+        self.log_directory = directory
+        atomic_write_text(path, self.render())
         self.log_path = path
         return path
 
@@ -763,15 +919,40 @@ def analyze_pcm_for_log(pcm: bytes) -> tuple[str, float | None]:
 
 
 def analyze_wav_for_log(wav_path: Path) -> tuple[str, float | None]:
-    """Return ``(crc32_hex, peak_percent)`` for a CDDA WAV file."""
+    """Return ``(crc32_hex, peak_percent)`` for a CDDA WAV file.
+
+    PCM is read in ``_PCM_CHUNK_FRAMES`` chunks so a full-disc image does not
+    have to sit in memory at once.
+    """
     try:
         with wave.open(str(wav_path), 'rb') as wf:
-            if wf.getsampwidth() != 2:
-                raw = wf.readframes(wf.getnframes())
-                crc = zlib.crc32(raw) & 0xFFFFFFFF
-                return f'{crc:08x}', None
-            raw = wf.readframes(wf.getnframes())
-        return analyze_pcm_for_log(raw)
+            width = wf.getsampwidth()
+            remaining = wf.getnframes()
+            crc = 0
+            peak = 0
+            saw_pcm = False
+            while remaining > 0:
+                take = min(_PCM_CHUNK_FRAMES, remaining)
+                data = wf.readframes(take)
+                if not data:
+                    break
+                remaining -= take
+                saw_pcm = True
+                crc = zlib.crc32(data, crc)
+                if width == 2 and len(data) % 2 == 0:
+                    samples = array.array('h')
+                    samples.frombytes(data)
+                    if sys.byteorder != 'little':
+                        samples.byteswap()
+                    if samples:
+                        peak = max(peak, abs(min(samples)), abs(max(samples)))
+            if not saw_pcm:
+                return '', None
+            crc_hex = f'{crc & 0xFFFFFFFF:08x}'
+            if width != 2:
+                return crc_hex, None
+            peak_pct = (peak / 32767.0) * 100.0 if peak else 0.0
+            return crc_hex, peak_pct
     except Exception:
         try:
             return _pcm_crc_from_raw(wav_path), None

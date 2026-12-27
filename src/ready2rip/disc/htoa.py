@@ -119,6 +119,7 @@ def extract_htoa(
     mode: str = 'secure',
     sample_offset: int = 0,
     overread=None,
+    read_speed: int | None = None,
 ) -> None:
     """Extract the pregap range before track 1 into *wav_path*.
 
@@ -168,6 +169,7 @@ def extract_htoa(
         sample_offset=int(sample_offset),
         force_overread=want_force_overread(int(sample_offset), cap),
         quiet=(mode == 'burst'),
+        read_speed=read_speed,
     )
     cmd.extend([span, str(wav_path)])
 

@@ -17,6 +17,7 @@ from pathlib import Path
 from ready2rip.disc.discid_util import freedb_id_from_offsets
 from ready2rip.disc.probe import DiscInfo
 from ready2rip.http_util import USER_AGENT, HttpFetchError, http_get_bytes
+from ready2rip.i18n import _
 
 log = logging.getLogger(__name__)
 
@@ -47,12 +48,12 @@ class AccurateRipResult:
     crc_verified: bool | None = None
 
 
-def local_verify_ok(track_number: int, message: str = 'Track ripped OK') -> AccurateRipResult:
+def local_verify_ok(track_number: int, message: str = '') -> AccurateRipResult:
     """Synthetic green Verify mark when AccurateRip is off."""
     return AccurateRipResult(
         track_number=track_number,
         confidence=AccurateRipConfidence.MATCH,
-        message=message,
+        message=message or _('Track ripped OK'),
         local=True,
     )
 
@@ -62,7 +63,7 @@ def local_verify_fail(track_number: int, message: str) -> AccurateRipResult:
     return AccurateRipResult(
         track_number=track_number,
         confidence=AccurateRipConfidence.ERROR,
-        message=message or 'Track rip failed',
+        message=message or _('Track rip failed'),
         local=True,
     )
 
@@ -100,7 +101,19 @@ class AccurateRipDatabase:
 
     # track_number (1-based) -> list of (checksum, confidence)
     by_track: dict[int, list[tuple[int, int]]] = field(default_factory=dict)
+    # track_number -> list of (checksum_450, confidence) for offset finding
+    checksum_450: dict[int, list[tuple[int, int]]] = field(default_factory=dict)
     response_count: int = 0
+
+    def frame_450_checksums(self, track_number: int) -> list[tuple[int, int]]:
+        """Non-zero frame-450 AccurateRip checksums for *track_number*."""
+        return [(crc, conf) for crc, conf in (self.checksum_450.get(track_number) or []) if crc]
+
+    def best_frame_450_confidence(self, track_number: int) -> int:
+        entries = self.frame_450_checksums(track_number)
+        if not entries:
+            return 0
+        return max(conf for _crc, conf in entries)
 
     def best_match(self, track_number: int, crc_v1: int, crc_v2: int) -> AccurateRipResult:
         entries = self.by_track.get(track_number) or []
@@ -252,9 +265,11 @@ def _parse_dbar(raw: bytes, ids: AccurateRipDiscIds) -> AccurateRipDatabase:
         for track_i in range(num_tracks):
             if offset + 9 > len(raw):
                 raise ValueError('Truncated AccurateRip track entry')
-            conf, checksum, _checksum_450 = struct.unpack_from('<BLL', raw, offset)
+            conf, checksum, checksum_450 = struct.unpack_from('<BLL', raw, offset)
             offset += 9
             track_no = track_i + 1
+            if checksum_450:
+                db.checksum_450.setdefault(track_no, []).append((checksum_450, conf))
             if conf == 0:
                 continue
             db.by_track.setdefault(track_no, []).append((checksum, conf))
@@ -318,6 +333,58 @@ def compute_checksums_samples(
     v1 = csum_lo
     v2 = (csum_lo + csum_hi) & 0xFFFFFFFF
     return v1, v2
+
+
+# AccurateRip offset-find CRC covers one sector at frame 450 of the track.
+FRAME_450 = 450
+SAMPLES_PER_SECTOR = 588
+SECTOR_450_READ_START = 445
+SECTOR_450_READ_END = 456  # exclusive; covers ±2940 samples around sector 450
+SECTOR_450_SCAN = 2940
+
+
+def compute_checksum_450(samples, *, sample_offset: int = 0, window_start_sample: int = 0) -> int:
+    """AccurateRip v1 CRC of the sector at frame 450, with a sample shift.
+
+    *samples* is a sequence of uint32 stereo frames. *window_start_sample* is
+    the track-relative index of ``samples[0]`` (0 when *samples* is the whole
+    track). Multipliers match the AccurateRip track CRC at sector 450.
+    """
+    n = len(samples)
+    crc = 0
+    base = FRAME_450 * SAMPLES_PER_SECTOR
+    off = int(sample_offset)
+    origin = int(window_start_sample)
+    for i in range(SAMPLES_PER_SECTOR):
+        src = base + i + off - origin
+        word = int(samples[src]) if 0 <= src < n else 0
+        mul = base + i + 1
+        crc = (crc + (word * mul)) & 0xFFFFFFFF
+    return crc
+
+
+def scan_checksum_450_offsets(
+    samples,
+    targets: set[int],
+    *,
+    window_start_sample: int = 0,
+    scan: int = SECTOR_450_SCAN,
+) -> list[int]:
+    """Return every sample offset in ``±scan`` whose frame-450 CRC is in *targets*."""
+    wanted = {int(t) for t in targets if int(t)}
+    if not wanted:
+        return []
+    hits: list[int] = []
+    limit = max(0, int(scan))
+    for off in range(-limit, limit + 1):
+        crc = compute_checksum_450(
+            samples,
+            sample_offset=off,
+            window_start_sample=window_start_sample,
+        )
+        if crc in wanted:
+            hits.append(off)
+    return hits
 
 
 # Most common AccurateRip drive offsets first (samples), ordered by how often
@@ -472,6 +539,11 @@ class AccurateRipVerifier:
     def fetch_error(self) -> str | None:
         """Transport/parse failure from :meth:`prepare`, if any."""
         return self._fetch_error
+
+    @property
+    def disc_in_database(self) -> bool:
+        """True when :meth:`prepare` stored a database for this disc."""
+        return self._db is not None and not self._fetch_error
 
     def verify_wav(self, path: Path, track_number: int) -> AccurateRipResult:
         try:

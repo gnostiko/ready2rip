@@ -40,7 +40,7 @@ def test_style_row_lives_in_release_details() -> None:
     album_ui = (_SRC / 'ui' / 'album_edit.py').read_text(encoding='utf-8')
     details = (_SRC / 'metadata' / 'release_details.py').read_text(encoding='utf-8')
     assert "Adw.EntryRow(title='Style')" not in album_ui
-    assert "TextField('style', 'Style'" in details
+    assert "TextField('style', N_('Style')" in details
     from ready2rip.metadata.release_details import ALL_TEXT_FIELDS
 
     # Always shown (STYLE is written regardless of Detailed credits).

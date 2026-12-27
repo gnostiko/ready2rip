@@ -1,11 +1,12 @@
 [Desktop Entry]
-Name=Ready2Rip
+Name=Ready to Rip
 Comment=Secure CD ripper
-Exec=ready2rip
+Exec=ready2rip %u
 Icon=@APPLICATION_ID@
 Terminal=false
 Type=Application
 Categories=AudioVideo;Audio;Music;
+MimeType=x-content/audio-cdda;
 Keywords=CD;Rip;Audio;Music;Secure;AccurateRip;MusicBrainz;Linux;
 StartupNotify=true
 StartupWMClass=@APPLICATION_ID@

@@ -88,10 +88,10 @@ def test_sound_check_is_gone_from_the_app():
 
 def test_embed_titles_and_popover_text_use_format_names():
     src = _read('prefs_metadata.py')
-    assert "title='Embed in Archive Format'" in src
-    assert "title='Embed in Portable Copy'" in src
-    assert src.index("title='Embed in Archive Format'") < src.index(
-        "title='Embed in Portable Copy'"
+    assert "title=_('Embed in Archive Format')" in src
+    assert "title=_('Embed in Portable Copy')" in src
+    assert src.index("title=_('Embed in Archive Format')") < src.index(
+        "title=_('Embed in Portable Copy')"
     )
     assert 'Embed in Lossy' not in src and 'Embed in Lossless' not in src
     assert 'WAV and AIFF' in src and 'ID3' in src
@@ -108,7 +108,7 @@ def test_ripping_info_popovers_name_every_option():
 
 def test_tags_help_mentions_tag_detail_and_sort_names():
     source = _read('prefs_metadata.py')
-    block = source[source.index('TAGS_HELP = (') :]
+    block = source[source.index('TAGS_HELP = N_(') :]
     block = block[: block.index('\n)\n')]
     assert '<b>Tag Detail</b>' in block
     assert '<b>Sort Names</b>' in block
@@ -118,6 +118,6 @@ def test_tags_help_mentions_tag_detail_and_sort_names():
     assert 'Standard' in block and 'Complete' in block
     assert 'always written' not in block
     filename_help = _read('prefs_naming.py')
-    fn_block = filename_help[filename_help.index('FILENAME_HELP = (') :]
+    fn_block = filename_help[filename_help.index('FILENAME_HELP = N_(') :]
     fn_block = fn_block[: fn_block.index('\n)\n')]
     assert 'Multiple Artists' not in fn_block

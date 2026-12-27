@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ready2rip.i18n import _
 from ready2rip.rip._engine_shared import (
     FRAMES_PER_SECTOR,
     SECURE_MIN_WAV_RATIO,
@@ -32,6 +33,7 @@ from ready2rip.rip._engine_shared import (
     extract_htoa,
     extraction_speed_x,
     flush_drive_cache,
+    format_overread_progress,
     htoa_display_title,
     is_digitally_silent,
     job_extract_mode,
@@ -42,8 +44,10 @@ from ready2rip.rip._engine_shared import (
     normalize_existing_files_policy,
     per_track_overread_read_span,
     probe_overread,
+    record_secure_retry_speed,
     replace,
     run_secure_test_and_copy,
+    secure_retry_read_speed,
     shutil,
     time,
     title_for_track,
@@ -107,7 +111,6 @@ class ExtractMixin:
                 index=ctx.unit_index,
                 sub=sub,
                 message=msg,
-                total_units=ctx.total_units,
             )
 
         return report
@@ -119,6 +122,7 @@ class ExtractMixin:
         dest: Path,
         *,
         pass_mode: str,
+        read_speed: int | None = None,
     ) -> None:
         job = ctx.job
         extract_htoa(
@@ -128,6 +132,7 @@ class ExtractMixin:
             mode=pass_mode,
             sample_offset=job.sample_offset,
             overread=job.overread,
+            read_speed=read_speed,
         )
 
     def _htoa_extract_first_pass(
@@ -144,9 +149,13 @@ class ExtractMixin:
                 RipState.RIPPING,
                 0.05,
                 (
-                    f'Burst extracting HTOA ({htoa_info.duration_label})…'
+                    _('Burst extracting HTOA ({duration})…').format(
+                        duration=htoa_info.duration_label
+                    )
                     if htoa_mode == 'burst'
-                    else f'Extracting HTOA ({htoa_info.duration_label})…'
+                    else _('Extracting HTOA ({duration})…').format(
+                        duration=htoa_info.duration_label
+                    )
                 ),
             )
             self._htoa_extract_wav(ctx, htoa_info, state.test_wav, pass_mode=htoa_mode)
@@ -212,11 +221,20 @@ class ExtractMixin:
         t0 = time.monotonic()
         if job.test_and_copy and not job.burst_mode and state.mode != 'burst':
             state.dual_pass = True
+            htoa_attempt = {'n': 0}
+            htoa_speed_notes: list[str] = []
+
+            def _htoa_on_attempt(attempt: int) -> None:
+                htoa_attempt['n'] = attempt
+                record_secure_retry_speed(attempt, 'HTOA', htoa_speed_notes)
+
+            def _htoa_read_speed() -> int | None:
+                return secure_retry_read_speed(htoa_attempt['n'])
 
             def _htoa_flush() -> None:
                 if not ctx.defeat_cache:
                     return
-                state.report(RipState.RIPPING, 0.25, 'Defeating drive cache before HTOA copy…')
+                state.report(RipState.RIPPING, 0.25, _('Defeating drive cache before HTOA copy…'))
                 flush_drive_cache(
                     job.device,
                     job.disc_info,
@@ -225,12 +243,24 @@ class ExtractMixin:
                 )
 
             def _extract_test(dest: Path) -> str:
-                self._htoa_extract_wav(ctx, htoa_info, dest, pass_mode='secure')
+                self._htoa_extract_wav(
+                    ctx,
+                    htoa_info,
+                    dest,
+                    pass_mode='secure',
+                    read_speed=_htoa_read_speed(),
+                )
                 return 'secure'
 
             def _extract_copy(dest: Path) -> str:
-                state.report(RipState.RIPPING, 0.35, 'Copying HTOA…')
-                self._htoa_extract_wav(ctx, htoa_info, dest, pass_mode='secure')
+                state.report(RipState.RIPPING, 0.35, _('Copying HTOA…'))
+                self._htoa_extract_wav(
+                    ctx,
+                    htoa_info,
+                    dest,
+                    pass_mode='secure',
+                    read_speed=_htoa_read_speed(),
+                )
                 return 'secure'
 
             def _extract_burst(dest: Path) -> str:
@@ -249,9 +279,12 @@ class ExtractMixin:
                 is_cancelled=lambda: self._cancelled,
                 unlink=self._unlink_quiet,
                 reuse_initial_test=True,
+                on_attempt=_htoa_on_attempt,
                 compute_peak=True,
                 label='HTOA',
             )
+            if htoa_speed_notes:
+                session.attempt_log[:0] = htoa_speed_notes
             state.session = session
             if session.burst_recovered:
                 state.mode = 'burst'
@@ -298,13 +331,15 @@ class ExtractMixin:
 
         def _htoa_progress(t_i: int, enc_fmt: str, _out_path: Path) -> None:
             enc_frac = 0.7 + (0.15 * (t_i / n_targets))
-            state.report(
-                RipState.ENCODING,
-                enc_frac,
-                f'Encoding HTOA to {enc_fmt.upper()}'
-                + (f' ({t_i + 1}/{n_targets})' if n_targets > 1 else '')
-                + '…',
-            )
+            codec = enc_fmt.upper()
+            if n_targets > 1:
+                # Translators: {format} is the codec; {index} and {total} are encode counts.
+                status = _('Encoding HTOA to {format} ({index}/{total})…').format(
+                    format=codec, index=t_i + 1, total=n_targets
+                )
+            else:
+                status = _('Encoding HTOA to {format}…').format(format=codec)
+            state.report(RipState.ENCODING, enc_frac, status)
 
         htoa_outputs = self._encode_wav_to_destinations(
             state.wav_for_encode,
@@ -367,7 +402,7 @@ class ExtractMixin:
         state.report(
             RipState.DONE,
             1.0,
-            f'Finished HTOA → {primary_out.name}',
+            _('Finished HTOA → {name}').format(name=primary_out.name),
         )
         return True, primary_out, htoa_outputs, state.notes
 
@@ -465,7 +500,7 @@ class ExtractMixin:
                     track_number=0,
                     state=RipState.PREPARING,
                     fraction=0.0,
-                    message='Detecting pregaps…',
+                    message=_('Detecting pregaps…'),
                 )
             )
         try:
@@ -537,9 +572,9 @@ class ExtractMixin:
                     RipState.RIPPING,
                     0.0,
                     (
-                        'Extracting data tracks (test & copy)…'
+                        _('Extracting data tracks (test & copy)…')
                         if job.test_and_copy
-                        else 'Extracting data tracks…'
+                        else _('Extracting data tracks…')
                     ),
                 )
             extracted = extract_data_tracks(
@@ -660,8 +695,7 @@ class ExtractMixin:
                 RipState.ENCODING,
                 index=_idx,
                 sub=0.95,
-                message=f'Finishing encode for track {_tn}…',
-                total_units=ctx.total_units,
+                message=_('Finishing encode for track {n}…').format(n=_tn),
                 nudge=True,
             )
 
@@ -671,8 +705,7 @@ class ExtractMixin:
                 RipState.ENCODING,
                 index=job_pending.idx,
                 sub=0.95,
-                message=(f'Finishing encode for track {job_pending.track_no}…'),
-                total_units=ctx.total_units,
+                message=_('Finishing encode for track {n}…').format(n=job_pending.track_no),
             )
             with ProgressPulse(_wait_encode_tick):
                 written = job_pending.future.result()
@@ -699,18 +732,22 @@ class ExtractMixin:
                 job_pending.log_entry.status = 'OK'
         done_extra = ''
         if job_pending.extracted.mode == 'burst':
-            done_extra = ' (burst)'
+            done_extra = _(' (burst)')
         elif job.test_and_copy and job_pending.extracted.copy_crc:
-            done_extra = f' (test=copy CRC {job_pending.extracted.copy_crc})'
+            # Translators: {crc} is the copy-pass CRC.
+            done_extra = _(' (test=copy CRC {crc})').format(crc=job_pending.extracted.copy_crc)
         if len(job_pending.dests) > 1:
-            done_extra = f'{done_extra} · {len(job_pending.dests)} encodes'
+            # Translators: {extra} is an earlier status suffix; {n} is the encode count.
+            done_extra = _('{extra} · {n} encodes').format(
+                extra=done_extra, n=len(job_pending.dests)
+            )
         report(
             job_pending.track_no,
             RipState.DONE,
             index=job_pending.idx,
             sub=1.0,
-            message=f'Finished track {job_pending.track_no}{done_extra}',
-            total_units=ctx.total_units,
+            # Translators: {n} is the track number; {extra} is an optional status suffix.
+            message=_('Finished track {n}{extra}').format(n=job_pending.track_no, extra=done_extra),
         )
         run.album_dir = album_dir
         ctx.album_dir = album_dir
@@ -742,7 +779,6 @@ class ExtractMixin:
             ar_results=ctx.ar_results,
             log_entry=log_entry,
             idx=idx,
-            total_units=ctx.total_units,
             report=report,
             outputs=ctx.outputs,
             track_output_pairs=ctx.track_output_pairs,
@@ -760,7 +796,9 @@ class ExtractMixin:
                 log_entry.status = 'skipped (exists, re-verified)'
         skip_verify = None
         if re_ok and ctx.ar_verifier is None:
-            skip_verify = local_verify_ok(track_no, message=f'Track {track_no} already present')
+            skip_verify = local_verify_ok(
+                track_no, message=_('Track {n} already present').format(n=track_no)
+            )
         elif not re_ok:
             skip_verify = local_verify_fail(
                 track_no,
@@ -772,10 +810,10 @@ class ExtractMixin:
             index=idx,
             sub=1.0,
             message=(
-                f'Skipped track {track_no} (exists'
-                + ('; re-verified)' if re_ok else '; unverified)')
+                _('Skipped track {n} (exists; re-verified)').format(n=track_no)
+                if re_ok
+                else _('Skipped track {n} (exists; unverified)').format(n=track_no)
             ),
-            total_units=ctx.total_units,
             verify_result=skip_verify,
         )
         return True
@@ -801,9 +839,12 @@ class ExtractMixin:
             return
         self._tracks_finish_pending(ctx, run, abandon=True)
         fail_msg = extracted.error or (
-            f'Test & copy CRC mismatch on track {track_no} '
-            f'(secure retries exhausted; enable Burst '
-            f'Fallback to allow insecure recovery)'
+            # Translators: {n} is the track number.
+            _(
+                'Test & copy CRC mismatch on track {n} '
+                '(secure retries exhausted; enable Burst '
+                'Fallback to allow insecure recovery)'
+            ).format(n=track_no)
         )
         from ready2rip.verify_mark import attach_crc_verified
 
@@ -814,7 +855,6 @@ class ExtractMixin:
             index=idx,
             sub=1.0,
             message=fail_msg,
-            total_units=ctx.total_units,
             verify_result=fail_verify,
         )
         raise _CrcMismatch(track_no, fail_msg)
@@ -853,8 +893,7 @@ class ExtractMixin:
                 RipState.VERIFYING,
                 index=_idx,
                 sub=0.84,
-                message=f'Verifying track {_tn}…',
-                total_units=ctx.total_units,
+                message=_('Verifying track {n}…').format(n=_tn),
                 nudge=True,
             )
 
@@ -866,7 +905,6 @@ class ExtractMixin:
                 ar_results=ctx.ar_results,
                 log_entry=log_entry,
                 idx=idx,
-                total_units=ctx.total_units,
                 report=report,
             )
 
@@ -874,7 +912,9 @@ class ExtractMixin:
 
         done_verify = None
         if ctx.ar_verifier is None:
-            done_verify = local_verify_ok(track_no, message=f'Track {track_no} ripped OK')
+            done_verify = local_verify_ok(
+                track_no, message=_('Track {n} ripped OK').format(n=track_no)
+            )
         else:
             for r in reversed(ctx.ar_results):
                 if int(r.track_number) == int(track_no):
@@ -887,8 +927,7 @@ class ExtractMixin:
             RipState.DONE,
             index=idx,
             sub=1.0,
-            message=f'Ripped track {track_no}',
-            total_units=ctx.total_units,
+            message=_('Ripped track {n}').format(n=track_no),
             verify_result=done_verify,
         )
 
@@ -932,8 +971,7 @@ class ExtractMixin:
             RipState.DONE,
             index=idx,
             sub=1.0,
-            message=f'Skipped encode track {track_no} (exists)',
-            total_units=ctx.total_units,
+            message=_('Skipped encode track {n} (exists)').format(n=track_no),
         )
         return True
 
@@ -954,18 +992,19 @@ class ExtractMixin:
         dests = self._destinations_for_track(job, track_no)
         self._ensure_destination_dirs(dests)
         n_targets = max(1, len(dests))
-        pending_label = (
-            f'Encoding track {track_no}'
-            + (f' ({n_targets} formats)' if n_targets > 1 else '')
-            + '…'
-        )
+        if n_targets > 1:
+            # Translators: {n} is the track number; {formats} is how many encodes.
+            pending_label = _('Encoding track {n} ({formats} formats)…').format(
+                n=track_no, formats=n_targets
+            )
+        else:
+            pending_label = _('Encoding track {n}…').format(n=track_no)
         report(
             track_no,
             RipState.ENCODING,
             index=idx,
             sub=0.90,
             message=pending_label,
-            total_units=ctx.total_units,
         )
 
         def _encode_activity(msg: str, *, _tn=track_no, _idx=idx) -> None:
@@ -975,7 +1014,6 @@ class ExtractMixin:
                 index=_idx,
                 sub=0.92,
                 message=msg,
-                total_units=ctx.total_units,
                 nudge=True,
             )
 
@@ -1048,9 +1086,10 @@ class ExtractMixin:
             sectors=sectors,
             defeat_cache=ctx.defeat_cache,
             idx=idx,
-            total_units=ctx.total_units,
             report=report,
             notes=ctx.notes,
+            ar_verifier=ctx.ar_verifier,
+            adaptive_secure=bool(ctx.adaptive_secure_active),
         )
         if self._cancelled:
             self._tracks_finish_pending(ctx, run, abandon=True)
@@ -1136,13 +1175,16 @@ class ExtractMixin:
         sectors: int,
         defeat_cache: bool,
         idx: float,
-        total_units: float,
         report: TrackReportFn,
         notes: list[str],
+        ar_verifier: Any = None,
+        adaptive_secure: bool = False,
     ) -> _TrackExtract:
         """Secure test&copy. Both passes use paranoia only; CRC retry, then per-track burst.
 
         When *job.burst_mode* is on, skips secure passes and uses a single -Z extract.
+        When *adaptive_secure* is set, a fast first pass is kept only after AccurateRip
+        matches; otherwise that WAV is discarded and test & copy starts from scratch.
         """
         if job.burst_mode:
             notes.append(f'Track {track_no}: burst mode (-Z)')
@@ -1153,116 +1195,63 @@ class ExtractMixin:
                 expected=expected,
                 sectors=sectors,
                 idx=idx,
-                total_units=total_units,
                 report=report,
             )
             # Single intentional -Z pass — treat as accepted (no test & copy).
             recovered.matched = True
             return recovered
 
-        extract_mode = job_extract_mode(job)
-
-        # Normal / non-T&C: single extract (optional mid-pass burst via _rip_track).
-        if not job.test_and_copy:
-            t0 = time.monotonic()
+        fast_fallback = False
+        if adaptive_secure and ar_verifier is not None and job.test_and_copy:
+            accepted = self._try_fast_first_pass(
+                job=job,
+                track_no=track_no,
+                copy_wav=copy_wav,
+                test_wav=test_wav,
+                expected=expected,
+                sectors=sectors,
+                idx=idx,
+                report=report,
+                ar_verifier=ar_verifier,
+            )
+            if accepted is not None:
+                return accepted
+            fast_fallback = True
             report(
                 track_no,
                 RipState.RIPPING,
                 index=idx,
                 sub=0.0,
-                message=f'Extracting track {track_no}…',
-                total_units=total_units,
-            )
-
-            def _single_progress(local: float) -> None:
-                local_c = max(0.0, min(1.0, local))
-                report(
-                    track_no,
-                    RipState.RIPPING,
-                    index=idx,
-                    sub=0.78 * local_c,
-                    message=f'Extracting track {track_no}…',
-                    total_units=total_units,
-                )
-
-            copy_mode, track_stats = self._rip_track(
-                job.device,
-                track_no,
-                copy_wav,
-                job=job,
-                expected_bytes=expected,
-                min_ratio=job.min_wav_size_ratio,
-                burst_fallback=job.burst_fallback,
-                force_mode=extract_mode,
-                sample_offset=job.sample_offset,
-                on_burst=lambda: report(
-                    track_no,
-                    RipState.RIPPING,
-                    index=idx,
-                    sub=0.35,
-                    message=(f'Secure extract struggled on track {track_no} — burst mode…'),
-                    total_units=total_units,
-                ),
-                on_extract_progress=_single_progress,
-                expected_sectors=sectors,
-            )
-            elapsed = time.monotonic() - t0
-            report(
-                track_no,
-                RipState.RIPPING,
-                index=idx,
-                sub=0.81,
-                message=f'Checking CRC for track {track_no}…',
-                total_units=total_units,
-            )
-
-            def _single_crc_tick(*, _tn=track_no, _idx=idx) -> None:
-                report(
-                    _tn,
-                    RipState.RIPPING,
-                    index=_idx,
-                    sub=0.81,
-                    message=f'Checking CRC for track {_tn}…',
-                    total_units=total_units,
-                    nudge=True,
-                )
-
-            with ProgressPulse(_single_crc_tick):
-                copy_crc = wav_pcm_crc(copy_wav)
-            return _TrackExtract(
-                mode=copy_mode,
-                test_crc='',
-                copy_crc=copy_crc,
-                peak=None,
-                elapsed=elapsed,
-                stats=track_stats,
-                matched=True,
-                copy_wav=copy_wav,
-                test_wav=test_wav,
-                dual_pass=False,
-                test_mode='',
-                copy_mode=copy_mode,
-                attempt_log=[
-                    f'pass 1: single extract mode={copy_mode} '
-                    f'CRC={copy_crc.upper()} ({elapsed:.1f}s)'
-                ],
-                expected_wav_bytes=int(expected or 0),
+                message=_('Secure re-reading track {n}…').format(n=track_no),
             )
 
         track_stats = ParanoiaStats()
         attempt_idx = {'n': 0}
+        speed_notes: list[str] = []
         t0 = time.monotonic()
+
+        def _on_attempt(attempt: int) -> None:
+            attempt_idx['n'] = attempt
+            record_secure_retry_speed(attempt, f'Track {track_no}', speed_notes)
+
+        def _retry_speed() -> int | None:
+            return secure_retry_read_speed(attempt_idx['n'])
 
         def _extract_test(dest: Path) -> str:
             attempt = attempt_idx['n']
-            test_label = f'Testing track {track_no}' + (f' (retry {attempt})' if attempt else '')
+            if attempt:
+                # Translators: {n} is the track number; {attempt} is the retry count.
+                test_label = _('Testing track {n} (retry {attempt})…').format(
+                    n=track_no, attempt=attempt
+                )
+            else:
+                test_label = _('Testing track {n}…').format(n=track_no)
             report(
                 track_no,
                 RipState.RIPPING,
                 index=idx,
                 sub=0.0,
-                message=f'{test_label}…',
-                total_units=total_units,
+                message=test_label,
             )
 
             def _test_progress(local: float, *, _label=test_label) -> None:
@@ -1272,8 +1261,7 @@ class ExtractMixin:
                     RipState.RIPPING,
                     index=idx,
                     sub=0.32 * local_c,
-                    message=f'{_label}…',
-                    total_units=total_units,
+                    message=_label,
                 )
 
             mode, st = self._rip_track(
@@ -1288,6 +1276,7 @@ class ExtractMixin:
                 sample_offset=job.sample_offset,
                 on_extract_progress=_test_progress,
                 expected_sectors=sectors,
+                read_speed=_retry_speed(),
             )
             track_stats.merge(st)
             report(
@@ -1295,8 +1284,7 @@ class ExtractMixin:
                 RipState.RIPPING,
                 index=idx,
                 sub=0.33,
-                message=f'Checking test CRC for track {track_no}…',
-                total_units=total_units,
+                message=_('Checking test CRC for track {n}…').format(n=track_no),
             )
             return mode
 
@@ -1306,8 +1294,7 @@ class ExtractMixin:
                 RipState.RIPPING,
                 index=idx,
                 sub=0.35,
-                message=f'Copying track {track_no}…',
-                total_units=total_units,
+                message=_('Copying track {n}…').format(n=track_no),
             )
 
             def _copy_progress(local: float) -> None:
@@ -1317,8 +1304,7 @@ class ExtractMixin:
                     RipState.RIPPING,
                     index=idx,
                     sub=0.35 + 0.45 * local_c,
-                    message=f'Copying track {track_no}…',
-                    total_units=total_units,
+                    message=_('Copying track {n}…').format(n=track_no),
                 )
 
             mode, st = self._rip_track(
@@ -1333,6 +1319,7 @@ class ExtractMixin:
                 sample_offset=job.sample_offset,
                 on_extract_progress=_copy_progress,
                 expected_sectors=sectors,
+                read_speed=_retry_speed(),
             )
             track_stats.merge(st)
             report(
@@ -1340,10 +1327,8 @@ class ExtractMixin:
                 RipState.RIPPING,
                 index=idx,
                 sub=0.81,
-                message=f'Checking CRC for track {track_no}…',
-                total_units=total_units,
+                message=_('Checking CRC for track {n}…').format(n=track_no),
             )
-            attempt_idx['n'] += 1
             return mode
 
         def _flush() -> None:
@@ -1354,8 +1339,7 @@ class ExtractMixin:
                 RipState.RIPPING,
                 index=idx,
                 sub=0.33,
-                message='Defeating drive cache…',
-                total_units=total_units,
+                message=_('Defeating drive cache…'),
             )
             avoid0, avoid1 = _track_avoid_span(job.disc_info, track_no)
             flush_drive_cache(
@@ -1371,8 +1355,7 @@ class ExtractMixin:
                 RipState.RIPPING,
                 index=idx,
                 sub=0.33,
-                message=f'Checking test CRC for track {track_no}…',
-                total_units=total_units,
+                message=_('Checking test CRC for track {n}…').format(n=track_no),
                 nudge=True,
             )
 
@@ -1382,8 +1365,7 @@ class ExtractMixin:
                 RipState.RIPPING,
                 index=idx,
                 sub=0.81,
-                message=f'Checking CRC for track {track_no}…',
-                total_units=total_units,
+                message=_('Checking CRC for track {n}…').format(n=track_no),
                 nudge=True,
             )
 
@@ -1399,9 +1381,10 @@ class ExtractMixin:
                 index=idx,
                 sub=0.40,
                 message=(
-                    f'Test & copy failed on track {track_no} — recovering that track in burst…'
+                    _('Test & copy failed on track {n} — recovering that track in burst…').format(
+                        n=track_no
+                    )
                 ),
-                total_units=total_units,
             )
 
         def _extract_burst(dest: Path) -> str:
@@ -1412,7 +1395,6 @@ class ExtractMixin:
                 expected=expected,
                 sectors=sectors,
                 idx=idx,
-                total_units=total_units,
                 report=report,
             )
             track_stats.merge(recovered.stats)
@@ -1433,10 +1415,17 @@ class ExtractMixin:
             test_crc_tick=_test_crc_tick,
             copy_crc_tick=_copy_crc_tick,
             on_mismatch=_on_mismatch,
+            on_attempt=_on_attempt,
             on_before_burst=_on_before_burst,
             label=f'track {track_no}',
         )
         elapsed = time.monotonic() - t0
+        attempt_log = speed_notes + list(session.attempt_log)
+        if fast_fallback:
+            attempt_log.insert(
+                0,
+                'fast first pass not confirmed; Secure test & copy re-extraction',
+            )
         return _TrackExtract(
             mode=session.mode,
             test_crc=session.test_crc if not session.burst_recovered else '',
@@ -1451,7 +1440,103 @@ class ExtractMixin:
             dual_pass=True,
             test_mode=session.test_mode,
             copy_mode=session.copy_mode,
-            attempt_log=session.attempt_log,
+            attempt_log=attempt_log,
+            expected_wav_bytes=int(expected or 0),
+            fast_pass_fallback=fast_fallback,
+        )
+
+    def _try_fast_first_pass(
+        self,
+        *,
+        job: RipJob,
+        track_no: int,
+        copy_wav: Path,
+        test_wav: Path,
+        expected: int | None,
+        sectors: int,
+        idx: float,
+        report: TrackReportFn,
+        ar_verifier: Any,
+    ) -> _TrackExtract | None:
+        """One fast read. Keep it only when AccurateRip matches; otherwise discard."""
+        fast_wav = copy_wav.with_name(f'track{track_no:02d}_fast.wav')
+        self._unlink_quiet(fast_wav, copy_wav, test_wav)
+        report(
+            track_no,
+            RipState.RIPPING,
+            index=idx,
+            sub=0.0,
+            message=_('Fast first pass on track {n}…').format(n=track_no),
+        )
+
+        def _fast_progress(local: float) -> None:
+            local_c = max(0.0, min(1.0, local))
+            report(
+                track_no,
+                RipState.RIPPING,
+                index=idx,
+                sub=0.70 * local_c,
+                message=_('Fast first pass on track {n}…').format(n=track_no),
+            )
+
+        t0 = time.monotonic()
+        try:
+            _mode, stats = self._rip_track(
+                job.device,
+                track_no,
+                fast_wav,
+                job=job,
+                expected_bytes=expected,
+                min_ratio=job.min_wav_size_ratio,
+                burst_fallback=False,
+                force_mode='burst',
+                sample_offset=job.sample_offset,
+                on_extract_progress=_fast_progress,
+                expected_sectors=sectors,
+            )
+        except Exception:
+            self._unlink_quiet(fast_wav, copy_wav, test_wav)
+            if self._cancelled:
+                raise
+            log.info('Fast first pass failed for track %s; Secure re-read', track_no)
+            return None
+
+        report(
+            track_no,
+            RipState.VERIFYING,
+            index=idx,
+            sub=0.75,
+            message=_('Checking AccurateRip for track {n}…').format(n=track_no),
+        )
+        confirmed = self._fast_first_pass_confirmed(ar_verifier, fast_wav, track_no)
+        if not confirmed:
+            # Never reuse this WAV as pass 1 of test & copy.
+            self._unlink_quiet(fast_wav, copy_wav, test_wav)
+            return None
+
+        try:
+            fast_wav.replace(copy_wav)
+        except OSError:
+            self._unlink_quiet(fast_wav, copy_wav, test_wav)
+            return None
+        elapsed = time.monotonic() - t0
+        copy_crc = wav_pcm_crc(copy_wav)
+        return _TrackExtract(
+            mode='fast-first-pass',
+            test_crc='',
+            copy_crc=copy_crc,
+            peak=None,
+            elapsed=elapsed,
+            stats=stats,
+            matched=True,
+            copy_wav=copy_wav,
+            test_wav=test_wav,
+            dual_pass=False,
+            test_mode='',
+            copy_mode='fast-first-pass',
+            attempt_log=[
+                f'fast first pass CRC={copy_crc.upper()} AccurateRip match ({elapsed:.1f}s)'
+            ],
             expected_wav_bytes=int(expected or 0),
         )
 
@@ -1464,7 +1549,6 @@ class ExtractMixin:
         expected: int | None,
         sectors: int,
         idx: float,
-        total_units: float,
         report: TrackReportFn,
     ) -> _TrackExtract:
         """Single burst (-Z) extract used for per-track CRC recovery."""
@@ -1473,8 +1557,7 @@ class ExtractMixin:
             RipState.RIPPING,
             index=idx,
             sub=0.40,
-            message=f'Burst ripping track {track_no}…',
-            total_units=total_units,
+            message=_('Burst ripping track {n}…').format(n=track_no),
         )
 
         def _burst_progress(local: float) -> None:
@@ -1484,8 +1567,7 @@ class ExtractMixin:
                 RipState.RIPPING,
                 index=idx,
                 sub=0.40 + 0.15 * local_c,
-                message=f'Burst ripping track {track_no}…',
-                total_units=total_units,
+                message=_('Burst ripping track {n}…').format(n=track_no),
             )
 
         t0 = time.monotonic()
@@ -1545,15 +1627,17 @@ class ExtractMixin:
         test_and_copy: bool,
     ) -> str:
         """Human-readable extraction mode for the archival log."""
+        if extracted.mode == 'fast-first-pass':
+            return 'fast first pass (AccurateRip verified)'
         if not test_and_copy or not extracted.dual_pass:
             if extracted.mode == 'burst':
                 return 'burst (-Z, no test & copy)'
-            if extracted.mode == 'normal':
-                return 'normal (paranoia, repair allowed)'
             return 'secure (single pass)'
         test_m = extracted.test_mode or 'secure'
         copy_m = extracted.copy_mode or extracted.mode or 'secure'
         if extracted.matched and test_m == 'secure' and copy_m == 'secure':
+            if extracted.fast_pass_fallback:
+                return 'secure (test & copy) after fast first pass'
             return 'secure (test & copy)'
         if extracted.mode == 'burst' or copy_m == 'burst':
             return 'burst (per-track recovery after CRC mismatch)'
@@ -1630,6 +1714,12 @@ class ExtractMixin:
         except OSError:
             pass
         log_entry.attempt_log = list(extracted.attempt_log)
+        if extracted.mode == 'fast-first-pass':
+            log_entry.notes.append('Verified by AccurateRip on the fast first pass')
+        elif extracted.fast_pass_fallback:
+            log_entry.notes.append(
+                'Fast first pass was not confirmed; Secure test & copy re-extraction'
+            )
         if extracted.dual_pass and extracted.matched:
             log_entry.notes.append(f'Test and copy CRCs match ({extracted.copy_crc.upper()})')
         elif extracted.mode == 'burst' and extracted.dual_pass:
@@ -1669,6 +1759,7 @@ class ExtractMixin:
         on_burst: Callable[[], None] | None = None,
         on_extract_progress: Callable[[float], None] | None = None,
         expected_sectors: int = 0,
+        read_speed: int | None = None,
     ) -> tuple[str, ParanoiaStats]:
         """Extract one track. Returns ``(mode, paranoia_stats)``.
 
@@ -1681,9 +1772,8 @@ class ExtractMixin:
           - ``None`` — archival secure first, optional ``-Z`` on extract failure
           - ``'burst'`` — burst only (``-Z``)
           - ``'secure'`` — archival secure only (``-X``, no burst)
-          - ``'normal'`` — paranoia with repair (no ``-X``)
         """
-        primary_mode = force_mode if force_mode in ('secure', 'normal', 'burst') else 'secure'
+        primary_mode = force_mode if force_mode in ('secure', 'burst') else 'secure'
         edge = None
         disc = job.disc_info if job is not None else None
         if disc is not None and disc.tracks:
@@ -1695,8 +1785,8 @@ class ExtractMixin:
                     track_length=int(toc.length_sectors),
                     first_track_no=int(disc.tracks[0].number),
                     last_track_no=int(disc.tracks[-1].number),
-                    sample_offset=job.sample_offset,
-                    overread=job.overread,
+                    sample_offset=job.sample_offset if job is not None else sample_offset,
+                    overread=job.overread if job is not None else OverreadCapability(),
                 )
         if edge is not None:
             read_start, read_end, toc_expected = edge
@@ -1716,6 +1806,7 @@ class ExtractMixin:
                 overread=job.overread if job is not None else None,
                 on_burst=on_burst,
                 on_extract_progress=on_extract_progress,
+                read_speed=read_speed if primary_mode != 'burst' else None,
             )
             if assert_expected:
                 trim_wav_to_expected(wav_path, int(assert_expected))
@@ -1740,6 +1831,7 @@ class ExtractMixin:
                 on_extract_progress=on_extract_progress,
                 expected_frames=expected_frames,
                 expected_bytes=expected_bytes,
+                read_speed=read_speed if primary_mode != 'burst' else None,
             )
 
         def run_burst() -> ParanoiaStats:
@@ -1800,7 +1892,7 @@ class ExtractMixin:
                     track_number=0,
                     state=RipState.PREPARING,
                     fraction=0.01,
-                    message='Probing drive overread…',
+                    message=_('Probing drive overread…'),
                 )
             )
         disc = job.disc_info
@@ -1825,17 +1917,13 @@ class ExtractMixin:
             )
         except Exception as exc:
             log.debug('Could not persist overread probe: %s', exc)
-        label = job.overread.log_label
-        from ready2rip.disc.overread import overread_usage_label
-
-        usage = overread_usage_label(int(job.sample_offset), job.overread)
         if on_progress is not None:
             on_progress(
                 RipProgress(
                     track_number=0,
                     state=RipState.PREPARING,
                     fraction=0.02,
-                    message=f'Overread: {label} · {usage}',
+                    message=format_overread_progress(int(job.sample_offset), job.overread),
                 )
             )
 
@@ -1857,6 +1945,7 @@ class ExtractMixin:
         on_extract_progress: Callable[[float], None] | None = None,
         timeout_secure: int | None = None,
         timeout_burst: int | None = None,
+        read_speed: int | None = None,
     ) -> tuple[str, ParanoiaStats]:
         """Extract a sector span (Copy Image / continuous audio).
 
@@ -1864,7 +1953,7 @@ class ExtractMixin:
         *progress_expected_bytes* should match the actual read span when
         overread widens the extract (defaults to *expected_bytes*).
         """
-        primary_mode = force_mode if force_mode in ('secure', 'normal', 'burst') else 'secure'
+        primary_mode = force_mode if force_mode in ('secure', 'burst') else 'secure'
         if timeout_secure is None:
             timeout_secure = _extract_timeout(expected_bytes, mode=primary_mode)
         if timeout_burst is None:
@@ -1888,6 +1977,7 @@ class ExtractMixin:
                 on_extract_progress=on_extract_progress,
                 expected_frames=expected_frames,
                 expected_bytes=progress_bytes,
+                read_speed=read_speed if primary_mode != 'burst' else None,
             )
 
         def run_burst() -> ParanoiaStats:
@@ -1954,7 +2044,7 @@ class ExtractMixin:
         """Primary extract first; on incomplete/failure, optional ``-Z`` burst."""
         primary_err: str | None = None
         primary_stats = ParanoiaStats()
-        mode_label = primary_mode if primary_mode in ('secure', 'normal') else 'secure'
+        mode_label = 'secure'
 
         # Prefer a complete primary WAV even when cdparanoia exits non-zero
         # (e.g. -X after exhausted retries — file may still be full length).

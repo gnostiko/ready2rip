@@ -16,7 +16,7 @@ from ready2rip.disc.cdmeta import (
 from ready2rip.disc.probe import DiscInfo, TrackInfo
 from ready2rip.metadata.mb_parse import _mb_primary_genre, _mb_style_genres
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
-from ready2rip.rip.cue import multi_file_cue_basename, write_multi_file_cue_sheet
+from ready2rip.rip.cue import multi_file_cue_basename, write_cue_sheet, write_multi_file_cue_sheet
 
 
 def _disc_with_gap() -> DiscInfo:
@@ -60,6 +60,84 @@ def test_multi_file_cue_uses_index00_for_intertrack_gap(tmp_path: Path) -> None:
     assert 'ISRC USRC17607839' in text
     # Track-1 pause not stored in a previous file → PREGAP on track 1.
     assert 'PREGAP' in text
+
+
+def test_multi_file_cue_does_not_attach_htoa_to_later_tracks(tmp_path: Path) -> None:
+    disc = DiscInfo(
+        device='/dev/sr0',
+        tracks=[
+            TrackInfo(number=1, start_sector=0, length_sectors=1000),
+            TrackInfo(number=2, start_sector=1000, length_sectors=800),
+            TrackInfo(number=3, start_sector=1800, length_sectors=900),
+        ],
+    )
+    t2 = tmp_path / '02.flac'
+    t3 = tmp_path / '03.flac'
+    htoa = tmp_path / '00 - Hidden.flac'
+    t2.write_bytes(b'x')
+    t3.write_bytes(b'x')
+    htoa.write_bytes(b'x')
+    cue = tmp_path / 'album.cue'
+    write_multi_file_cue_sheet(
+        cue,
+        track_files=[(2, t2), (3, t3)],
+        file_type='FLAC',
+        disc=disc,
+        album=AlbumMetadata(
+            title='A',
+            artist='B',
+            tracks=[
+                TrackMetadata(number=2, title='Two'),
+                TrackMetadata(number=3, title='Three'),
+            ],
+        ),
+        htoa_file=htoa,
+    )
+    text = cue.read_text(encoding='utf-8')
+    assert '00 - Hidden.flac' not in text
+    assert 'INDEX 00' not in text
+    assert 'TRACK 02 AUDIO' in text
+    assert 'TRACK 03 AUDIO' in text
+
+
+def test_cue_emits_flags_pre_only_for_preemphasized_tracks(tmp_path: Path) -> None:
+    disc = DiscInfo(
+        device='/dev/sr0',
+        tracks=[
+            TrackInfo(number=1, start_sector=0, length_sectors=1000, pre_emphasis=False),
+            TrackInfo(number=2, start_sector=1000, length_sectors=800, pre_emphasis=True),
+        ],
+    )
+    image_cue = tmp_path / 'image.cue'
+    write_cue_sheet(
+        image_cue,
+        image_filename='album.flac',
+        file_type='FLAC',
+        disc=disc,
+        album=AlbumMetadata(title='A', artist='B'),
+        file_start_sector=0,
+    )
+    image_text = image_cue.read_text(encoding='utf-8')
+    track1, track2 = image_text.split('TRACK 02 AUDIO', 1)
+    assert 'FLAGS PRE' not in track1
+    assert '    FLAGS PRE' in track2
+
+    t1 = tmp_path / '01.flac'
+    t2 = tmp_path / '02.flac'
+    t1.write_bytes(b'x')
+    t2.write_bytes(b'x')
+    multi_cue = tmp_path / 'album.cue'
+    write_multi_file_cue_sheet(
+        multi_cue,
+        track_files=[(1, t1), (2, t2)],
+        file_type='FLAC',
+        disc=disc,
+        album=AlbumMetadata(title='A', artist='B'),
+    )
+    multi_text = multi_cue.read_text(encoding='utf-8')
+    multi_t1, multi_t2 = multi_text.split('TRACK 02 AUDIO', 1)
+    assert 'FLAGS PRE' not in multi_t1
+    assert '    FLAGS PRE' in multi_t2
 
 
 def test_multi_disc_cue_basename_is_cd_n() -> None:

@@ -388,6 +388,28 @@ def test_enter_moves_to_next_title_and_last_row_finishes(app):
     win.destroy()
 
 
+def test_edit_mode_shows_long_titles_from_the_start(app):
+    win = _make_window(app)
+    _load(win)
+    titles = win._track_title_entries
+    long_title = 'A Very Long Track Title That Should Ellipsize Somewhere In The Row'
+    for n in (1, 2):
+        titles[n].set_text(f'{long_title} {n}')
+    win._on_tracks_edit_toggled()
+    _iterate(200)
+    assert titles[1].get_first_child().get_property('scroll-offset') == 0
+    titles[1].emit('activate')
+    _iterate(200)
+    assert _focused_in(win, titles[2])
+    # Enter selects the next title; the selection is kept so typing replaces it,
+    # while the field still shows the title from its start.
+    assert titles[2].get_selection_bounds() == (0, len(titles[2].get_text()))
+    text = titles[2].get_first_child()
+    assert text.get_property('scroll-offset') == 0
+    win._on_tracks_edit_toggled()
+    win.destroy()
+
+
 def test_escape_leaves_edit_mode_only_while_editing(app):
     win = _make_window(app)
     _load(win)
@@ -753,6 +775,17 @@ def test_multiple_artists_lives_under_tags(app):
     assert win.store.get().artist_style == 'feat'
     preview = win.naming_section.filename.preview.get_subtitle() or ''
     assert 'feat.' in preview
+    title_idx = [sid for sid, _ in ARTIST_STYLES].index('feat_title')
+    row.set_selected(title_idx)
+    assert win.store.get().artist_style == 'feat_title'
+    title_preview = win.naming_section.filename.preview.get_subtitle() or ''
+    assert '(feat.' in title_preview
+    assert [sid for sid, _ in ARTIST_STYLES] == [
+        'separate',
+        'semicolon',
+        'feat',
+        'feat_title',
+    ]
     win.destroy()
 
 
@@ -779,13 +812,19 @@ def test_cover_rerenders_crisp_once_after_resize(app, monkeypatch):
         'apply_artwork_to_picture',
         lambda *a, **k: builds.append(k.get('edge')) or real(*a, **k),
     )
+    # Two-pane and mid layouts size the cover differently, so this drag changes it.
+    win.set_default_size(1100, 720)
+    _iterate(400)
+    builds.clear()
+    start = win._cover_display_size
     # A drag: many size changes in quick succession build no new texture...
-    for width in range(820, 1000, 12):
-        win.set_default_size(width, 640 + (width - 820) // 3)
+    for width in range(1100, 799, -24):
+        win.set_default_size(width, 700)
         _iterate(20)
     assert builds == []
     # ...and one sharp render follows once the size has settled.
     _iterate(500)
+    assert win._cover_display_size != start
     assert len(builds) == 1
     assert builds[0] == win._cover_display_size
     win.destroy()
@@ -814,9 +853,10 @@ def test_tall_cover_is_centered_in_the_artwork_column(app):
     fw, fh = win._cover_frame_size(win._cover_display_size)
     assert fw < win._cover_display_size
     assert fh == win._cover_display_size
-    # Column stays slot-wide; the Artwork heading is unchanged.
+    # Column stays slot-wide; the cover has no section heading.
     assert win.art_group.get_size_request()[0] == win._cover_display_size
     assert win.art_group.get_halign() == Gtk.Align.START
+    assert not (win.art_group.get_title() or '').strip()
 
     win._artwork = _art(1676, 1480)
     win._show_artwork(win._artwork)
@@ -889,7 +929,7 @@ def test_preferences_has_three_pages_with_expected_groups(app):
     dialog = win._settings_dialog
     assert _pref_page_groups(win, 'ripping') == [
         'Device',
-        'Verify',
+        'Extraction',
         'Extras',
         'Automation',
     ]
@@ -898,13 +938,14 @@ def test_preferences_has_three_pages_with_expected_groups(app):
     assert ripping.get_title() == 'Ripping'
     assert ripping.get_icon_name() == 'media-optical-symbolic'
 
-    assert _pref_page_groups(win, 'output') == [
+    assert [title for title in _pref_page_groups(win, 'output') if title] == [
         'Destination',
         'Format',
-        'Album Folder',
-        'Track Filename',
     ]
     assert dialog.get_visible_page().get_name() == 'output'
+    assert dialog.get_visible_page().get_icon_name() == 'folder-symbolic'
+    assert win.naming_row.get_title() == 'File & Folder Naming'
+    assert win.naming_row.get_subtitle()
 
     assert _pref_page_groups(win, 'metadata') == ['Lookup', 'Artwork', 'Lyrics', 'Tags']
     assert dialog.get_visible_page().get_name() == 'metadata'
@@ -1030,6 +1071,7 @@ def test_ripping_groups_describe_options_in_info_popovers(app):
     rows = (
         win._rip_mode_row,
         win._ar_row,
+        win._fast_first_pass_row,
         win._burst_row,
         win._copy_image_row,
         win._htoa_row,
@@ -1042,9 +1084,69 @@ def test_ripping_groups_describe_options_in_info_popovers(app):
         assert not (row.get_subtitle() or ''), row.get_title()
         assert not row.get_tooltip_text(), row.get_title()
         assert f'<b>{row.get_title()}</b>' in VERIFY_HELP + EXTRAS_HELP, row.get_title()
+    assert win.verify_group.get_title() == 'Extraction'
+    assert win._htoa_row.get_title() == 'Hidden Track'
+    assert 'HTOA' in EXTRAS_HELP
+    extraction_titles = []
+
+    def walk(widget):
+        if isinstance(widget, Adw.ActionRow):
+            extraction_titles.append(widget.get_title())
+        child = widget.get_first_child()
+        while child is not None:
+            walk(child)
+            child = child.get_next_sibling()
+
+    walk(win.verify_group)
+    assert extraction_titles[:4] == [
+        'Rip Mode',
+        'AccurateRip',
+        'Fast First Pass',
+        'Salvage Failed Tracks',
+    ]
+    mode_model = win._rip_mode_row.get_model()
+    assert mode_model.get_n_items() == 2
+    assert mode_model.get_string(0) == 'Secure'
+    assert mode_model.get_string(1) == 'Burst'
+    assert win._burst_row.get_title() == 'Salvage Failed Tracks'
     win.store.update(rip_mode='burst')
     win.sync_options_from_store()
     assert not win._rip_mode_row.get_subtitle()
+    assert not win._burst_row.get_visible()
+    win.store.update(rip_mode='archival')
+    win.sync_options_from_store()
+    assert win._burst_row.get_visible()
+    win.destroy()
+
+
+def test_fast_first_pass_row_visibility(app):
+    win = _make_window(app)
+    win.store.update(rip_mode='archival', verify_accuraterip=True, adaptive_secure=False)
+    win.sync_options_from_store()
+    row = win._fast_first_pass_row
+    assert row.get_title() == 'Fast First Pass'
+    assert not (row.get_subtitle() or '')
+    assert row.get_visible()
+    assert row.get_sensitive()
+    assert row.get_active() is False
+
+    win.store.update(rip_mode='burst')
+    win.sync_options_from_store()
+    assert not row.get_visible()
+
+    win.store.update(rip_mode='archival', verify_accuraterip=True)
+    win.sync_options_from_store()
+    assert row.get_visible()
+
+    win._ar_row.set_active(False)
+    assert win.store.get().verify_accuraterip is False
+    assert not row.get_visible()
+
+    win._ar_row.set_active(True)
+    assert row.get_visible()
+
+    row.set_active(True)
+    assert win.store.get().adaptive_secure is True
     win.destroy()
 
 
@@ -1084,6 +1186,11 @@ def test_format_group_merges_primary_and_additional(app):
     assert win._encoder_row.get_ancestor(Adw.PreferencesGroup) is win.format_group
     assert win._also_encode_row.get_ancestor(Adw.PreferencesGroup) is win.format_group
     assert win._also_encode_row.get_title() == 'Portable Copy'
+    assert win._settings_dialog.get_search_enabled()
+    assert not win._also_encode_row.get_tooltip_text()
+    assert not win._also_format_row.get_tooltip_text()
+    assert not win._also_folder_row.get_tooltip_text()
+    assert not win._existing_files_row.get_tooltip_text()
     # One Format group on the Output page — not a separate Extra Output group.
     dialog = win._settings_dialog
     dialog.set_visible_page_name('output')
@@ -1120,6 +1227,10 @@ def test_quality_row_title_follows_codec_and_hides_for_pcm(app):
     assert win._quality_row.get_title() == 'Compression'
 
     win.store.update(encode_format='wav')
+    win.sync_options_from_store()
+    assert not win._quality_row.get_visible()
+
+    win.store.update(encode_format='aiff')
     win.sync_options_from_store()
     assert not win._quality_row.get_visible()
 
@@ -1164,8 +1275,8 @@ def test_additional_format_quality_lists_cover_common_levels(app):
         '192 kbps CBR',
         '256 kbps CBR (Default)',
         '320 kbps CBR',
-        'VBR 3',
-        'VBR 5 (Highest)',
+        'VBR 3 (~200 kbps)',
+        'VBR 5 (~270 kbps)',
     ]
 
     win.store.update(also_encode_format='opus')
@@ -1414,7 +1525,7 @@ def test_header_tooltips_name_the_shortcut(app):
     win = _make_window(app)
     assert win.eject_button.get_tooltip_text() == 'Eject Disc (Ctrl+E)'
     assert win.find_release_button.get_tooltip_text() == 'Find Release (Ctrl+F)'
-    assert win.menu_button.get_tooltip_text() == 'Main Menu (F10)'
+    assert win.menu_button.get_tooltip_text() == 'Main Menu'
     _load_with(win, _album())
     win._sync_rip_button()
     assert win.rip_button.get_tooltip_text() == 'Rip 11 selected tracks (Ctrl+R)'
@@ -1604,4 +1715,195 @@ def test_header_columns_stay_aligned_with_the_rows_at_every_size_class(app):
         assert x_of(h_title)[0] == x_of(win._track_title_fields[1])[0], width
         if h_artist.get_visible():
             assert x_of(h_artist)[0] == x_of(win._track_artist_fields[1])[0], width
+    win.destroy()
+
+
+def test_header_title_follows_the_album(app):
+    win = _make_window(app)
+    assert win.window_title.get_title() == 'Ready to Rip'
+    assert not (win.window_title.get_subtitle() or '')
+    _load_with(win, _album())
+    win._update_album_header(win._disc, win._album)
+    assert win.window_title.get_title() == 'Fortitude'
+    assert win.window_title.get_subtitle() == 'Gojira'
+    win._album_title_row.set_text('Edited Title')
+    win._album_artist_row.set_text('Edited Artist')
+    _iterate(40)
+    assert win.window_title.get_title() == 'Edited Title'
+    assert win.window_title.get_subtitle() == 'Edited Artist'
+    win._album_title_row.set_text('')
+    _iterate(40)
+    assert win.window_title.get_title() == 'Ready to Rip'
+    win.destroy()
+
+
+def test_two_pane_sidebar_and_cover_stay_fixed(app):
+    from ready2rip.ui.cover_layout import two_pane_cover_edge
+
+    win = _make_window(app)
+    album = _album()
+    album.title = 'A very long album title that must stay inside the sidebar column ' * 3
+    _load_with(win, album)
+    win._update_album_header(win._disc, win._album)
+    win.set_default_size(1100, 720)
+    _iterate(400)
+    assert win._two_pane
+    assert win.sidebar_toolbar.get_width() == 360
+    edge = two_pane_cover_edge()
+    assert win._cover_display_size == edge
+    assert edge == 312
+    win._release_details.expander.set_expanded(True)
+    win._release_details._views['label'].set_subtitle(
+        'A very long record label name that must stay inside the sidebar column'
+    )
+    _iterate(200)
+    assert win.sidebar_toolbar.get_width() == 360
+    assert win._cover_display_size == edge
+    win.destroy()
+
+
+def test_keyboard_select_all_skips_text_fields(app):
+    win = _make_window(app)
+    _load_with(win, _album())
+    win._set_all_tracks(False)
+    win._album_title_row.grab_focus()
+    _iterate(40)
+    assert win._on_window_key_pressed(None, Gdk.KEY_a, 0, Gdk.ModifierType.CONTROL_MASK) is False
+    assert not all(check.get_active() for check in win._track_checks.values())
+    win.set_focus(None)
+    _iterate(20)
+    assert win._on_window_key_pressed(None, Gdk.KEY_a, 0, Gdk.ModifierType.CONTROL_MASK) is True
+    assert all(check.get_active() for check in win._track_checks.values())
+    shift_ctrl = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+    assert win._on_window_key_pressed(None, Gdk.KEY_a, 0, shift_ctrl) is True
+    assert not any(check.get_active() for check in win._track_checks.values())
+    win.destroy()
+
+
+def test_cover_drop_path_and_undo_restore(app, tmp_path):
+    from gi.repository import GdkPixbuf, Gio
+
+    pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 32, 32)
+    pixbuf.fill(0xC04020FF)
+    cover = tmp_path / 'cover.png'
+    pixbuf.savev(str(cover), 'png', [], [])
+    other = tmp_path / 'notes.txt'
+    other.write_text('not artwork', encoding='utf-8')
+
+    assert window_mod._dropped_artwork_path(Gio.File.new_for_path(str(cover))) == str(cover)
+    assert window_mod._dropped_artwork_path(Gio.File.new_for_path(str(other))) is None
+
+    win = _make_window(app)
+    _load_with(win, _album())
+    assert win._artwork is None
+    snap = win._artwork_snapshot()
+    assert win._apply_local_artwork_path(str(cover))
+    assert win._artwork is not None
+    win._restore_artwork_snapshot(snap)
+    assert win._artwork is None
+    win._on_clear_art_clicked()
+    win.destroy()
+
+
+def test_output_naming_subpage_and_natural_dialog_size(app):
+    from ready2rip.paths import (
+        DEFAULT_ALBUM_FOLDER_TEMPLATE,
+        DEFAULT_FILENAME_TEMPLATE,
+        naming_preset_summary,
+    )
+
+    win = _make_window(app)
+    dialog = win._settings_dialog
+    assert dialog.get_content_height() != 700
+    dialog.set_visible_page_name('output')
+    assert dialog.get_visible_page().get_icon_name() == 'folder-symbolic'
+    win.sync_options_from_store()
+    expected = naming_preset_summary(
+        win.store.get().album_folder_template or DEFAULT_ALBUM_FOLDER_TEMPLATE,
+        win.store.get().filename_template or DEFAULT_FILENAME_TEMPLATE,
+    )
+    assert win.naming_row.get_title() == 'File & Folder Naming'
+    assert win.naming_row.get_use_markup() is False
+    assert win.naming_row.get_subtitle() == expected
+    assert win.naming_row.get_activatable()
+    icons = [
+        widget.get_icon_name()
+        for widget in _descendants(win.naming_row)
+        if isinstance(widget, Gtk.Image)
+    ]
+    assert 'go-next-symbolic' in icons
+    win._on_naming_row_activated()
+    _iterate(80)
+    assert win._naming_page is not None
+    assert win.folder_naming_group.get_title() == 'Album Folder'
+    assert win.filename_naming_group.get_title() == 'Track Filename'
+    win.destroy()
+
+
+def test_opening_preferences_emits_no_pango_markup_warnings(app, capfd):
+    capfd.readouterr()
+    win = window_mod.Ready2RipWindow(application=app)
+    win.set_default_size(800, 600)
+    win.present()
+    _iterate(150)
+    win._on_preferences()
+    _iterate(150)
+    win._settings_dialog.set_visible_page_name('output')
+    _iterate(80)
+    captured = capfd.readouterr()
+    blob = f'{captured.out}\n{captured.err}'
+    assert 'Failed to set text' not in blob
+    assert 'parsing markup' not in blob
+    assert "Couldn't parse markup" not in blob
+    assert win.naming_row.get_use_markup() is False
+    assert win.naming_row.get_title() == 'File & Folder Naming'
+    win.destroy()
+
+
+def test_tracks_header_shows_runtime_when_wide_and_omits_it_when_narrow(app):
+    win = _make_window(app)
+    win.set_default_size(900, 700)
+    _iterate(80)
+    info = _load(win)
+    _iterate(80)
+    assert win.track_edit_group.get_title() == f'Tracks · {info.track_count} · {info.runtime_label}'
+
+    _resize(win, 500)
+    _iterate(200)
+    win._sync_tracks_header()
+    assert win.track_edit_group.get_title() == f'Tracks · {info.track_count}'
+    win.destroy()
+
+
+def test_unchecked_track_row_text_is_dimmed(app):
+    win = _make_window(app)
+    _load(win)
+    _iterate(40)
+    title = win._track_title_labels[1]
+    check = win._track_checks[1]
+    assert 'dimmed' not in title.get_css_classes()
+    check.set_active(False)
+    assert 'dimmed' in title.get_css_classes()
+    assert 'dimmed' not in check.get_css_classes()
+    assert check.get_sensitive()
+    check.set_active(True)
+    assert 'dimmed' not in title.get_css_classes()
+    win.destroy()
+
+
+def test_two_pane_sidebar_packs_rip_left_and_search_eject_right(app):
+    win = _make_window(app)
+    win.set_default_size(1100, 720)
+    _load(win)
+    _iterate(200)
+    if not win._split_chrome:
+        win.destroy()
+        pytest.skip('two-pane layout did not activate')
+    assert win._header_holds(win.sidebar_header, win.rip_button)
+    assert win._header_holds(win.sidebar_header, win.find_release_button)
+    assert win._header_holds(win.sidebar_header, win.eject_button)
+    rip = win.rip_button.compute_bounds(win.sidebar_header)[1]
+    search = win.find_release_button.compute_bounds(win.sidebar_header)[1]
+    eject = win.eject_button.compute_bounds(win.sidebar_header)[1]
+    assert rip.get_x() < search.get_x() < eject.get_x()
     win.destroy()

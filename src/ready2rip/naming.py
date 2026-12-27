@@ -14,6 +14,7 @@ import string
 from dataclasses import dataclass
 from pathlib import Path
 
+from ready2rip.i18n import N_, _
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.paths import (
     DEFAULT_ARTIST_STYLE,
@@ -35,31 +36,31 @@ class NamingToken:
 
 # Folder names belong to the whole release, so only release-level items.
 FOLDER_TOKENS: tuple[NamingToken, ...] = (
-    NamingToken('Album Artist', '{album_artist}'),
-    NamingToken('Album', '{album}'),
-    NamingToken('Date and Album', '{dated_album}'),
-    NamingToken('Year', '{year}'),
-    NamingToken('Date', '{date}'),
-    NamingToken('Genre', '{genre}'),
-    NamingToken('Label', '{label}'),
-    NamingToken('Disc Number', '{disc}'),
-    NamingToken('Total Discs', '{totaldiscs}'),
-    NamingToken('Disc Folder', '{disc_folder}'),
+    NamingToken(N_('Album Artist'), '{album_artist}'),
+    NamingToken(N_('Album'), '{album}'),
+    NamingToken(N_('Date and Album'), '{dated_album}'),
+    NamingToken(N_('Year'), '{year}'),
+    NamingToken(N_('Date'), '{date}'),
+    NamingToken(N_('Genre'), '{genre}'),
+    NamingToken(N_('Label'), '{label}'),
+    NamingToken(N_('Disc Number'), '{disc}'),
+    NamingToken(N_('Total Discs'), '{totaldiscs}'),
+    NamingToken(N_('Disc Folder'), '{disc_folder}'),
 )
-FOLDER_SEPARATOR = NamingToken('New Subfolder', '/')
+FOLDER_SEPARATOR = NamingToken(N_('New Subfolder'), '/')
 
 FILENAME_TOKENS: tuple[NamingToken, ...] = (
-    NamingToken('Track Number', '{track:02d}'),
-    NamingToken('Title', '{title}'),
-    NamingToken('Artist', '{artist}'),
-    NamingToken('Album Artist', '{album_artist}'),
-    NamingToken('Album', '{album}'),
-    NamingToken('Year', '{year}'),
-    NamingToken('Date', '{date}'),
-    NamingToken('Genre', '{genre}'),
-    NamingToken('Disc Number', '{disc}'),
-    NamingToken('Total Discs', '{totaldiscs}'),
-    NamingToken('Track Count', '{track_total}'),
+    NamingToken(N_('Track Number'), '{track:02d}'),
+    NamingToken(N_('Title'), '{title}'),
+    NamingToken(N_('Artist'), '{artist}'),
+    NamingToken(N_('Album Artist'), '{album_artist}'),
+    NamingToken(N_('Album'), '{album}'),
+    NamingToken(N_('Year'), '{year}'),
+    NamingToken(N_('Date'), '{date}'),
+    NamingToken(N_('Genre'), '{genre}'),
+    NamingToken(N_('Disc Number'), '{disc}'),
+    NamingToken(N_('Total Discs'), '{totaldiscs}'),
+    NamingToken(N_('Track Count'), '{track_total}'),
 )
 
 # Names that change from track to track: not allowed in a folder name.
@@ -108,11 +109,11 @@ def validate_template(template: str, kind: str) -> str | None:
     """
     text = (template or '').strip()
     if not text:
-        return 'Enter a template, or insert an item with the + button'
+        return _('Enter a template, or insert an item with the + button')
     try:
         parsed = list(string.Formatter().parse(text))
     except ValueError:
-        return 'Every { needs a matching }'
+        return _('Every { needs a matching }')
 
     allowed = _allowed_names(kind)
     sample = template_values(album=sample_album(), track_number=1)
@@ -123,24 +124,31 @@ def validate_template(template: str, kind: str) -> str | None:
         if field is None:
             continue
         if not field or field.isdigit() or '.' in field or '[' in field:
-            return f'“{{{field}}}” isn’t a naming item'
+            # Translators: {item} is the unknown template field name.
+            return _('“{{{item}}}” isn’t a naming item').format(item=field)
         if field not in sample:
-            return f'Unknown item “{{{field}}}”. Use the + button to insert one'
+            # Translators: {item} is the unknown template field name.
+            return _('Unknown item “{{{item}}}”. Use the + button to insert one').format(item=field)
         if field not in allowed:
-            return f'“{{{field}}}” changes for every track, so it can’t be used in a folder name'
+            # Translators: {item} is a per-track template field used in a folder name.
+            return _(
+                '“{{{item}}}” changes for every track, so it can’t be used in a folder name'
+            ).format(item=field)
         if conversion not in (None, 's', 'r', 'a'):
-            return f'Unsupported conversion in “{{{field}}}”'
+            # Translators: {item} is the template field with an unsupported conversion.
+            return _('Unsupported conversion in “{{{item}}}”').format(item=field)
         try:
             format(sample[field], spec or '')
         except (ValueError, TypeError):
-            return f'“{spec}” isn’t a valid format for “{{{field}}}”'
+            # Translators: {spec} is the format specifier; {item} is the template field.
+            return _('“{spec}” isn’t a valid format for “{{{item}}}”').format(spec=spec, item=field)
         fields.add(field)
 
     if kind == KIND_FILENAME:
         if '/' in literal or '\\' in literal:
-            return 'A filename can’t contain /. Use the album folder template for subfolders'
+            return _('A filename can’t contain /. Use the album folder template for subfolders')
         if not fields & _UNIQUE_PER_TRACK:
-            return 'Include Track Number or Title so files don’t overwrite each other'
+            return _('Include Track Number or Title so files don’t overwrite each other')
     return None
 
 

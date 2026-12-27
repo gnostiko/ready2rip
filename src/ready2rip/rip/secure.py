@@ -9,7 +9,13 @@ never-skip persistence, abort-on-skip, forced overlap search, and test & copy.
 from __future__ import annotations
 
 # Re-read imperfect data this many times before allowing a skip attempt.
-SECURE_NEVER_SKIP = 500
+SECURE_NEVER_SKIP = 40
+
+# Read speeds for Secure retries after the initial full-speed pass.
+SECURE_RETRY_SPEEDS = (8, 4)
+
+# libcdio-paranoia MMC transport timeout, in seconds.
+LIBCDIO_MMC_TIMEOUT_SEC = 30
 
 # Minimum sectors of overlap search during verification (-o).
 # Forces more thorough jitter/overlap checking than drive defaults.
@@ -41,7 +47,7 @@ def wav_size_minimum(expected_bytes: int, min_ratio: float) -> int:
 def secure_paranoia_flags() -> list[str]:
     """cdparanoia argv flags for archival secure pass (no span/track)."""
     return [
-        # One token — "-z" "500" is misparsed as track 500.
+        # One token — "-z" "40" is misparsed as track 40.
         f'--never-skip={SECURE_NEVER_SKIP}',
         '-X',  # abort rather than silently keep a skip
         # Two tokens — cdparanoia III takes -o <n>, not --force-search-overlap=n.
@@ -51,26 +57,14 @@ def secure_paranoia_flags() -> list[str]:
     ]
 
 
-def normal_paranoia_flags() -> list[str]:
-    """Paranoia with repair/interpolation allowed (no abort-on-skip)."""
-    return [
-        f'--never-skip={SECURE_NEVER_SKIP}',
-        '-o',
-        str(SECURE_MIN_OVERLAP),
-        '-e',
-    ]
-
-
 def burst_paranoia_flags() -> list[str]:
     """Insecure -Z pass (optional recovery only)."""
     return ['-Z', '-e']
 
 
 def paranoia_flags_for_mode(mode: str) -> list[str]:
-    """Flags for extract *mode*: ``secure``, ``normal``, or ``burst``."""
+    """Flags for extract *mode*: ``secure`` or ``burst``."""
     key = (mode or '').strip().lower()
     if key == 'burst':
         return burst_paranoia_flags()
-    if key == 'normal':
-        return normal_paranoia_flags()
     return secure_paranoia_flags()

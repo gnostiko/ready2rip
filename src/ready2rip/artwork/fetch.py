@@ -237,7 +237,7 @@ class ArtworkFetcher:
         if not art_url:
             return None
 
-        # Request a very large size; Apple serves the maximum available.
+        # Request a very large size; the iTunes Search API serves the maximum available.
         hires = itunes_hires_url(art_url, size=10000)
         image = self._download_image(hires, source='itunes')
         if image is None and hires != art_url:
@@ -382,7 +382,7 @@ class ArtworkFetcher:
 def itunes_hires_url(url: str, size: int = 10000) -> str:
     """Rewrite an iTunes artwork URL to request a large resolution.
 
-    Apple serves the largest available size up to the requested dimension.
+    The iTunes Search API serves the largest available size up to the requested dimension.
     """
     # Typical: .../100x100bb.jpg  or  .../100x100bb.webp
     rewritten = re.sub(

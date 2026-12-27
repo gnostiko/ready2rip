@@ -156,7 +156,7 @@ def test_disc_track_never_prefixes_disc_number() -> None:
     assert multi['disc_prefix'] == ''
 
 
-def test_artist_style_feat_and_slash_in_paths() -> None:
+def test_artist_styles_in_paths() -> None:
     album = AlbumMetadata(
         title='Collab',
         artist='Main; Guest; Other',
@@ -171,14 +171,27 @@ def test_artist_style_feat_and_slash_in_paths() -> None:
             ),
         ],
     )
+    separate = template_values(album=album, track_number=1, artist_style='separate')
+    assert separate['artist'] == 'Main; Guest; Other'
+    assert separate['title'] == 'Song'
+
+    semicolon = template_values(album=album, track_number=1, artist_style='semicolon')
+    assert semicolon['album_artist'] == 'Main; Guest; Other'
+    assert semicolon['artist'] == 'Main; Guest; Other'
+    assert semicolon['title'] == 'Song'
+
     feat = template_values(album=album, track_number=1, artist_style='feat')
     assert feat['album_artist'] == 'Main feat. Guest & Other'
     assert feat['artist'] == 'Main feat. Guest & Other'
     assert feat['title'] == 'Song'
 
+    feat_title = template_values(album=album, track_number=1, artist_style='feat_title')
+    assert feat_title['album_artist'] == 'Main'
+    assert feat_title['artist'] == 'Main'
+    assert feat_title['title'] == 'Song (feat. Guest & Other)'
+
     slash = template_values(album=album, track_number=1, artist_style='slash')
-    # ASCII ``/`` cannot appear in path components; use fullwidth solidus.
-    assert slash['artist'] == 'Main ／ Guest ／ Other'
+    assert slash['artist'] == 'Main; Guest; Other'
     assert slash['title'] == 'Song'
 
     album_dir, path = build_output_paths(
@@ -192,6 +205,18 @@ def test_artist_style_feat_and_slash_in_paths() -> None:
     )
     assert album_dir == Path('/tmp/music/Main feat. Guest & Other/Collab')
     assert path.name == '01 - Main feat. Guest & Other - Song.flac'
+
+    album_dir, path = build_output_paths(
+        base_dir=Path('/tmp/music'),
+        album_folder_template='{album_artist}/{album}/{disc_folder}',
+        filename_template='{track:02d} - {artist} - {title}',
+        album=album,
+        track_number=1,
+        extension='.flac',
+        artist_style='feat_title',
+    )
+    assert album_dir == Path('/tmp/music/Main/Collab')
+    assert path.name == '01 - Main - Song (feat. Guest & Other).flac'
 
 
 def test_unique_output_path_versions(tmp_path: Path) -> None:

@@ -40,6 +40,7 @@ def _settings(**overrides: object) -> SimpleNamespace:
         'drive_sample_offset': 0,
         'drive_offset_configured': False,
         'rip_mode': 'archival',
+        'adaptive_secure': True,
         'burst_fallback': False,
         'write_rip_log': True,
         'write_cue_file': True,
@@ -70,11 +71,11 @@ def _settings(**overrides: object) -> SimpleNamespace:
 def test_job_from_settings_derives_extract_flags() -> None:
     settings = _settings(rip_mode='normal', burst_fallback=True)
     job = job_from_settings(settings, track_numbers=[1, 2])
-    assert job.rip_mode == 'normal'
+    assert job.rip_mode == 'archival'
     assert job.burst_mode is False
-    assert job.test_and_copy is False
-    # Fallback only applies in archival.
-    assert job.burst_fallback is False
+    assert job.test_and_copy is True
+    # Legacy Normal upgrades to Secure, so fallback can apply.
+    assert job.burst_fallback is True
 
 
 def test_job_from_settings_archival_burst_fallback() -> None:

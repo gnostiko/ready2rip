@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ready2rip.disc.probe import DataTrackInfo, DiscInfo, TrackInfo
 from ready2rip.metadata.models import AlbumMetadata
-from ready2rip.paths import sanitize_component, track_isrc, track_meta_for
+from ready2rip.paths import atomic_write_text, sanitize_component, track_isrc, track_meta_for
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,7 @@ class CueTrack:
     # PREGAP command (silence not stored in the file), typically track-1 pause.
     pregap_sectors: int = 0
     is_data: bool = False
+    pre_emphasis: bool = False
 
 
 def sectors_to_msf(sectors: int) -> str:
@@ -79,6 +80,7 @@ def build_cue_tracks(
                 index01_sector=t.start_sector,
                 index00_sector=index00,
                 pregap_sectors=pregap_cmd,
+                pre_emphasis=bool(t.pre_emphasis),
             )
         )
     return tracks
@@ -136,6 +138,8 @@ def write_cue_sheet(
         isrc = track_isrc(album, ct.number)
         if isrc:
             lines.append(f'    ISRC {isrc}')
+        if ct.pre_emphasis:
+            lines.append('    FLAGS PRE')
         if ct.pregap_sectors > 0:
             lines.append(f'    PREGAP {sectors_to_msf(ct.pregap_sectors)}')
         if ct.index00_sector is not None:
@@ -146,7 +150,7 @@ def write_cue_sheet(
             rel1 = 0
         lines.append(f'    INDEX 01 {sectors_to_msf(rel1)}')
 
-    cue_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    atomic_write_text(cue_path, '\n'.join(lines) + '\n')
 
 
 def write_multi_file_cue_sheet(
@@ -214,7 +218,7 @@ def write_multi_file_cue_sheet(
 
         isrc = track_isrc(album, number)
 
-        if first_audio and htoa_file is not None:
+        if first_audio and number == 1 and htoa_file is not None:
             htoa_name = Path(htoa_file).name
             lines.append(f'FILE {_cue_quote(htoa_name)} {file_type}')
             lines.append(f'  TRACK {number:02d} AUDIO')
@@ -222,6 +226,8 @@ def write_multi_file_cue_sheet(
             lines.append(f'    PERFORMER {_cue_quote(performer)}')
             if isrc:
                 lines.append(f'    ISRC {isrc}')
+            if tinfo is not None and tinfo.pre_emphasis:
+                lines.append('    FLAGS PRE')
             lines.append(f'    INDEX 00 {sectors_to_msf(0)}')
             lines.append(f'FILE {_cue_quote(fname)} {file_type}')
             lines.append(f'    INDEX 01 {sectors_to_msf(0)}')
@@ -239,6 +245,8 @@ def write_multi_file_cue_sheet(
             lines.append(f'    PERFORMER {_cue_quote(performer)}')
             if isrc:
                 lines.append(f'    ISRC {isrc}')
+            if tinfo is not None and tinfo.pre_emphasis:
+                lines.append('    FLAGS PRE')
             lines.append(f'    INDEX 00 {sectors_to_msf(rel)}')
             lines.append(f'FILE {_cue_quote(fname)} {file_type}')
             lines.append(f'    INDEX 01 {sectors_to_msf(0)}')
@@ -249,6 +257,8 @@ def write_multi_file_cue_sheet(
             lines.append(f'    PERFORMER {_cue_quote(performer)}')
             if isrc:
                 lines.append(f'    ISRC {isrc}')
+            if tinfo is not None and tinfo.pre_emphasis:
+                lines.append('    FLAGS PRE')
             if tinfo is not None and tinfo.number == 1 and htoa_file is None and pregap > 0:
                 lines.append(f'    PREGAP {sectors_to_msf(pregap)}')
             elif tinfo is not None and pregap > 0 and prev_audio is None:
@@ -259,7 +269,7 @@ def write_multi_file_cue_sheet(
         first_audio = False
         prev_audio = tinfo
 
-    cue_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    atomic_write_text(cue_path, '\n'.join(lines) + '\n')
 
 
 def multi_file_cue_basename(album: AlbumMetadata | None, disc: DiscInfo | None) -> str:

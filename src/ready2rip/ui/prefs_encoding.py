@@ -11,6 +11,7 @@ gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gtk
 
+from ready2rip.i18n import _
 from ready2rip.settings import (
     ALSO_ENCODERS,
     ALSO_FOLDER_LAYOUTS,
@@ -22,7 +23,6 @@ from ready2rip.settings import (
 # Empty on purpose: the row title says enough. Copy Image still sets a
 # temporary subtitle explaining why the row is unavailable.
 PORTABLE_COPY_SUBTITLE = ''
-PORTABLE_COPY_TOOLTIP = 'Encode a second, smaller copy from the same rip'
 
 if TYPE_CHECKING:
     from ready2rip.ui.prefs_controller import PreferencesController
@@ -30,27 +30,29 @@ if TYPE_CHECKING:
 
 def build_encoding_settings(prefs: PreferencesController, settings: Any, ids: list[str]) -> None:
     """Populate the Format group (Archive Format + optional Portable Copy)."""
-    prefs._encoder_row = Adw.ComboRow(title='Archive Format')
-    prefs._encoder_row.set_model(Gtk.StringList.new([label for _id, label in ENCODERS]))
+    prefs._encoder_row = Adw.ComboRow(title=_('Archive Format'))
+    prefs._encoder_row.set_model(
+        Gtk.StringList.new([label for _id, label in ENCODERS])
+    )  # codec names
     prefs.select_combo(prefs._encoder_row, ids, settings.encode_format)
     prefs._encoder_row.connect('notify::selected', prefs._on_encoder_changed)
     prefs.add_pref(prefs.window.format_group, prefs._encoder_row)
 
-    prefs._quality_row = Adw.ComboRow(title='Quality')
+    prefs._quality_row = Adw.ComboRow(title=_('Quality'))
     prefs._quality_row.connect('notify::selected', prefs._on_quality_changed)
     prefs.add_pref(prefs.window.format_group, prefs._quality_row)
 
     prefs._also_encode_row = prefs.make_feature_expander(
-        title='Portable Copy',
+        title=_('Portable Copy'),
         subtitle=PORTABLE_COPY_SUBTITLE,
-        tooltip=PORTABLE_COPY_TOOLTIP,
         enabled=bool(settings.also_encode),
         handler=prefs._on_also_encode_toggled,
     )
 
-    prefs._also_format_row = Adw.ComboRow(title='Format')
-    prefs._also_format_row.set_tooltip_text('MP3, AAC, Opus, or Ogg Vorbis')
-    prefs._also_format_row.set_model(Gtk.StringList.new([label for _id, label in ALSO_ENCODERS]))
+    prefs._also_format_row = Adw.ComboRow(title=_('Format'))
+    prefs._also_format_row.set_model(
+        Gtk.StringList.new([label for _id, label in ALSO_ENCODERS])
+    )  # codec names
     prefs.select_combo(
         prefs._also_format_row,
         prefs._also_formats,
@@ -59,15 +61,14 @@ def build_encoding_settings(prefs: PreferencesController, settings: Any, ids: li
     prefs._also_format_row.connect('notify::selected', prefs._on_also_format_changed)
     prefs._also_encode_row.add_row(prefs._also_format_row)
 
-    prefs._also_quality_row = Adw.ComboRow(title='Quality')
+    prefs._also_quality_row = Adw.ComboRow(title=_('Quality'))
     prefs._also_quality_row.connect('notify::selected', prefs._on_also_quality_changed)
     prefs._also_encode_row.add_row(prefs._also_quality_row)
 
-    prefs._also_folder_row = Adw.ComboRow(title='Location')
+    prefs._also_folder_row = Adw.ComboRow(title=_('Location'))
     prefs._also_folder_row.set_model(
-        Gtk.StringList.new([label for _id, label in ALSO_FOLDER_LAYOUTS])
+        Gtk.StringList.new([_(label) for _id, label in ALSO_FOLDER_LAYOUTS])
     )
-    prefs._also_folder_row.set_tooltip_text('Where the Portable Copy is written')
     prefs.select_combo(
         prefs._also_folder_row,
         prefs._also_folders,
@@ -81,19 +82,19 @@ def build_encoding_settings(prefs: PreferencesController, settings: Any, ids: li
     # Same pattern as Output Folder: the path is the row subtitle and is picked
     # with Gtk.FileDialog (portal-aware); no free-text path entry. Empty = the
     # primary output folder; reset appears only for a pinned folder.
-    row = Adw.ActionRow(title='Folder')
+    row = Adw.ActionRow(title=_('Folder'))
     row.set_use_markup(False)  # paths may contain & or <
     row.add_css_class('property')
     reset = Gtk.Button(icon_name='edit-undo-symbolic')
-    reset.set_tooltip_text('Use Output Folder')
-    reset.update_property([Gtk.AccessibleProperty.LABEL], ['Use Output Folder'])
+    reset.set_tooltip_text(_('Use Output Folder'))
+    reset.update_property([Gtk.AccessibleProperty.LABEL], [_('Use Output Folder')])
     reset.add_css_class('flat')
     reset.set_valign(Gtk.Align.CENTER)
     reset.connect('clicked', prefs._on_reset_also_directory)
     prefs._also_directory_reset_button = reset
     row.add_suffix(reset)
     browse = prefs.folder_browse_button(prefs._on_choose_also_directory)
-    browse.update_property([Gtk.AccessibleProperty.LABEL], ['Choose Portable Copy Folder'])
+    browse.update_property([Gtk.AccessibleProperty.LABEL], [_('Choose Portable Copy Folder')])
     row.add_suffix(browse)
     row.set_activatable_widget(browse)
     prefs._also_directory_row = row

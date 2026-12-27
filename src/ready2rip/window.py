@@ -28,6 +28,7 @@ from ready2rip.disc.drive_status import (
     DriveTrayState,
 )
 from ready2rip.disc.probe import DiscInfo
+from ready2rip.i18n import _, ngettext
 from ready2rip.icons import apply_icon
 from ready2rip.metadata.album_edit import mark_album_edited, set_album_artist, set_track_credits
 from ready2rip.metadata.cache import MetadataCache
@@ -37,21 +38,26 @@ from ready2rip.paths import (
 )
 from ready2rip.rip.engine import RipEngine, RipProgress
 from ready2rip.settings import SettingsStore
+from ready2rip.startup_gate import StartupGate
 from ready2rip.tags.artists import normalize_artists
 from ready2rip.ui.adaptive import (
     COMPACT_CONDITION,
     LAYOUT_NARROW,
+    LAYOUT_STACKED,
+    LAYOUT_TWO_PANE,
     LAYOUT_WIDE,
     NARROW_CONDITION,
     TIGHT_CONDITION,
+    TWO_PANE_COLUMN_WIDTH,
+    TWO_PANE_CONDITION,
 )
 from ready2rip.ui.async_util import run_in_background
 from ready2rip.ui.cover_layout import (
-    cover_edge,
     cover_frame_halign,
-    distribute_extra_height,
     fitted_cover_size,
     matched_cover_edge,
+    preserved_narrow_cover_edge,
+    two_pane_cover_edge,
 )
 from ready2rip.ui.cover_menu import cover_menu_model
 from ready2rip.ui.prefs_controller import PreferencesController
@@ -65,6 +71,32 @@ from ready2rip.window_styles import install_window_styles
 log = logging.getLogger(__name__)
 
 _WINDOW_UI = str(Path(__file__).with_name('window.ui'))
+_DROP_ART_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp'}
+
+
+def _focus_is_text(widget: Gtk.Widget | None) -> bool:
+    """True when keyboard focus is in an editable field or text view."""
+    current = widget
+    while current is not None:
+        if isinstance(current, (Gtk.Editable, Gtk.Text, Gtk.TextView, Adw.EntryRow)):
+            return True
+        current = current.get_parent()
+    return False
+
+
+def _dropped_artwork_path(value) -> str | None:
+    """Local path of the first dropped PNG, JPEG, or WebP file."""
+    files: list = []
+    if isinstance(value, Gio.File):
+        files = [value]
+    elif hasattr(Gdk, 'FileList') and isinstance(value, Gdk.FileList):
+        files = list(value.get_files())
+    for file in files:
+        path = file.get_path() if file is not None else None
+        if path and Path(path).suffix.casefold() in _DROP_ART_SUFFIXES:
+            return path
+    return None
+
 
 _ADW_TEMPLATE_TYPES = (
     'ApplicationWindow',
@@ -112,7 +144,12 @@ class Ready2RipWindow(
     __gtype_name__ = 'Ready2RipWindow'
 
     toast_overlay = Gtk.Template.Child()
+    chrome_stack = Gtk.Template.Child()
     toolbar_view = Gtk.Template.Child()
+    sidebar_toolbar = Gtk.Template.Child()
+    sidebar_header = Gtk.Template.Child()
+    content_toolbar = Gtk.Template.Child()
+    content_header = Gtk.Template.Child()
     window_title = Gtk.Template.Child()
     menu_button = Gtk.Template.Child()
     status_page = Gtk.Template.Child()
@@ -127,6 +164,10 @@ class Ready2RipWindow(
     header_bar = Gtk.Template.Child()
     content_box = Gtk.Template.Child()
     art_album_row = Gtk.Template.Child()
+    disc_layout_stack = Gtk.Template.Child()
+    left_pane_scroll = Gtk.Template.Child()
+    left_pane_box = Gtk.Template.Child()
+    right_pane_box = Gtk.Template.Child()
     art_group = Gtk.Template.Child()
     art_cover_row = Gtk.Template.Child()
     cover_frame = Gtk.Template.Child()
@@ -140,10 +181,11 @@ class Ready2RipWindow(
     cover_embed_lossless_label = Gtk.Template.Child()
     rip_revealer = Gtk.Template.Child()
     rip_title_label = Gtk.Template.Child()
+    rip_progress_label = Gtk.Template.Child()
     rip_status_label = Gtk.Template.Child()
     rip_progress_bar = Gtk.Template.Child()
 
-    _COVER_SIZE = 280  # first paint only; real size from cover_edge()
+    _COVER_SIZE = 280  # first paint only; the layout then picks the real edge
     _COVER_SETTLE_MS = 160  # quiet time after a resize before the sharp cover render
     # HIG minimum window size (also required for Adw.Breakpoint).
     _MIN_WIDTH = 360
@@ -152,6 +194,12 @@ class Ready2RipWindow(
 
     def __init__(self, store: SettingsStore | None = None, **kwargs) -> None:
         super().__init__(**kwargs)
+        self._suspend_inhibit_cookie = 0
+        self._close_after_rip_confirm = False
+        self._closed = False
+        self._rip_thread: threading.Thread | None = None
+        self._stop_ripping_close_dialog: Adw.AlertDialog | None = None
+        self._multidisc_continue: dict | None = None
         self._disc: DiscInfo | None = None
         self._ids: DiscIdentifiers | None = None
         self._album: AlbumMetadata | None = None
@@ -208,8 +256,11 @@ class Ready2RipWindow(
         self._find_release_dialog = None
         self._release_picker = None  # ui.choose_release.ChooseReleaseDialog
         self._lookup_toast: Adw.Toast | None = None
-        self._setup_dialog_open = False
-        self._pending_rip_after_setup = False
+        app = kwargs.get('application')
+        shared_gate = getattr(app, 'startup_gate', None)
+        self.startup_gate = shared_gate if isinstance(shared_gate, StartupGate) else StartupGate()
+        self._drive_offsets_fetch_started = False
+        self._drive_offsets_fetch_done = False
         self._pending_auto_lookup = False
         self._artwork: ArtworkImage | None = None
         self._artwork_embed: ArtworkImage | None = None  # lossy embed size
@@ -238,7 +289,7 @@ class Ready2RipWindow(
         self._last_tray_state: DriveTrayState | None = None
         # Disc identity last auto-ripped / loaded (avoid re-ripping same media).
         self._auto_rip_disc_key: str | None = None
-        self._auto_rip_pending = False
+        self._rip_art_pending = False
         self._poll_id: int | None = None
         # Drop stale background probe results when a newer probe starts.
         self._probe_generation = 0
@@ -262,45 +313,59 @@ class Ready2RipWindow(
         self._cover_edge_cache_key: tuple | None = None
         self._cover_edge_cached: int | None = None
         self._art_stacked = False
+        self._two_pane = False
+        self._disc_layout = LAYOUT_STACKED
+        self._mid_cover_edge = 0
         self.store = store if store is not None else SettingsStore()
         self._device = self.store.get().device
         self._restore_window_state()
 
         self._settings_dialog: Adw.Dialog | None = None
         # Preferences pages: Ripping / Output / Metadata
-        self.verify_group = Adw.PreferencesGroup(title='Verify')
-        self.extras_group = Adw.PreferencesGroup(title='Extras')
-        self.automation_group = Adw.PreferencesGroup(title='Automation')
-        self.destination_group = Adw.PreferencesGroup(title='Destination')
-        self.format_group = Adw.PreferencesGroup(title='Format')
-        self.folder_naming_group = Adw.PreferencesGroup(title='Album Folder')
-        self.filename_naming_group = Adw.PreferencesGroup(title='Track Filename')
-        self.device_group = Adw.PreferencesGroup(title='Device')
-        self.lookup_group = Adw.PreferencesGroup(title='Lookup')
-        self.artwork_group = Adw.PreferencesGroup(title='Artwork')
-        self.lyrics_group = Adw.PreferencesGroup(title='Lyrics')
-        self.tags_group = Adw.PreferencesGroup(title='Tags')
+        self.verify_group = Adw.PreferencesGroup(title=_('Extraction'))
+        self.extras_group = Adw.PreferencesGroup(title=_('Extras'))
+        self.automation_group = Adw.PreferencesGroup(title=_('Automation'))
+        self.destination_group = Adw.PreferencesGroup(title=_('Destination'))
+        self.format_group = Adw.PreferencesGroup(title=_('Format'))
+        self.folder_naming_group = Adw.PreferencesGroup(title=_('Album Folder'))
+        self.filename_naming_group = Adw.PreferencesGroup(title=_('Track Filename'))
+        self.naming_group = Adw.PreferencesGroup()
+        # Title and subtitle are plain text: the ampersand is not Pango markup.
+        self.naming_row = Adw.ActionRow(title=_('File & Folder Naming'), use_markup=False)
+        self.naming_row.set_activatable(True)
+        next_icon = Gtk.Image.new_from_icon_name('go-next-symbolic')
+        self.naming_row.add_suffix(next_icon)
+        self.naming_row.connect('activated', self._on_naming_row_activated)
+        self.naming_group.add(self.naming_row)
+        self._naming_page: Adw.NavigationPage | None = None
+        self.device_group = Adw.PreferencesGroup(title=_('Device'))
+        self.lookup_group = Adw.PreferencesGroup(title=_('Lookup'))
+        self.artwork_group = Adw.PreferencesGroup(title=_('Artwork'))
+        self.lyrics_group = Adw.PreferencesGroup(title=_('Lyrics'))
+        self.tags_group = Adw.PreferencesGroup(title=_('Tags'))
         self.prefs = PreferencesController(self)
 
         self._setup_window_actions()
         self._setup_header_icons()
         self._setup_settings_dialog()
         self._setup_cover_widget()
+        self._setup_window_shortcuts()
         self._setup_progress_styles()
         self.prefs.build()
         self._build_album_edit_rows()
         self._build_release_details()
         # Title the Tracks group early so the disc page is ready before a disc loads.
-        self.track_edit_group.set_title('Tracks')
+        self.track_edit_group.set_title(_('Tracks'))
+        self.art_group.set_title('')
+        self._sync_disc_layout()
         self.connect('close-request', self._on_close_request)
         # Do not touch the optical drive during construction — cdparanoia / ioctl
         # can block for tens of seconds and makes AppImage / cold start feel stuck.
         # Defer probe + drive panel until the window is shown.
         # Set the final startup status text now so the first frame matches
         # _deferred_startup (avoids a title/description length jump).
-        device = self._current_device()
-        self.status_page.set_title('Looking for a Disc')
-        self.status_page.set_description(f'Looking for an audio CD on {device}…')
+        self.status_page.set_title(_('Looking for a Disc'))
+        self.status_page.set_description(_('Looking for an audio CD…'))
         self.connect('notify::is-active', self._on_is_active_changed)
         GLib.idle_add(self._deferred_startup)
 
@@ -358,7 +423,10 @@ class Ready2RipWindow(
 
     def clear_auto_rip_pending(self) -> None:
         """Drop a queued auto-rip after the user turns Auto-rip off."""
-        self._auto_rip_pending = False
+        self.startup_gate.clear_auto_rip()
+        if self._auto_rip_id is not None:
+            GLib.source_remove(self._auto_rip_id)
+            self._auto_rip_id = None
 
     def maybe_refetch_artwork(self) -> None:
         """Re-query covers when artwork sources change."""
@@ -395,12 +463,112 @@ class Ready2RipWindow(
 
     def _deferred_startup(self) -> bool:
         """Run after the first UI frame so the window appears immediately."""
+        self._sync_connected_drives()
         device = self._current_device()
         self._device = device
         # Album EntryRows must not open in edit mode on launch.
         self._clear_window_focus()
         self._start_async_probe(device, reason='startup')
+        self._download_drive_offsets()
         return GLib.SOURCE_REMOVE
+
+    def _drive_offsets_fetch_pending(self) -> bool:
+        """True while the first DriveOffsets.bin fetch can still change the offset."""
+        if self._drive_offsets_fetch_done:
+            return False
+        from ready2rip.drive_offsets import drive_offsets_cache_ready
+        from ready2rip.drive_setup import drive_offset_already_known
+
+        if drive_offsets_cache_ready():
+            return False
+        return not drive_offset_already_known(self.store)
+
+    def _continue_rip_after_drive_offsets(self) -> None:
+        """Resume a rip that waited for the first offset-list fetch."""
+        if getattr(self, '_closed', False):
+            self.startup_gate.pending_rip = None
+            return
+        kind = self.startup_gate.take_ready_rip()
+        if kind is None:
+            return
+        self._start_rip()
+
+    def _download_drive_offsets(self) -> None:
+        if self._drive_offsets_fetch_started:
+            return
+        self._drive_offsets_fetch_started = True
+
+        def work():
+            from ready2rip.drive_offsets import (
+                DRIVE_OFFSETS_FETCH_TIMEOUT_SEC,
+                load_drive_offsets,
+            )
+
+            load_drive_offsets(download=True, timeout=DRIVE_OFFSETS_FETCH_TIMEOUT_SEC)
+            return True
+
+        def on_done(_ok) -> None:
+            self.store.invalidate()
+            # Re-read so listed offsets are written into drive profiles before
+            # first-launch Drive Setup is decided.
+            self.store.get()
+            prefs = getattr(self, 'prefs', None)
+            if prefs is not None:
+                prefs.update_calibration_row()
+            app = self.get_application()
+            ready = getattr(app, 'drive_offsets_ready', None)
+            if callable(ready):
+                ready()
+            self._drive_offsets_fetch_done = True
+            self.startup_gate.mark_offsets_finished()
+            if self.startup_gate.loading_offsets and not self.startup_gate.decided:
+                from ready2rip.drive_setup import needs_drive_setup
+
+                self.startup_gate.decide(needs_setup=needs_drive_setup(self.store))
+            self._continue_rip_after_drive_offsets()
+            resume = getattr(self, '_resume_pending_auto_lookup', None)
+            if callable(resume):
+                resume()
+
+        run_in_background(work, on_done, name='ready2rip-drive-offsets', owner=self)
+
+    def _sync_connected_drives(self, tray_states: dict[str, str] | None = None) -> str:
+        """Re-enumerate drives, auto-select, and persist the active device."""
+        from ready2rip.disc.enumerate import enumerate_optical_drives, pick_active_drive
+
+        drives = enumerate_optical_drives(allow_sgio=False)
+        settings = self.store.get()
+        chosen = pick_active_drive(
+            drives,
+            selected_device=settings.device or self._device,
+            tray_states=tray_states,
+        )
+        if chosen is None:
+            prefs = getattr(self, 'prefs', None)
+            if prefs is not None:
+                refresh = getattr(prefs, 'refresh_drive_picker', None)
+                if callable(refresh):
+                    refresh()
+            return settings.device or self._device or ''
+        switched = chosen.device != settings.device
+        if switched:
+            self.store.update(device=chosen.device)
+        self._device = chosen.device
+        prefs = getattr(self, 'prefs', None)
+        if prefs is not None:
+            refresh = getattr(prefs, 'refresh_drive_picker', None)
+            if callable(refresh):
+                refresh()
+            if switched:
+                update_calibration = getattr(prefs, 'update_calibration_row', None)
+                if callable(update_calibration):
+                    update_calibration()
+        if switched:
+            self.update_overread_row()
+        note_ready = getattr(self, '_note_drive_offset_ready', None)
+        if callable(note_ready):
+            note_ready()
+        return chosen.device
 
     def _clear_window_focus(self) -> bool:
         """Drop keyboard focus so Adw.EntryRow does not look like it is editing."""
@@ -442,22 +610,116 @@ class Ready2RipWindow(
         apply_icon(self.cover_placeholder, 'folder-music-symbolic', display=display)
 
     def _on_close_request(self, *_args) -> bool:
+        from ready2rip.drive_setup import cancel_active_calibration
+
+        # Window × and Ctrl+W (win.close) both arrive here.
+        if self._ripping and not self._close_after_rip_confirm:
+            self._present_stop_ripping_close_dialog()
+            return True
+
+        cancel_active_calibration(reap=True)
+        self._closed = True
+        self._cancel_window_sources()
         self._save_window_state()
         menu = getattr(self, '_cover_context_menu', None)
         if menu is not None and menu.get_parent() is not None:
             menu.unparent()
         if self._ripping and self._rip_engine is not None:
             self._rip_engine.cancel()
+            self._unlock_tray_after_rip()
+            self._join_rip_thread()
+        release = getattr(self, '_release_suspend_inhibit', None)
+        if callable(release):
+            release()
+        clear = getattr(self, '_clear_launcher_progress', None)
+        if callable(clear):
+            clear()
+        clear_status = getattr(self, '_clear_background_status', None)
+        if callable(clear_status):
+            clear_status()
         if self._banner_tick_id is not None:
             self.remove_tick_callback(self._banner_tick_id)
             self._banner_tick_id = None
         return False
 
+    def _cancel_window_sources(self) -> None:
+        """Drop timers and idles so closed widgets are not touched."""
+        for attr in (
+            '_poll_id',
+            '_auto_rip_id',
+            '_auto_eject_id',
+            '_cache_save_id',
+            '_progress_hide_id',
+            '_bottom_bar_hide_id',
+            '_banner_release_id',
+            '_banner_reset_id',
+            '_cover_settle_id',
+            '_cover_fit_id',
+            '_progress_idle_id',
+        ):
+            source_id = getattr(self, attr, None)
+            if source_id is None:
+                continue
+            try:
+                GLib.source_remove(source_id)
+            except Exception:
+                log.debug('Could not remove GLib source %s', attr, exc_info=True)
+            setattr(self, attr, None)
+
+    def _unlock_tray_after_rip(self) -> None:
+        device = getattr(self, '_device', '') or ''
+        if not device:
+            return
+        try:
+            from ready2rip.disc.drive_status import set_tray_lock
+
+            set_tray_lock(device, False)
+        except Exception:
+            log.debug('Could not unlock tray on %s', device, exc_info=True)
+
+    def _join_rip_thread(self, timeout: float = 2.0) -> None:
+        thread = getattr(self, '_rip_thread', None)
+        if thread is None or not thread.is_alive():
+            return
+        thread.join(timeout)
+
+    def _present_stop_ripping_close_dialog(self) -> None:
+        """Ask before closing the window while a rip is running."""
+        if self._stop_ripping_close_dialog is not None:
+            return
+        dialog = Adw.AlertDialog(
+            heading=_('Stop Ripping?'),
+            body=_('The current rip will be cancelled.'),
+        )
+        dialog.add_response('keep', _('Keep Ripping'))
+        dialog.add_response('stop', _('Stop & Quit'))
+        dialog.set_response_appearance('stop', Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response('keep')
+        dialog.set_close_response('keep')
+
+        def on_response(_dlg: Adw.AlertDialog, response: str) -> None:
+            self._stop_ripping_close_dialog = None
+            if response != 'stop':
+                return
+            self._close_after_rip_confirm = True
+            if self._rip_engine is not None:
+                self._rip_engine.cancel()
+            self._unlock_tray_after_rip()
+            release = getattr(self, '_release_suspend_inhibit', None)
+            if callable(release):
+                release()
+            self.close()
+
+        self._stop_ripping_close_dialog = dialog
+        dialog.connect('response', on_response)
+        dialog.present(self)
+
     def _setup_settings_dialog(self) -> None:
         """Preferences dialog: Ripping, Output and Metadata pages."""
-        pages: list[tuple[str, str, tuple[Adw.PreferencesGroup, ...]]] = [
+        pages: list[tuple[str, str, str, tuple[Adw.PreferencesGroup, ...]]] = [
             (
-                'Ripping',
+                'ripping',
+                _('Ripping'),
                 'media-optical-symbolic',
                 (
                     self.device_group,
@@ -467,17 +729,18 @@ class Ready2RipWindow(
                 ),
             ),
             (
-                'Output',
-                'document-properties-symbolic',
+                'output',
+                _('Output'),
+                'folder-symbolic',
                 (
                     self.destination_group,
                     self.format_group,
-                    self.folder_naming_group,
-                    self.filename_naming_group,
+                    self.naming_group,
                 ),
             ),
             (
-                'Metadata',
+                'metadata',
+                _('Metadata'),
                 'audio-x-generic-symbolic',
                 (
                     self.lookup_group,
@@ -488,20 +751,43 @@ class Ready2RipWindow(
             ),
         ]
 
-        # Adw.PreferencesDialog (libadwaita 1.5+): one page per tab with its own
-        # scrolling, a header view switcher that becomes a bottom bar when narrow,
-        # and search across every row title and subtitle.
         dialog = Adw.PreferencesDialog()
-        dialog.set_title('Preferences')
+        dialog.set_title(_('Preferences'))
         dialog.set_search_enabled(True)
-        dialog.set_content_height(700)
-        for title, icon, groups in pages:
+        for name, title, icon, groups in pages:
             page = Adw.PreferencesPage(title=title, icon_name=icon)
-            page.set_name(title.lower())
+            page.set_name(name)
             for group in groups:
                 page.add(group)
             dialog.add(page)
+        self._naming_page = self._build_naming_page()
         self._settings_dialog = dialog
+
+    def _build_naming_page(self) -> Adw.NavigationPage:
+        """Subpage that holds the Album Folder and Track Filename groups."""
+        page = Adw.PreferencesPage()
+        page.add(self.folder_naming_group)
+        page.add(self.filename_naming_group)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(Adw.HeaderBar())
+        toolbar.set_content(page)
+        page = Adw.NavigationPage(title=_('File & Folder Naming'), child=toolbar)
+        return page
+
+    def _on_naming_row_activated(self, *_args) -> None:
+        dialog = self._settings_dialog
+        page = self._naming_page
+        if dialog is None or page is None:
+            return
+        dialog.push_subpage(page)
+
+    def _sync_naming_row(self) -> None:
+        from ready2rip.paths import naming_preset_summary
+
+        settings = self.store.get()
+        self.naming_row.set_subtitle(
+            naming_preset_summary(settings.album_folder_template, settings.filename_template)
+        )
 
     def _on_preferences(self, *_args) -> None:
         if self._settings_dialog is None:
@@ -532,6 +818,7 @@ class Ready2RipWindow(
         self._cover_pointer_inside = False
         self._set_cover_actions_visible(False)
         self._setup_cover_menu()
+        self._setup_cover_drop()
         self._show_placeholder_cover()
         self._sync_cover_action_sensitivity()
 
@@ -570,11 +857,12 @@ class Ready2RipWindow(
         if not (hasattr(self, 'add_breakpoint') and hasattr(Adw, 'Breakpoint')):
             return
         for name, condition_text in (
+            ('two-pane', TWO_PANE_CONDITION),
             ('narrow', NARROW_CONDITION),
             ('compact', COMPACT_CONDITION),
             ('tight', TIGHT_CONDITION),
         ):
-            compact = name != 'narrow'
+            compact = name in {'compact', 'tight'}
             try:
                 condition = Adw.BreakpointCondition.parse(condition_text)
             except Exception:
@@ -582,9 +870,12 @@ class Ready2RipWindow(
                 return
             breakpoint = Adw.Breakpoint.new(condition)
             view = self._art_layout_view
-            if view is not None:
-                # Declarative: the breakpoint setter swaps the AdwMultiLayoutView layout.
+            if view is not None and name in {'narrow', 'compact', 'tight'}:
+                # Compact and tight are narrower than narrow, and only one
+                # breakpoint is active, so they also carry the stacked layout.
                 breakpoint.add_setter(view, 'layout-name', LAYOUT_NARROW)
+            elif view is not None:
+                breakpoint.add_setter(view, 'layout-name', LAYOUT_WIDE)
             if compact and self.header_bar.find_property('show-title') is not None:
                 # 360 px: the title would push the window controls off-screen.
                 breakpoint.add_setter(self.header_bar, 'show-title', False)
@@ -619,17 +910,26 @@ class Ready2RipWindow(
         ):
             box = Gtk.Box(orientation=orientation, spacing=18)
             box.set_valign(Gtk.Align.START)
+            side_by_side = orientation == Gtk.Orientation.HORIZONTAL
             for slot_id in ('art', 'album'):
                 slot = Adw.LayoutSlot.new(slot_id)
                 if slot_id == 'album':
                     slot.set_hexpand(True)
+                    slot.set_halign(Gtk.Align.FILL)
+                elif side_by_side:
+                    slot.set_hexpand(False)
+                    slot.set_halign(Gtk.Align.START)
+                    slot.set_valign(Gtk.Align.END)
+                else:
+                    slot.set_halign(Gtk.Align.CENTER)
+                    slot.set_valign(Gtk.Align.START)
                 box.append(slot)
             layout = Adw.Layout.new(box)
             layout.set_name(name)
             view.add_layout(layout)
         self.art_group.set_hexpand(False)
         self.art_group.set_halign(Gtk.Align.START)
-        self.art_group.set_valign(Gtk.Align.START)
+        self.art_group.set_valign(Gtk.Align.END)
         self.album_edit_group.set_hexpand(True)
         self.album_edit_group.set_halign(Gtk.Align.FILL)
         view.set_child('art', self.art_group)
@@ -655,6 +955,7 @@ class Ready2RipWindow(
         grid.set_column_spacing(18)
         art.set_hexpand(False)
         art.set_halign(Gtk.Align.CENTER if stacked else Gtk.Align.START)
+        art.set_valign(Gtk.Align.START if stacked else Gtk.Align.END)
         album.set_hexpand(True)
         album.set_halign(Gtk.Align.FILL)
         grid.set_row_spacing(18 if stacked else 0)
@@ -665,10 +966,13 @@ class Ready2RipWindow(
             grid.attach(album, 1, 0, 1, 1)
         self._on_art_album_geometry()
 
-    def _on_art_layout_changed(self, view, *_args) -> None:
-        self._art_stacked = view.get_layout_name() == LAYOUT_NARROW
-        # Centered above Album when stacked; flush with Album when side by side.
-        self.art_group.set_halign(Gtk.Align.CENTER if self._art_stacked else Gtk.Align.START)
+    def _on_art_layout_changed(self, _view, *_args) -> None:
+        if self._two_pane:
+            # Switching the hidden stacked layout can pull Artwork back into
+            # its slot. Put the two-pane children back where they belong.
+            self._sync_disc_layout()
+            return
+        self._apply_art_stacked(self._art_layout_is_narrow())
         self._sync_cover_frame_align()
         self._on_art_album_geometry()
 
@@ -681,23 +985,219 @@ class Ready2RipWindow(
             self._active_size_classes.discard(name)
         if self._art_layout_view is None:
             # libadwaita 1.4–1.5: no MultiLayoutView, re-attach grid cells.
-            self._attach_art_album_grid(stacked=bool(self._active_size_classes))
+            self._attach_art_album_grid(stacked=bool(self._active_size_classes - {'two-pane'}))
         compact = bool({'compact', 'tight'} & self._active_size_classes)
         tight = 'tight' in self._active_size_classes
         if compact != self._track_compact or tight != self._track_tight:
             self._track_compact = compact
             self._track_tight = tight
             self._apply_track_layout()
+        self._sync_disc_layout()
+
+    def _breakpoint_px(self, condition: str) -> int:
+        """Breakpoint condition in pixels, following the text scale factor."""
+        sp = int(condition.split()[1][:-2])
+        scale = 1.0
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            try:
+                dpi = int(settings.get_property('gtk-xft-dpi'))
+            except (TypeError, ValueError):
+                dpi = 0
+            if dpi > 0:
+                scale = dpi / (1024 * 96)
+        return max(1, round(sp * scale))
+
+    def _window_width_px(self) -> int:
+        width = self.get_width()
+        if width <= 0:
+            width = self.get_default_size()[0]
+        return width
+
+    def _wants_two_pane(self) -> bool:
+        """Two-pane once the sidebar and Tracks pane fit, and only while a disc is showing."""
+        if self.stack.get_visible_child_name() != 'disc':
+            return False
+        if self._active_size_classes - {'two-pane'}:
+            return False
+        if 'two-pane' in self._active_size_classes:
+            return True
+        return self._window_width_px() >= self._breakpoint_px(TWO_PANE_CONDITION)
+
+    def _header_holds(self, header: Adw.HeaderBar, widget: Gtk.Widget) -> bool:
+        current = widget.get_parent()
+        while current is not None:
+            if current is header:
+                return True
+            current = current.get_parent()
+        return False
+
+    def _move_header_child(self, widget: Gtk.Widget, header: Adw.HeaderBar, *, end: bool) -> None:
+        if self._header_holds(header, widget):
+            return
+        parent = widget.get_parent()
+        if isinstance(parent, Adw.HeaderBar):
+            parent.remove(widget)
+        elif parent is not None:
+            widget.unparent()
+        if end:
+            header.pack_end(widget)
+        else:
+            header.pack_start(widget)
+
+    def _move_rip_revealer(self, toolbar: Adw.ToolbarView) -> None:
+        parent = self.rip_revealer.get_parent()
+        if parent is toolbar:
+            return
+        if isinstance(parent, Adw.ToolbarView):
+            parent.remove(self.rip_revealer)
+        elif parent is not None:
+            self.rip_revealer.unparent()
+        toolbar.add_bottom_bar(self.rip_revealer)
+
+    def _set_rip_bottom_bars(self, reveal: bool) -> None:
+        """Show the rip banner on whichever toolbar currently owns it."""
+        split = bool(getattr(self, '_split_chrome', False))
+        self.toolbar_view.set_reveal_bottom_bars(bool(reveal) and not split)
+        self.content_toolbar.set_reveal_bottom_bars(bool(reveal) and split)
+
+    def _sync_window_chrome(self, split: bool) -> None:
+        """Split the header across the sidebar only in wide two-pane disc view."""
+        if split:
+            self._move_header_child(self.rip_button, self.sidebar_header, end=False)
+            # pack_end adds toward the start, so Eject is packed first and sits
+            # beside the divider, with Search immediately to its left.
+            self._move_header_child(self.eject_button, self.sidebar_header, end=True)
+            self._move_header_child(self.find_release_button, self.sidebar_header, end=True)
+            if self.content_header.get_title_widget() is not self.window_title:
+                self.header_bar.set_title_widget(None)
+                self.content_header.set_title_widget(self.window_title)
+            self._move_header_child(self.menu_button, self.content_header, end=True)
+            self._move_rip_revealer(self.content_toolbar)
+            self.chrome_stack.set_visible_child_name('split')
+        else:
+            for widget in (self.rip_button, self.eject_button, self.find_release_button):
+                self._move_header_child(widget, self.header_bar, end=False)
+            if self.header_bar.get_title_widget() is not self.window_title:
+                self.content_header.set_title_widget(None)
+                self.header_bar.set_title_widget(self.window_title)
+            self._move_header_child(self.menu_button, self.header_bar, end=True)
+            self._move_rip_revealer(self.toolbar_view)
+            self.chrome_stack.set_visible_child_name('unified')
+        revealed = self.rip_revealer.get_reveal_child()
+        self._split_chrome = split
+        self._set_rip_bottom_bars(revealed)
+
+    def _art_layout_is_narrow(self) -> bool:
+        """True when Artwork should stack above Album.
+
+        A size-class change can land after the window has already jumped to
+        the new width. The pixel threshold covers that gap so a direct shrink
+        does not keep the side-by-side cover rule.
+        """
+        if self._active_size_classes - {'two-pane'}:
+            return True
+        width = self._window_width_px()
+        return width > 0 and width <= self._breakpoint_px(NARROW_CONDITION)
+
+    def _apply_art_stacked(self, stacked: bool) -> None:
+        """Keep the Artwork layout and the cover rule on the same side of narrow."""
+        self._art_stacked = stacked
+        self.art_group.set_halign(Gtk.Align.CENTER if stacked else Gtk.Align.START)
+        self.art_group.set_valign(Gtk.Align.START if stacked else Gtk.Align.END)
+        view = getattr(self, '_art_layout_view', None)
+        if view is None or self._two_pane:
+            return
+        want = LAYOUT_NARROW if stacked else LAYOUT_WIDE
+        if view.get_layout_name() != want:
+            view.set_layout_name(want)
+
+    def _sync_disc_layout(self) -> None:
+        """Two-pane above the stacked breakpoint; otherwise the single-scroll page."""
+        two_pane = self._wants_two_pane()
+        self._sync_window_chrome(two_pane)
+        target = LAYOUT_TWO_PANE if two_pane else LAYOUT_STACKED
+        if target == self._disc_layout and (
+            (
+                two_pane
+                and self.art_group.get_parent() is self.left_pane_box
+                and self.release_details_group.get_parent() is self.left_pane_box
+            )
+            or (
+                not two_pane
+                and self.track_edit_group.get_parent() is self.content_box
+                and self.release_details_group.get_parent() is self.content_box
+            )
+        ):
+            self._two_pane = two_pane
+            if not two_pane:
+                self._apply_art_stacked(self._art_layout_is_narrow())
+            return
+        view = getattr(self, '_art_layout_view', None)
+        for widget in (
+            self.art_group,
+            self.album_edit_group,
+            self.track_edit_group,
+            self.release_details_group,
+        ):
+            if widget.get_parent() is not None:
+                widget.unparent()
+        if two_pane:
+            self.left_pane_box.append(self.art_group)
+            self.left_pane_box.append(self.album_edit_group)
+            self.left_pane_box.append(self.release_details_group)
+            self.right_pane_box.append(self.track_edit_group)
+            self.release_details_group.set_hexpand(True)
+            self.release_details_group.set_halign(Gtk.Align.FILL)
+            self.left_pane_scroll.set_size_request(TWO_PANE_COLUMN_WIDTH, -1)
+            self.art_group.set_hexpand(True)
+            self.art_group.set_halign(Gtk.Align.FILL)
+            self.art_group.set_vexpand(False)
+            self.art_group.set_valign(Gtk.Align.START)
+            self.album_edit_group.set_hexpand(True)
+            self.album_edit_group.set_halign(Gtk.Align.FILL)
+            self.disc_layout_stack.set_visible_child_name(LAYOUT_STACKED)
+            self._art_stacked = True
+        else:
+            if view is not None:
+                # The view keeps the slot after unparent(); swap in a temporary
+                # child so the same widgets can be attached again.
+                if self.art_group.get_parent() is None:
+                    view.set_child('art', Gtk.Box())
+                if self.album_edit_group.get_parent() is None:
+                    view.set_child('album', Gtk.Box())
+                view.set_child('art', self.art_group)
+                view.set_child('album', self.album_edit_group)
+            else:
+                self._attach_art_album_grid(stacked=self._art_layout_is_narrow())
+            self.content_box.append(self.track_edit_group)
+            self.content_box.append(self.release_details_group)
+            # Hidden two-pane chrome must not widen the stacked page.
+            self.left_pane_scroll.set_size_request(-1, -1)
+            self.disc_layout_stack.set_visible_child_name(LAYOUT_STACKED)
+            self.art_group.set_hexpand(False)
+            self.art_group.set_vexpand(False)
+            self._two_pane = False
+            self._apply_art_stacked(self._art_layout_is_narrow())
+            self.album_edit_group.set_hexpand(True)
+            self.album_edit_group.set_halign(Gtk.Align.FILL)
+            if self.art_group.get_margin_top() != 0:
+                self.art_group.set_margin_top(0)
+        self._two_pane = two_pane
+        self._disc_layout = target
+        self._cover_edge_cache_key = None
 
     def _apply_track_layout(self) -> None:
         """Track columns follow width and content (see ui/adaptive.py)."""
         from ready2rip.ui.album_edit import apply_track_column_layout
 
         apply_track_column_layout(self)
+        self._sync_tracks_header()
 
     def _on_stack_visible_child(self, *_args) -> None:
-        if self.stack.get_visible_child_name() == 'disc':
-            self._on_art_album_geometry()
+        # Leaving the disc page restores the unified header, even when the
+        # window is still wide enough for the split sidebar.
+        self._on_art_album_geometry()
 
     def _on_art_album_geometry(self, *_args) -> None:
         """Coalesce re-fits; run after GTK has allocated the new size.
@@ -706,6 +1206,13 @@ class Ready2RipWindow(
         it only schedules work: a quick layout fit every 32 ms, and one crisp
         cover render once the size has been still for ``_COVER_SETTLE_MS``.
         """
+        if getattr(self, '_layout_syncing', False):
+            return
+        self._layout_syncing = True
+        try:
+            self._sync_disc_layout()
+        finally:
+            self._layout_syncing = False
         if self._cover_settle_id is not None:
             GLib.source_remove(self._cover_settle_id)
         self._cover_settle_id = GLib.timeout_add(self._COVER_SETTLE_MS, self._run_settled_cover_fit)
@@ -726,46 +1233,74 @@ class Ready2RipWindow(
         return GLib.SOURCE_REMOVE
 
     def _cover_edge_for_window(self) -> int:
-        """Square cover edge (public GTK API only).
+        """Square cover edge for the current layout.
 
-        Wide: the cover matches the Album list, whose natural height (stock
-        Adwaita rows) is the floor; extra width room may grow the cover and the
-        rows share it evenly. Height is ignored so bottom-edge resize does not
-        shift Artwork / Album. Stacked: from content width only.
+        Two-pane: fit the fixed sidebar width. Mid: match the Album list
+        height. Narrow: keep the mid edge unless the content width is smaller.
         """
-        content_w = self.content_box.get_width()
-        if content_w <= 0:
-            default_w, _h = self.get_default_size()
-            content_w = max(0, min(self.get_width() or default_w, 920) - 24)
-        stacked = self._art_stacked
+        two_pane = bool(getattr(self, '_two_pane', False))
+        if two_pane:
+            content_w = TWO_PANE_COLUMN_WIDTH
+        else:
+            content_w = self.content_box.get_width()
+            if content_w <= 0:
+                default_w, _h = self.get_default_size()
+                content_w = max(0, (self.get_width() or default_w) - 24)
+        stacked = False if two_pane else self._art_layout_is_narrow()
         rows = self._visible_album_rows()
         row_sig = tuple(
             (id(row), row.get_visible()) for row in getattr(self, '_album_field_rows', [])
         )
-        cache_key = (content_w, stacked, row_sig)
+        list_h = self._album_card_height(rows)
+        cache_key = (content_w, stacked, two_pane, row_sig, list_h, self._mid_cover_edge)
         if cache_key == self._cover_edge_cache_key and self._cover_edge_cached is not None:
             return self._cover_edge_cached
 
+        # Album rows stay at the stock Adwaita height in every layout.
         for row in rows:
             row.set_size_request(-1, -1)
-        if stacked or not rows:
-            edge = cover_edge(content_w, 0, stacked=stacked)
+        if two_pane:
+            edge = two_pane_cover_edge(content_w)
+            self._mid_cover_edge = edge
+        elif stacked or not rows:
+            edge = preserved_narrow_cover_edge(self._mid_cover_edge, content_w)
         else:
-            bases = [max(0, row.measure(Gtk.Orientation.VERTICAL, -1)[1]) for row in rows]
-            listbox = rows[0].get_parent()
-            list_h = listbox.measure(Gtk.Orientation.VERTICAL, -1)[1] if listbox else sum(bases)
             edge = matched_cover_edge(list_h, content_w, 0)
-            for row, height in zip(
-                rows, distribute_extra_height(bases, edge - list_h), strict=True
-            ):
-                if height != row.measure(Gtk.Orientation.VERTICAL, -1)[1]:
-                    row.set_size_request(-1, height)
+            self._mid_cover_edge = edge
         self._cover_edge_cache_key = cache_key
         self._cover_edge_cached = edge
         return edge
 
     def _visible_album_rows(self) -> list[Gtk.Widget]:
         return [row for row in getattr(self, '_album_field_rows', []) if row.get_visible()]
+
+    def _album_list(self, rows: list[Gtk.Widget]) -> Gtk.Widget | None:
+        """Boxed list inside ``album_edit_group``, or None."""
+        if not rows:
+            return None
+        listbox = rows[0].get_parent()
+        if listbox is None or not self._widget_is_inside(listbox, self.album_edit_group):
+            return None
+        return listbox
+
+    def _album_card_height(self, rows: list[Gtk.Widget]) -> int:
+        """Natural height of the Album boxed list.
+
+        Additional Tags is not part of this measurement, so expanding it
+        cannot change the cover size.
+        """
+        listbox = self._album_list(rows)
+        if listbox is None:
+            return 0
+        return max(0, int(listbox.measure(Gtk.Orientation.VERTICAL, -1)[1]))
+
+    def _widget_is_inside(self, widget: Gtk.Widget, ancestor: Gtk.Widget) -> bool:
+        current = widget
+        while current is not None:
+            if current is ancestor:
+                return True
+            current = current.get_parent()
+        return False
 
     def _fit_cover_to_column(self, *, force: bool = False, crisp: bool = True) -> None:
         """Apply the cover size (wide: matched to the Album list height).
@@ -829,21 +1364,13 @@ class Ready2RipWindow(
         return fitted_cover_size(art.width, art.height, edge)
 
     def _sync_cover_frame_align(self) -> None:
-        """Top-align always; center tall covers in the column.
-
-        The Artwork and Album headings already share a top edge, so the
-        frame hangs from that edge rather than floating. Tall covers are
-        narrower than the slot and are centered horizontally so they do
-        not hug the leading edge; the Artwork heading stays start-aligned
-        and the column stays *edge* wide. Wide and square covers fill the
-        width. When the groups are stacked, the frame is centered like
-        the Artwork column itself.
-        """
+        """Top-align the frame; center it when it is narrower than its slot."""
         stacked = bool(getattr(self, '_art_stacked', False))
+        two_pane = bool(getattr(self, '_two_pane', False))
         edge = int(getattr(self, '_cover_display_size', self._COVER_SIZE) or self._COVER_SIZE)
         requested = self.cover_frame.get_size_request()
         width = requested[0] if requested[0] > 0 else self._cover_frame_size(edge)[0]
-        name = cover_frame_halign(stacked=stacked, frame_width=width, edge=edge)
+        name = cover_frame_halign(stacked=stacked, frame_width=width, edge=edge, two_pane=two_pane)
         self.cover_frame.set_halign(Gtk.Align.CENTER if name == 'center' else Gtk.Align.START)
         self.cover_frame.set_valign(Gtk.Align.START)
 
@@ -870,8 +1397,16 @@ class Ready2RipWindow(
         # Column stays the slot width so the Album list does not jump when the
         # frame is narrower than the square (tall covers). The row hugs the
         # frame, so a shorter (wide) cover does not leave an empty card.
-        self.art_cover_row.set_size_request(size, -1)
-        self.art_group.set_size_request(size, -1)
+        if getattr(self, '_two_pane', False):
+            # The square follows the Album card width and stays inside the column.
+            self.art_cover_row.set_size_request(-1, -1)
+            self.art_group.set_size_request(-1, -1)
+            self.art_group.set_vexpand(False)
+            self.art_group.set_valign(Gtk.Align.START)
+            self.art_group.set_halign(Gtk.Align.FILL)
+        else:
+            self.art_cover_row.set_size_request(size, -1)
+            self.art_group.set_size_request(size, -1)
         self._sync_cover_frame_align()
         icon_px = max(32, min(self._COVER_PLACEHOLDER_ICON_SIZE, min(width, height) // 4))
         self.cover_placeholder.set_pixel_size(icon_px)
@@ -930,8 +1465,69 @@ class Ready2RipWindow(
         # Shift+F10 / Menu key open the same menu when the button has focus.
         self.cover_menu_button.update_property(
             [Gtk.AccessibleProperty.DESCRIPTION],
-            ['Search online, choose a file, or remove the cover'],
+            [_('Search online, choose a file, or remove the cover')],
         )
+
+    def _setup_cover_drop(self) -> None:
+        """Accept a local PNG, JPEG, or WebP dropped on the cover."""
+        drop = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
+        drop.connect('enter', self._on_cover_drag_enter)
+        drop.connect('leave', self._on_cover_drag_leave)
+        drop.connect('drop', self._on_cover_drop)
+        self.cover_frame.add_controller(drop)
+        if hasattr(Gdk, 'FileList'):
+            files = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+            files.connect('enter', self._on_cover_drag_enter)
+            files.connect('leave', self._on_cover_drag_leave)
+            files.connect('drop', self._on_cover_drop)
+            self.cover_frame.add_controller(files)
+
+    def _on_cover_drag_enter(self, _target, _x, _y):
+        if self._ripping or self._disc is None:
+            return 0
+        self.cover_frame.add_css_class('ready2rip-cover-drop')
+        return Gdk.DragAction.COPY
+
+    def _on_cover_drag_leave(self, *_args) -> None:
+        self.cover_frame.remove_css_class('ready2rip-cover-drop')
+
+    def _on_cover_drop(self, _target, value, _x, _y) -> bool:
+        self.cover_frame.remove_css_class('ready2rip-cover-drop')
+        if self._ripping or self._disc is None:
+            return False
+        path = _dropped_artwork_path(value)
+        if path is None:
+            return False
+        return self._apply_local_artwork_path(path)
+
+    def _setup_window_shortcuts(self) -> None:
+        """F10 opens the Main Menu; Ctrl+A selects tracks outside text fields."""
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect('key-pressed', self._on_window_key_pressed)
+        self.add_controller(keys)
+
+    def _on_window_key_pressed(self, _controller, keyval, _keycode, state) -> bool:
+        mods = state & Gtk.accelerator_get_default_mod_mask()
+        if keyval == Gdk.KEY_F10 and mods == 0:
+            if self.menu_button.get_active():
+                self.menu_button.popdown()
+            else:
+                self.menu_button.popup()
+            return True
+        if keyval not in (Gdk.KEY_a, Gdk.KEY_A):
+            return False
+        shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
+        ctrl = bool(mods & Gdk.ModifierType.CONTROL_MASK)
+        extra = mods & ~(Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK)
+        if not ctrl or extra:
+            return False
+        if _focus_is_text(self.get_focus()):
+            return False
+        if self.stack.get_visible_child_name() != 'disc' or not self._track_checks:
+            return False
+        self._set_all_tracks(not shift)
+        return True
 
     def _on_cover_context_pressed(self, gesture, *args) -> None:
         x, y = (args[-2], args[-1]) if len(args) >= 2 else (0.0, 0.0)
@@ -1012,7 +1608,7 @@ class Ready2RipWindow(
             return
 
         self.cover_size_label.set_text(f'{art.width}×{art.height}')
-        self.cover_size_label.set_tooltip_text('Original cover size')
+        self.cover_size_label.set_tooltip_text(_('Original cover size'))
         self.cover_size_label.set_visible(True)
 
         settings = self.store.get()
@@ -1023,9 +1619,12 @@ class Ready2RipWindow(
 
         if settings.embed_artwork and self._artwork_embed is not None:
             emb = self._artwork_embed
-            self.cover_embed_lossy_label.set_text(f'Portable {emb.width}×{emb.height}')
+            # Translators: {width} and {height} are pixel sizes.
+            self.cover_embed_lossy_label.set_text(
+                _('Portable {width}×{height}').format(width=emb.width, height=emb.height)
+            )
             self.cover_embed_lossy_label.set_tooltip_text(
-                'Cover size embedded in the Portable Copy'
+                _('Cover size embedded in the Portable Copy')
             )
             self.cover_embed_lossy_label.set_visible(True)
         else:
@@ -1034,9 +1633,12 @@ class Ready2RipWindow(
 
         if settings.embed_artwork_lossless and self._artwork_embed_lossless is not None:
             emb_l = self._artwork_embed_lossless
-            self.cover_embed_lossless_label.set_text(f'Archive {emb_l.width}×{emb_l.height}')
+            # Translators: {width} and {height} are pixel sizes.
+            self.cover_embed_lossless_label.set_text(
+                _('Archive {width}×{height}').format(width=emb_l.width, height=emb_l.height)
+            )
             self.cover_embed_lossless_label.set_tooltip_text(
-                'Cover size embedded in the Archive Format'
+                _('Cover size embedded in the Archive Format')
             )
             self.cover_embed_lossless_label.set_visible(True)
         else:
@@ -1097,7 +1699,10 @@ class Ready2RipWindow(
                 log.warning('Overread probe failed on %s', device, exc_info=True)
 
         run_in_background(
-            work, lambda _result: self._update_overread_row(), name='ready2rip-overread'
+            work,
+            lambda _result: self._update_overread_row(),
+            name='ready2rip-overread',
+            owner=self,
         )
 
     def sync_options_from_store(self) -> None:
@@ -1122,7 +1727,7 @@ class Ready2RipWindow(
         """Human label for where the cover image came from."""
         raw = (source or '').strip()
         if not raw:
-            return 'Album art from unknown source'
+            return _('Album art from unknown source')
         # Resize variants: "itunes/embed-600" → itunes
         base = raw.split('/', 1)[0].strip().lower()
         names = {
@@ -1131,57 +1736,59 @@ class Ready2RipWindow(
             'deezer': 'Deezer',
             'coverartarchive': 'Cover Art Archive',
             'caa': 'Cover Art Archive',
-            'local': 'user',
-            'file': 'user',
-            'user': 'user',
+            'local': _('user'),
+            'file': _('user'),
+            'user': _('user'),
             'direct': 'URL',
             'url': 'URL',
-            'cache': 'cache',
-            'cached': 'cache',
+            'cache': _('cache'),
+            'cached': _('cache'),
             'musicbrainz': 'Cover Art Archive',
         }
         pretty = names.get(base)
         if pretty is None:
-            pretty = base.replace('_', ' ').replace('-', ' ').strip() or 'unknown source'
-        return f'Album art from {pretty}'
+            pretty = base.replace('_', ' ').replace('-', ' ').strip() or _('unknown source')
+        # Translators: {source} is where the cover image came from.
+        return _('Album art from {source}').format(source=pretty)
 
     @staticmethod
     def _format_metadata_origin(source: str | None) -> str:
         """Toast label for where album metadata came from."""
         raw = (source or '').strip().lower()
         if not raw or raw == 'manual':
-            return 'No metadata'
+            return _('No metadata')
         base = raw.split('+', 1)[0].strip()
         names = {
             'musicbrainz': 'MusicBrainz',
             'cd-text': 'CD-TEXT',
             'cdtext': 'CD-TEXT',
-            'cache': 'cache',
+            'cache': _('cache'),
         }
         pretty = names.get(base)
         if pretty is None:
-            pretty = base.replace('_', ' ').replace('-', ' ').strip().title() or 'unknown'
+            pretty = base.replace('_', ' ').replace('-', ' ').strip().title() or _('unknown')
         if '+manual' in raw or raw.endswith('+manual'):
-            return f'Metadata from {pretty} (edited)'
-        return f'Metadata from {pretty}'
+            # Translators: {source} is MusicBrainz, CD-TEXT, or a similar source name.
+            return _('Metadata from {source} (edited)').format(source=pretty)
+        # Translators: {source} is MusicBrainz, CD-TEXT, or a similar source name.
+        return _('Metadata from {source}').format(source=pretty)
 
     def _update_album_header(self, info: DiscInfo | None, album: AlbumMetadata | None) -> None:
-        """Refresh window subtitle and cover placeholder."""
-        self.window_title.set_title(config.APPLICATION_NAME)
-        if album is not None and (album.title or album.artist):
-            artist = (album.artist or '').strip()
-            title = (album.title or '').strip()
-            if artist and title:
-                self.window_title.set_subtitle(f'{artist} · {title}')
-            else:
-                self.window_title.set_subtitle(title or artist)
+        """Show the album title and artist in the header while a disc is loaded."""
+        title = (album.title or '').strip() if album is not None else ''
+        artist = (album.artist or '').strip() if album is not None else ''
+        if info is not None and title:
+            self.window_title.set_title(title)
+            self.window_title.set_subtitle(artist)
         elif info is not None:
-            n = info.track_count
-            self.window_title.set_subtitle(f'{n} track' if n == 1 else f'{n} tracks')
+            self.window_title.set_title(config.APPLICATION_NAME)
+            self.window_title.set_subtitle(artist)
         else:
+            self.window_title.set_title(config.APPLICATION_NAME)
             self.window_title.set_subtitle('')
         if self._artwork is None:
             self._show_placeholder_cover()
+        self.set_title(self.window_title.get_title() or config.APPLICATION_NAME)
 
     def _build_album_edit_rows(self) -> None:
         from ready2rip.ui.album_edit import build_album_edit_rows
@@ -1363,7 +1970,7 @@ class Ready2RipWindow(
         editing = self._tracks_editing
         button = self._track_edit_button
         if button is not None:
-            button.set_label('Done' if editing else 'Edit')
+            button.set_label(_('Done') if editing else _('Edit'))
             # HIG: the confirming action of a mode is the suggested one.
             if editing:
                 button.remove_css_class('flat')
@@ -1396,7 +2003,7 @@ class Ready2RipWindow(
 
         if editing and self._track_title_entries:
             first = min(self._track_title_entries)
-            self._track_title_entries[first].grab_focus()
+            self._focus_track_entry(self._track_title_entries[first])
 
     def _sync_people_entry_label(
         self,
@@ -1423,7 +2030,8 @@ class Ready2RipWindow(
         for num, title_entry in self._track_title_entries.items():
             title = title_entry.get_text().strip()
             tlab = self._track_title_labels[num]
-            tlab.set_label(title or f'Track {num:02d}')
+            # Translators: {n} is the two-digit track number.
+            tlab.set_label(title or _('Track {n}').format(n=f'{num:02d}'))
             tlab.remove_css_class('dimmed')
             if not title:
                 tlab.add_css_class('dimmed')
@@ -1466,6 +2074,89 @@ class Ready2RipWindow(
                 lab.remove_css_class('dimmed')
                 if not text:
                     lab.add_css_class('dimmed')
+        self._sync_unchecked_track_dimming()
+
+    def _sync_tracks_header(self) -> None:
+        """Title the Tracks group; omit runtime when the window is narrow."""
+        from ready2rip.ui.adaptive import tracks_header_title
+
+        group = getattr(self, 'track_edit_group', None)
+        if group is None:
+            return
+        disc = getattr(self, '_disc', None)
+        if disc is None or not disc.tracks:
+            group.set_title(_('Tracks'))
+            return
+        group.set_title(
+            tracks_header_title(
+                disc.track_count,
+                disc.runtime_label,
+                show_runtime=not self._art_layout_is_narrow(),
+            )
+        )
+
+    def _sync_unchecked_track_dimming(self) -> None:
+        """Dim unchecked row text; leave each checkbox at full contrast."""
+        for number, row in self._track_data_rows.items():
+            check = self._track_checks.get(number)
+            dim = check is not None and not check.get_active()
+            self._set_track_row_text_dimmed(row, dim)
+            if not dim:
+                self._restore_track_row_text_contrast(number)
+
+    def _set_track_row_text_dimmed(self, row: Gtk.Widget, dim: bool) -> None:
+        def walk(widget: Gtk.Widget) -> None:
+            if isinstance(widget, Gtk.CheckButton):
+                return
+            if isinstance(widget, (Gtk.Label, Gtk.Entry)):
+                if dim:
+                    widget.add_css_class('dimmed')
+                else:
+                    widget.remove_css_class('dimmed')
+            child = widget.get_first_child()
+            while child is not None:
+                walk(child)
+                child = child.get_next_sibling()
+
+        walk(row)
+
+    def _restore_track_row_text_contrast(self, number: int) -> None:
+        """Put back the standing dim labels after a track is checked again."""
+        row = self._track_data_rows.get(number)
+        if row is None:
+            return
+
+        def walk(widget: Gtk.Widget) -> None:
+            if isinstance(widget, Gtk.Label):
+                classes = set(widget.get_css_classes())
+                if classes & {'ready2rip-track-num', 'ready2rip-track-dur', 'caption'}:
+                    widget.add_css_class('dimmed')
+            child = widget.get_first_child()
+            while child is not None:
+                walk(child)
+                child = child.get_next_sibling()
+
+        walk(row)
+        title = self._track_title_labels.get(number)
+        title_entry = self._track_title_entries.get(number)
+        if title is not None and title_entry is not None and not title_entry.get_text().strip():
+            title.add_css_class('dimmed')
+        artist = self._track_artist_labels.get(number)
+        artist_entry = self._track_artist_entries.get(number)
+        if artist is not None and artist_entry is not None and not artist_entry.get_text().strip():
+            artist.add_css_class('dimmed')
+        composer = self._track_composer_labels.get(number)
+        composer_entry = self._track_composer_entries.get(number)
+        if (
+            composer is not None
+            and composer_entry is not None
+            and not composer_entry.get_text().strip()
+        ):
+            composer.add_css_class('dimmed')
+        for key, label in (self._track_credit_labels.get(number) or {}).items():
+            entry = (self._track_credit_entries.get(number) or {}).get(key)
+            if entry is not None and not entry.get_text().strip():
+                label.add_css_class('dimmed')
 
     def _on_track_field_changed(self, track_number: int) -> None:
         if self._suppress_meta_write or self._disc is None:
@@ -1541,6 +2232,7 @@ class Ready2RipWindow(
 
     def _on_track_check_toggled(self, *_args) -> None:
         self._sync_rip_button()
+        self._sync_unchecked_track_dimming()
         if self._syncing_select_all or self._track_select_all is None:
             return
         checks = list(self._track_checks.values())
@@ -1560,6 +2252,24 @@ class Ready2RipWindow(
         finally:
             self._syncing_select_all = False
 
+    @staticmethod
+    def _focus_track_entry(entry: Gtk.Entry) -> None:
+        """Focus a track field and show the start of its text.
+
+        Gtk.Entry selects all on focus, which leaves the cursor at the end, so a
+        long title scrolls until its beginning is cut off. Put the cursor at the
+        left edge of the selection so the title reads from the left while the
+        select-all (type to replace) is kept.
+        """
+        entry.grab_focus()
+        text = entry.get_first_child()
+        bounds = entry.get_selection_bounds()
+        if bounds and isinstance(text, Gtk.Text):
+            start, end = min(bounds), max(bounds)
+            text.select_region(end, start)
+        else:
+            entry.set_position(0)
+
     def _on_track_entry_enter(self, number: int, entry: Gtk.Entry) -> None:
         """Enter in a track field: same field on the next track; last one = Done."""
         for entries in (
@@ -1570,7 +2280,7 @@ class Ready2RipWindow(
             if entries.get(number) is entry:
                 later = sorted(n for n in entries if n > number)
                 if later:
-                    entries[later[0]].grab_focus()
+                    self._focus_track_entry(entries[later[0]])
                 else:
                     self._on_tracks_edit_toggled()
                 return
@@ -1607,9 +2317,13 @@ class Ready2RipWindow(
         self._after_track_artists_changed()
         n = len(filled)
         toast = make_toast(
-            f'Applied album artist to {n} track{"s" if n != 1 else ""}',
+            ngettext(
+                'Applied album artist to {n} track',
+                'Applied album artist to {n} tracks',
+                n,
+            ).format(n=n),
             timeout=5,
-            button='Undo',
+            button=_('Undo'),
             on_button=lambda: self._undo_fill_track_artists(filled),
             high_priority=True,
         )
@@ -1630,7 +2344,7 @@ class Ready2RipWindow(
         self._sync_track_labels_from_entries()
         self._schedule_cache_save()
         self._after_track_artists_changed()
-        self._toast('Track artists restored')
+        self._toast(_('Track artists restored'))
 
     def _after_track_artists_changed(self) -> None:
         """Track artists feed the detected Compilation flag."""
@@ -1660,6 +2374,7 @@ class Ready2RipWindow(
             apply_icon(icon, mark.icon_name, display=display)
             icon.set_tooltip_text(mark.tooltip)
             icon.set_visible(True)
+        self._apply_track_layout()
 
     # —— Metadata lookup ——
 
@@ -1714,26 +2429,27 @@ class Ready2RipWindow(
         album = self._album
         settings = self.store.get()
         if album is None:
-            self._toast('Insert a disc or look up metadata first')
+            self._toast(_('Insert a disc or look up metadata first'))
             return
         if not settings.fetch_artwork or not self._artwork_source_options().any_enabled:
-            self._toast('Enable Download artwork and at least one source.')
+            self._toast(_('Enable Download artwork and at least one source.'))
             return
         self._start_artwork_fetch(album)
-        self._toast('Searching for artwork…')
+        self._toast(_('Searching for artwork…'))
 
     def _on_choose_art_clicked(self, *_args) -> None:
         self._choose_local_artwork()
 
     def _on_clear_art_clicked(self, *_args) -> None:
         if self._artwork is None:
-            self._toast('No artwork to remove')
+            self._toast(_('No artwork to remove'))
             return
+        snap = self._artwork_snapshot()
         self._clear_artwork()
         if self._album is not None:
             self._album.cover_url = ''
         self._schedule_cache_save()
-        self._toast('Artwork removed')
+        self._toast_artwork_undo(_('Artwork removed'), snap)
 
     def _toast(self, title: str, timeout: int = 3) -> None:
         """Show a transient bottom toast (Adwaita / GNOME HIG).

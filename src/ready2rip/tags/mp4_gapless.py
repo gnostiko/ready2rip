@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""iTunes-style gapless tag (``iTunSMPB``) for AAC in MP4/M4A.
+"""Gapless tag (``iTunSMPB``) for AAC in MP4/M4A.
 
 ffmpeg's native AAC encoder signals priming (encoder delay) and end padding
-with the ISO edit list (``elst``) plus per-sample discard side data. Apple
-players, ExoPlayer and others also read the legacy iTunes freeform item
-``----:com.apple.iTunes:iTunSMPB``. This module derives that tag from the
-encoded file itself:
+with the ISO edit list (``elst``) plus per-sample discard side data. The
+freeform item ``----:com.apple.iTunes:iTunSMPB`` records the same values.
+This module derives that tag from the encoded file itself:
 
 * priming = edit-list ``media_time`` (1024 for ffmpeg's native AAC; whatever
   the file says for other encoders),
@@ -57,7 +56,7 @@ class Mp4GaplessInfo:
         return self.codec == 'mp4a'
 
     def itunsmpb(self) -> str:
-        """Standard 12-field iTunSMPB text (leading space, Apple/qaac layout)."""
+        """Standard 12-field iTunSMPB text (leading space)."""
         return (
             f' 00000000 {self.priming:08X} {self.padding:08X} {self.valid:016X}' + ' 00000000' * 8
         )

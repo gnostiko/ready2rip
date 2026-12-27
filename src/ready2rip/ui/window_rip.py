@@ -4,8 +4,19 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+from ready2rip.disc.overread import is_overread_progress_message
+from ready2rip.i18n import C_, N_, _, ngettext
+from ready2rip.rip.finish import (
+    album_notify_title,
+    classify_rip_outcome,
+    issue_track_numbers,
+    notification_copy,
+    ripped_track_count,
+    should_show_post_rip_summary,
+)
+from ready2rip.startup_gate import RipKind
 from ready2rip.ui._window_shared import (
     AccurateRipConfidence,
     Adw,
@@ -27,6 +38,10 @@ from ready2rip.ui._window_shared import (
     time,
 )
 from ready2rip.ui.async_util import run_in_background
+from ready2rip.ui.background_status import BackgroundStatus
+from ready2rip.ui.launcher_progress import LauncherProgress
+from ready2rip.ui.rip_summary import present_rip_summary
+from ready2rip.window_styles import rip_progress_caption
 
 if TYPE_CHECKING:
     from ready2rip.rip.engine import RipJob, RipProgress
@@ -36,19 +51,51 @@ if TYPE_CHECKING:
 # Confirm Stop only after the rip has been running this long.
 _CANCEL_RIP_CONFIRM_AFTER_S = 3.0
 
+
+def inhibit_suspend(window) -> int:
+    """Ask the session to stay awake while a rip is running. Returns the cookie."""
+    app = window.get_application()
+    if app is None:
+        return 0
+    try:
+        cookie = app.inhibit(
+            window,
+            Gtk.ApplicationInhibitFlags.SUSPEND,
+            _('Ripping audio CD'),
+        )
+    except Exception:
+        log.debug('Could not inhibit suspend', exc_info=True)
+        return 0
+    return int(cookie or 0)
+
+
+def uninhibit_suspend(window, cookie: int) -> int:
+    """Release a suspend inhibit cookie. Safe to call with ``0``."""
+    if not cookie:
+        return 0
+    app = window.get_application()
+    if app is None:
+        return 0
+    try:
+        app.uninhibit(int(cookie))
+    except Exception:
+        log.debug('Could not release suspend inhibit', exc_info=True)
+    return 0
+
+
 _RIP_STATUS_FALLBACK = {
-    RipState.REPLAYGAIN: 'Applying ReplayGain…',
-    RipState.ENCODING: 'Encoding…',
-    RipState.VERIFYING: 'Verifying…',
-    RipState.PREPARING: 'Preparing…',
-    RipState.RIPPING: 'Extracting…',
+    RipState.REPLAYGAIN: N_('Applying ReplayGain…'),
+    RipState.ENCODING: N_('Encoding…'),
+    RipState.VERIFYING: N_('Verifying…'),
+    RipState.PREPARING: N_('Preparing…'),
+    RipState.RIPPING: N_('Extracting…'),
 }
 
 
 class RipActionsMixin:
     def _on_eject_clicked(self, *_args) -> None:
         if self._ripping:
-            self._toast('Cannot eject while ripping')
+            self._toast(_('Cannot eject while ripping'))
             return
         self._eject_disc()
 
@@ -69,14 +116,14 @@ class RipActionsMixin:
         if self._cancel_rip_dialog is not None:
             return
         dialog = Adw.AlertDialog(
-            heading='Stop ripping?',
-            body=(
+            heading=_('Stop ripping?'),
+            body=_(
                 'Extraction or encoding is already in progress. '
                 'Stopping now may leave incomplete files.'
             ),
         )
-        dialog.add_response('keep', 'Keep Ripping')
-        dialog.add_response('stop', 'Stop')
+        dialog.add_response('keep', _('Keep Ripping'))
+        dialog.add_response('stop', _('Stop'))
         dialog.set_response_appearance('stop', Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_default_response('keep')
         dialog.set_close_response('keep')
@@ -94,8 +141,8 @@ class RipActionsMixin:
         """Request cancellation of the active rip (no confirm)."""
         if self._rip_engine is not None:
             self._rip_engine.cancel()
-        self.rip_title_label.set_label('Ripping Disc')
-        self.rip_status_label.set_label('Stopping extraction…')
+        self.rip_title_label.set_label(_('Ripping Disc'))
+        self.rip_status_label.set_label(_('Stopping extraction…'))
 
     def _selected_track_numbers(self) -> list[int]:
         """Tracks with an active checkbox (empty when none are checked)."""
@@ -103,7 +150,7 @@ class RipActionsMixin:
 
     def _start_rip(self) -> None:
         if self._disc is None or not self._disc.tracks:
-            self._toast('No disc to rip')
+            self._toast(_('No disc to rip'))
             return
 
         # Copy Image rips the whole disc; track checkboxes are dimmed and unused.
@@ -112,7 +159,27 @@ class RipActionsMixin:
         else:
             track_numbers = self._selected_track_numbers()
             if not track_numbers:
-                self._toast('Select at least one track to rip')
+                self._toast(_('Select at least one track to rip'))
+                return
+
+        pending = getattr(self, '_drive_offsets_fetch_pending', None)
+        if callable(pending) and pending():
+            # A listed drive looks unknown until DriveOffsets.bin is cached.
+            # Wait for that fetch, then re-check on the GTK main loop.
+            gate = getattr(self, 'startup_gate', None)
+            if gate is not None:
+                if gate.pending_rip is RipKind.MANUAL and not gate.ready:
+                    return
+                gate.begin_loading_offsets()
+                if not gate.request_rip(RipKind.MANUAL):
+                    start_fetch = getattr(self, '_download_drive_offsets', None)
+                    if callable(start_fetch):
+                        start_fetch()
+                    return
+            else:
+                start_fetch = getattr(self, '_download_drive_offsets', None)
+                if callable(start_fetch):
+                    start_fetch()
                 return
 
         settings = self.store.get()
@@ -133,24 +200,28 @@ class RipActionsMixin:
         targets: list[str] = []
         if settings.verify_accuraterip:
             targets.append('AccurateRip')
-        which = ' and '.join(targets) if targets else 'verification'
+        # Translators: joins feature names such as AccurateRip.
+        which = _(' and ').join(targets) if targets else _('verification')
         dialog = Adw.AlertDialog(
-            heading='Sample Offset Required',
-            body=(
-                f'{which} is on, so this drive needs a measured sample '
-                f'offset before ripping. Detect the offset now, or turn off '
-                f'{which} in Preferences.'
-            ),
+            heading=_('Sample Offset Required'),
+            # Translators: {feature} is AccurateRip, or the word verification.
+            body=_(
+                '{feature} is on, so this drive needs a measured sample '
+                'offset before ripping. Detect the offset now, or turn off '
+                '{feature} in Preferences.'
+            ).format(feature=which),
         )
-        dialog.add_response('cancel', 'Cancel')
-        dialog.add_response('detect', 'Detect…')
+        dialog.add_response('cancel', C_('button', 'Cancel'))
+        dialog.add_response('detect', _('Detect…'))
         dialog.set_response_appearance('detect', Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response('detect')
         dialog.set_close_response('cancel')
 
         def on_response(_dlg: Adw.AlertDialog, response: str) -> None:
             if response == 'detect':
-                self._pending_rip_after_setup = True
+                gate = getattr(self, 'startup_gate', None)
+                if gate is not None:
+                    gate.request_rip(RipKind.MANUAL)
                 self.present_drive_setup()
 
         dialog.connect('response', on_response)
@@ -159,36 +230,71 @@ class RipActionsMixin:
     def _start_rip_after_offset_check(self) -> None:
         settings = self.store.get()
         if self._disc is None or not self._disc.tracks:
-            self._toast('No disc to rip')
+            self._toast(_('No disc to rip'))
             return
         if settings.copy_image:
             track_numbers = [t.number for t in self._disc.tracks]
         else:
             track_numbers = self._selected_track_numbers()
             if not track_numbers:
-                self._toast('Select at least one track to rip')
+                self._toast(_('Select at least one track to rip'))
                 return
+
+        if getattr(self, '_rip_art_pending', False):
+            return
 
         # Full-res for folder cover; separate embed sizes for lossy / lossless.
         folder_art = self._artwork
         need_art = settings.wants_embed_artwork() or settings.fetch_artwork
         if need_art and folder_art is None and self._album is not None:
-            self._show_progress_panel(title='Ripping Disc')
-            self.rip_status_label.set_label('Fetching artwork…')
+            self._rip_art_pending = True
+            self._show_progress_panel(title=_('Ripping Disc'))
+            self.rip_status_label.set_label(_('Fetching artwork…'))
             self._set_progress_fraction(0.0)
-            try:
-                full = ArtworkFetcher().fetch_best(
-                    self._album,
-                    sources=self._artwork_source_options(),
-                )
+            album = self._album
+            sources = self._artwork_source_options()
+            disc_key = None
+            identity = getattr(self, '_disc_identity_key', None)
+            if callable(identity) and self._disc is not None:
+                disc_key = identity(self._disc, getattr(self, '_ids', None))
+            device = self._current_device()
+
+            def work():
+                try:
+                    return ArtworkFetcher().fetch_best(album, sources=sources)
+                except Exception:
+                    log.warning('Artwork fetch before rip failed', exc_info=True)
+                    return None
+
+            def on_done(full) -> None:
+                self._rip_art_pending = False
+                if getattr(self, '_closed', False):
+                    return
+                if disc_key is not None:
+                    current = None
+                    if self._disc is not None and callable(identity):
+                        current = identity(self._disc, getattr(self, '_ids', None))
+                    if current != disc_key or self._current_device() != device:
+                        self._toast(_('The disc changed before ripping started'))
+                        return
                 if full is not None:
                     self._artwork = full
                     self._prepare_embed_artwork()
-                    folder_art = full
                     self._show_artwork(full, announce=True)
-            except Exception:
-                log.warning('Artwork fetch before rip failed', exc_info=True)
-        elif folder_art is not None and (
+                self._continue_rip_after_artwork(settings, track_numbers)
+
+            run_in_background(work, on_done, name='ready2rip-rip-artwork', owner=self)
+            return
+
+        self._continue_rip_after_artwork(settings, track_numbers)
+
+    def _continue_rip_after_artwork(self, settings, track_numbers: list[int]) -> None:
+        """Build the rip job after any pre-rip artwork fetch has finished."""
+        if self._disc is None or not self._disc.tracks:
+            self._toast(_('No disc to rip'))
+            return
+        folder_art = self._artwork
+        if folder_art is not None and (
             self._artwork_embed is None or self._artwork_embed_lossless is None
         ):
             self._prepare_embed_artwork()
@@ -210,6 +316,7 @@ class RipActionsMixin:
         except ValueError as exc:
             self._toast(str(exc))
             self._ripping = False
+            self._apply_track_layout()
             self._set_ripping_ui(False)
             return
 
@@ -227,17 +334,24 @@ class RipActionsMixin:
         """Ask before replacing existing outputs (Existing Files → Ask)."""
         n = len(conflicts)
         sample = ', '.join(p.name for p in conflicts[:3])
-        extra = f' and {n - 3} more' if n > 3 else ''
+        extra = ''
+        if n > 3:
+            # Translators: {n} is how many extra conflicting files are not named.
+            extra = _(' and {n} more').format(n=n - 3)
+        detail = f' ({sample}{extra})' if sample else ''
+        body = ngettext(
+            '{n} output file already exist{detail}. '
+            'Overwrite them, or cancel and change Existing Files in Preferences.',
+            '{n} output files already exist{detail}. '
+            'Overwrite them, or cancel and change Existing Files in Preferences.',
+            n,
+        ).format(n=n, detail=detail)
         dialog = Adw.AlertDialog(
-            heading='Replace existing files?',
-            body=(
-                f'{n} output file{"s" if n != 1 else ""} already exist'
-                f'{f" ({sample}{extra})" if sample else ""}. '
-                f'Overwrite them, or cancel and change Existing Files in Preferences.'
-            ),
+            heading=_('Replace existing files?'),
+            body=body,
         )
-        dialog.add_response('cancel', 'Cancel')
-        dialog.add_response('overwrite', 'Overwrite')
+        dialog.add_response('cancel', C_('button', 'Cancel'))
+        dialog.add_response('overwrite', _('Overwrite'))
         dialog.set_response_appearance('overwrite', Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_default_response('cancel')
         dialog.set_close_response('cancel')
@@ -253,7 +367,10 @@ class RipActionsMixin:
 
     def _begin_rip_job(self, job: RipJob) -> None:
         self._ripping = True
+        self._apply_track_layout()
         self._rip_started_at = time.monotonic()
+        self._release_suspend_inhibit()
+        self._suspend_inhibit_cookie = inhibit_suspend(self)
         self._rip_engine = RipEngine()
         # Clear cached Verify marks so prior rip icons do not lie mid-rip.
         with self._progress_queue_lock:
@@ -265,12 +382,23 @@ class RipActionsMixin:
         self._set_ripping_ui(True)
         fmt = (job.encode_format or 'flac').upper()
         n = len(job.track_numbers)
-        self.rip_title_label.set_label('Ripping Disc')
+        self.rip_title_label.set_label(_('Ripping Disc'))
         if job.copy_image:
-            self.rip_status_label.set_label(f'Starting disc image ({fmt})…')
+            # Translators: {format} is the encode format, such as FLAC.
+            self.rip_status_label.set_label(_('Starting disc image ({format})…').format(format=fmt))
         else:
-            self.rip_status_label.set_label(f'Starting {fmt} · {n} track{"s" if n != 1 else ""}…')
+            # Translators: {format} is the encode format; {n} is the track count.
+            self.rip_status_label.set_label(
+                ngettext(
+                    'Starting {format} · {n} track…',
+                    'Starting {format} · {n} tracks…',
+                    n,
+                ).format(format=fmt, n=n)
+            )
         self._banner_hold = False
+        self._rip_progress_track = 0
+        self._rip_progress_total = n
+        self._rip_progress_disc_wide = True
         self._set_progress_fraction(0.0)
 
         engine = self._rip_engine
@@ -294,12 +422,14 @@ class RipActionsMixin:
                 return RipResult(
                     success=False,
                     cancelled=cancelled,
-                    error='Cancelled' if cancelled else str(exc) or type(exc).__name__,
+                    error=_('Cancelled') if cancelled else str(exc) or type(exc).__name__,
                     secure_ok=False,
                     archival_ok=False,
                 )
 
-        run_in_background(work, self._on_rip_finished, name='ready2rip-rip')
+        self._rip_thread = run_in_background(
+            work, self._on_rip_finished, name='ready2rip-rip', owner=self
+        )
 
     def _cancel_progress_hide(self) -> None:
         if self._progress_hide_id is not None:
@@ -315,16 +445,49 @@ class RipActionsMixin:
             GLib.source_remove(self._banner_reset_id)
             self._banner_reset_id = None
 
+    def _launcher_progress(self) -> LauncherProgress:
+        helper = getattr(self, '_launcher_progress_helper', None)
+        if helper is None:
+            helper = LauncherProgress()
+            self._launcher_progress_helper = helper
+        return helper
+
+    def _clear_launcher_progress(self) -> None:
+        helper = getattr(self, '_launcher_progress_helper', None)
+        if helper is not None:
+            helper.clear()
+        self._clear_background_status()
+
+    def _background_status(self) -> BackgroundStatus:
+        helper = getattr(self, '_background_status_helper', None)
+        if helper is None:
+            helper = BackgroundStatus()
+            self._background_status_helper = helper
+        return helper
+
+    def _clear_background_status(self) -> None:
+        helper = getattr(self, '_background_status_helper', None)
+        if helper is not None:
+            helper.clear()
+
     def _set_progress_fraction(self, fraction: float) -> None:
-        self._set_banner_target(max(0.0, min(1.0, fraction)))
+        value = max(0.0, min(1.0, fraction))
+        self._set_banner_target(value)
+        if getattr(self, '_ripping', False):
+            self._launcher_progress().update(value)
+            self._background_status().update(
+                int(getattr(self, '_rip_progress_track', 0) or 0),
+                int(getattr(self, '_rip_progress_total', 0) or 0),
+                value,
+            )
 
     def _show_progress_panel(self, *, title: str | None = None) -> None:
         self._cancel_progress_hide()
         self._banner_hold = False
-        self.rip_title_label.set_label(title or 'Ripping Disc')
+        self.rip_title_label.set_label(title or _('Ripping Disc'))
         # Reveal the ToolbarView bottom bar first so content slides up cleanly
         # without a pre-existing separator line sitting at the window edge.
-        self.toolbar_view.set_reveal_bottom_bars(True)
+        self._set_rip_bottom_bars(True)
         self.rip_revealer.set_reveal_child(True)
 
     def _hide_progress_panel(self, delay_ms: int = 0) -> None:
@@ -353,7 +516,7 @@ class RipActionsMixin:
     def _finish_hide_bottom_bar(self) -> bool:
         self._bottom_bar_hide_id = None
         if not self._ripping and not self._banner_hold and not self.rip_revealer.get_reveal_child():
-            self.toolbar_view.set_reveal_bottom_bars(False)
+            self._set_rip_bottom_bars(False)
             self._reset_banner_fill()
         return GLib.SOURCE_REMOVE
 
@@ -405,6 +568,15 @@ class RipActionsMixin:
         """Push the shown fraction to the Gtk.ProgressBar."""
         # 0.1% steps — each finished track is a clear jump on the bar.
         q = round(self._banner_shown * 1000.0) / 1000.0
+        caption = rip_progress_caption(
+            q,
+            track_number=int(getattr(self, '_rip_progress_track', 0) or 0),
+            track_count=int(getattr(self, '_rip_progress_total', 0) or 0),
+            disc_wide=bool(getattr(self, '_rip_progress_disc_wide', True)),
+        )
+        label = getattr(self, 'rip_progress_label', None)
+        if label is not None and label.get_label() != caption:
+            label.set_label(caption)
         if q == getattr(self, '_banner_css_frac', None):
             return
         self._banner_css_frac = q
@@ -430,7 +602,7 @@ class RipActionsMixin:
 
     @staticmethod
     def _file_count_label(n: int) -> str:
-        return '1 file' if n == 1 else f'{n} files'
+        return ngettext('{n} file', '{n} files', n).format(n=n)
 
     def _open_output_folder(self, folder: str) -> None:
         """Open *folder* via the portal-safe FileLauncher (works under Flatpak)."""
@@ -440,7 +612,7 @@ class RipActionsMixin:
         except Exception:
             log.exception('Could not open output folder %s', folder)
 
-    def _notify_rip_finished(self, *, title: str, body: str) -> None:
+    def _notify_rip_finished(self, *, title: str, body: str, folder: str | None = None) -> None:
         """Desktop notification when the window is unfocused."""
         if self.is_active():
             return
@@ -449,17 +621,90 @@ class RipActionsMixin:
             return
         notification = Gio.Notification.new(title)
         notification.set_body(body)
+        notification.set_default_action('app.present')
+        if folder:
+            notification.add_button(_('Open Folder'), 'app.open-last-rip')
         app.send_notification('rip-finished', notification)
 
-    def _album_notify_label(self) -> str:
+    def _release_suspend_inhibit(self) -> None:
+        cookie = int(getattr(self, '_suspend_inhibit_cookie', 0) or 0)
+        self._suspend_inhibit_cookie = uninhibit_suspend(self, cookie)
+
+    def _rip_outcome_bits(self, result: RipResult) -> tuple[str, int, list[int]]:
+        settings = self.store.get()
+        intentional = bool(settings.burst_mode)
+        issues = issue_track_numbers(result, intentional_burst=intentional)
+        outcome = classify_rip_outcome(
+            result,
+            verify_on=bool(settings.verify_accuraterip),
+            intentional_burst=intentional,
+        )
+        return outcome, ripped_track_count(result), issues
+
+    def _notify_rip_outcome(self, result: RipResult) -> None:
+        outcome, n, issues = self._rip_outcome_bits(result)
+        title, body = notification_copy(
+            outcome,
+            self._album,
+            track_count=n,
+            issue_count=len(issues),
+        )
+        folder = self._rip_output_folder(result)
+        app = self.get_application()
+        remember = getattr(app, 'remember_rip_folder', None)
+        if callable(remember):
+            remember(folder)
+        self._notify_rip_finished(title=title, body=body, folder=folder)
+
+    def _rip_output_folder(self, result: RipResult) -> str | None:
+        if result.album_dir is not None:
+            return str(result.album_dir)
+        dirs = sorted({str(p.parent) for p in result.output_files if p.suffix.lower() != '.cue'})
+        if len(dirs) == 1:
+            return dirs[0]
+        return None
+
+    def _remember_multidisc_continue(self) -> None:
+        """Keep the chosen release so the next disc of a set continues cleanly."""
         album = self._album
         if album is None:
-            return 'Audio CD'
-        artist = (album.artist or '').strip()
-        title = (album.title or '').strip()
-        if artist and title:
-            return f'{artist} · {title}'
-        return title or artist or 'Audio CD'
+            self._multidisc_continue = None
+            return
+        try:
+            position = max(1, int(album.medium_position or 1))
+            count = max(1, int(album.medium_count or 1))
+        except (TypeError, ValueError):
+            self._multidisc_continue = None
+            return
+        release_id = (album.musicbrainz_release_id or '').strip()
+        if count <= 1 or position >= count or not release_id:
+            self._multidisc_continue = None
+            return
+        self._multidisc_continue = {
+            'release_id': release_id,
+            'title': (album.title or '').strip(),
+            'artist': (album.artist or '').strip(),
+            'medium_count': count,
+            'next_position': position + 1,
+        }
+
+    def _maybe_show_rip_summary(self, result: RipResult, *, elapsed_s: float) -> None:
+        if not should_show_post_rip_summary(self.store.get().show_post_rip_summary, result):
+            return
+        outcome, n, issues = self._rip_outcome_bits(result)
+        if outcome == 'failed':
+            return
+        present_rip_summary(
+            cast(Gtk.Window, self),
+            outcome=outcome,
+            album_title=album_notify_title(self._album),
+            track_count=n,
+            issue_tracks=issues,
+            elapsed_s=elapsed_s,
+            album=self._album,
+            folder=self._rip_output_folder(result),
+            open_folder=self._open_output_folder,
+        )
 
     def _release_banner(self) -> bool:
         self._banner_release_id = None
@@ -479,7 +724,15 @@ class RipActionsMixin:
 
     def _set_lookup_controls_sensitive(self, sensitive: bool) -> None:
         """Enable/disable Find Release… (header icon, menu, Ctrl+F)."""
-        self._set_action_enabled('find-release', bool(sensitive))
+        enabled = bool(sensitive)
+        self._set_action_enabled('find-release', enabled)
+        self.find_release_button.set_sensitive(enabled)
+
+    def _set_eject_sensitive(self, sensitive: bool) -> None:
+        """Enable/disable Eject Disc (header icon, menu, Ctrl+E)."""
+        enabled = bool(sensitive)
+        self._set_action_enabled('eject', enabled)
+        self.eject_button.set_sensitive(enabled)
 
     def _set_action_enabled(self, name: str, enabled: bool) -> None:
         action = self.lookup_action(name)
@@ -491,7 +744,7 @@ class RipActionsMixin:
         self._sync_rip_button()
 
     def _sync_rip_button(self) -> None:
-        """Rip / Cancel in place, with a tooltip saying why it is unavailable."""
+        """Rip / Stop in place, with a tooltip saying why it is unavailable."""
         disc = getattr(self, '_disc', None)
         state = rip_button_state(
             ripping=bool(getattr(self, '_ripping', False)),
@@ -500,7 +753,8 @@ class RipActionsMixin:
             copy_image=bool(self.store.get().copy_image),
         )
         self.rip_button_stack.set_visible_child_name(state.page)
-        label = 'Cancel' if state.page == 'cancel' else 'Rip'
+        # Translators: header button that starts or stops a rip.
+        label = C_('button', 'Stop') if state.page == 'stop' else C_('button', 'Rip')
         self.rip_button.update_property([Gtk.AccessibleProperty.LABEL], [label])
         if state.destructive:
             self.rip_button.remove_css_class('suggested-action')
@@ -520,16 +774,17 @@ class RipActionsMixin:
         """
         enabled = bool(sensitive) and not bool(self.store.get().copy_image)
         tip = (
-            'Not used while Copy Image is on'
+            _('Not used while Copy Image is on')
             if not enabled and self.store.get().copy_image
             else None
         )
         if self._track_select_all is not None:
             self._track_select_all.set_sensitive(enabled)
-            self._track_select_all.set_tooltip_text(tip or 'Select all tracks')
+            self._track_select_all.set_tooltip_text(tip or _('Select all tracks'))
         for number, check in self._track_checks.items():
             check.set_sensitive(enabled)
-            check.set_tooltip_text(tip or f'Include track {number:02d}')
+            # Translators: {n} is the two-digit track number.
+            check.set_tooltip_text(tip or _('Include track {n}').format(n=f'{number:02d}'))
 
     def _sync_copy_image_ui(self) -> None:
         """Dim track selection and Portable Copy when Copy Image is on."""
@@ -538,29 +793,25 @@ class RipActionsMixin:
         self._sync_rip_button()
         also = getattr(self, '_also_encode_row', None)
         if also is not None:
-            from ready2rip.ui.prefs_encoding import (
-                PORTABLE_COPY_SUBTITLE,
-                PORTABLE_COPY_TOOLTIP,
-            )
+            from ready2rip.ui.prefs_encoding import PORTABLE_COPY_SUBTITLE
 
             also.set_sensitive(not copy_on)
             if copy_on:
-                also.set_subtitle('Unavailable while Copy Image is on')
-                also.set_tooltip_text('Skipped when Copy Image is on')
+                also.set_subtitle(_('Unavailable while Copy Image is on'))
+                also.set_tooltip_text(_('Skipped when Copy Image is on'))
             else:
                 also.set_subtitle(PORTABLE_COPY_SUBTITLE)
-                also.set_tooltip_text(PORTABLE_COPY_TOOLTIP)
+                also.set_tooltip_text('')
 
     def _set_ripping_ui(self, active: bool) -> None:
         idle = not active
         if active:
-            self._show_progress_panel(title='Ripping Disc')
+            self._show_progress_panel(title=_('Ripping Disc'))
             if self._tracks_editing:
                 # Flush while still editing — same path as Done.
                 self._leave_tracks_edit_mode()
 
-        self.eject_button.set_sensitive(idle)
-        self._set_action_enabled('eject', idle)
+        self._set_eject_sensitive(idle)
         self._set_lookup_controls_sensitive(idle and self._disc is not None)
         # Preferences lives in the primary menu; disable it while ripping.
         self._set_action_enabled('preferences', idle)
@@ -583,10 +834,8 @@ class RipActionsMixin:
             if self._progress_idle_id is not None:
                 return
             # DEFAULT (not DEFAULT_IDLE) so the banner keeps up under UI load.
-            self._progress_idle_id = GLib.idle_add(
-                self._flush_rip_progress,
-                priority=GLib.PRIORITY_DEFAULT,
-            )
+            # idle_add already uses PRIORITY_DEFAULT, ahead of DEFAULT_IDLE.
+            self._progress_idle_id = GLib.idle_add(self._flush_rip_progress)
 
     def _flush_rip_progress(self) -> bool:
         with self._progress_queue_lock:
@@ -616,17 +865,31 @@ class RipActionsMixin:
                 self._accuraterip_offset = int(self.store.get().drive_sample_offset)
         self._apply_verify_results_to_rows(ar_results=list(self._verify_display.values()))
 
+    def _note_rip_progress(self, progress: RipProgress) -> None:
+        """Remember whether the caption shows a track index or a disc-wide percent."""
+        state = progress.state
+        disc_wide = state in {RipState.PREPARING, RipState.REPLAYGAIN, RipState.DONE}
+        track = int(progress.track_number or 0)
+        disc = getattr(self, '_disc', None)
+        total = len(disc.tracks) if disc is not None and disc.tracks else 0
+        if track <= 0:
+            disc_wide = True
+        self._rip_progress_track = track
+        self._rip_progress_total = total
+        self._rip_progress_disc_wide = disc_wide
+
     def _on_rip_progress(self, progress: RipProgress) -> None:
         if not self._ripping:
             return
-        self.rip_title_label.set_label('Ripping Disc')
+        self.rip_title_label.set_label(_('Ripping Disc'))
+        self._note_rip_progress(progress)
         self._set_progress_fraction(progress.fraction)
         if progress.message:
             self.rip_status_label.set_label(progress.message)
-            if progress.message.startswith('Overread:'):
+            if is_overread_progress_message(progress.message):
                 self._update_overread_row()
         elif (fallback := _RIP_STATUS_FALLBACK.get(progress.state)) is not None:
-            self.rip_status_label.set_label(fallback)
+            self.rip_status_label.set_label(_(fallback))
         # verify_result is applied in _flush_rip_progress via _pending_verify.
 
     def _sync_verify_after_rip(self, result: RipResult) -> None:
@@ -652,8 +915,16 @@ class RipActionsMixin:
             GLib.source_remove(self._progress_idle_id)
             self._flush_rip_progress()
         self._ripping = False
+        self._rip_thread = None
+        self._clear_launcher_progress()
+        self._clear_background_status()
+        self._apply_track_layout()
         self._rip_engine = None
+        elapsed_s = 0.0
+        if self._rip_started_at:
+            elapsed_s = max(0.0, time.monotonic() - self._rip_started_at)
         self._rip_started_at = 0.0
+        self._release_suspend_inhibit()
         if self._cancel_rip_dialog is not None:
             try:
                 self._cancel_rip_dialog.force_close()
@@ -664,11 +935,12 @@ class RipActionsMixin:
 
         if result.cancelled:
             self._sync_verify_after_rip(result)
-            self.rip_title_label.set_label('Rip Cancelled')
-            self.rip_status_label.set_label('Rip cancelled')
+            self.rip_title_label.set_label(_('Rip Cancelled'))
+            self.rip_status_label.set_label(_('Rip cancelled'))
             self._set_progress_fraction(0.0)
             self._hide_progress_panel(delay_ms=2500)
-            self._toast('Rip cancelled')
+            self._toast(_('Rip cancelled'))
+            self._notify_rip_outcome(result)
             return
 
         # Per-track AR rows matter most on archival fail; persist for reinsert.
@@ -677,27 +949,26 @@ class RipActionsMixin:
         n = len(result.output_files)
         files = self._file_count_label(n)
         if not result.success:
-            err = result.error or 'Rip failed'
+            err = result.error or _('Rip failed')
             if n:
-                status = f'{err} · {files} kept'
+                # Translators: {error} is the failure message; {files} is a file count phrase.
+                status = _('{error} · {files} kept').format(error=err, files=files)
                 # Pass/Secure-check failure only when evaluate_archival finished
                 # with a summary; encode/extract/cancel-with-files keep *err*.
                 if not result.archival_ok and (result.outcome_summary or '').strip():
-                    toast = f'Pass failed · {files} kept'
+                    toast = _('Pass failed · {files} kept').format(files=files)
                 else:
                     toast = status
             else:
                 status = err
                 toast = err
-            self.rip_title_label.set_label('Rip Failed')
+            self.rip_title_label.set_label(_('Rip Failed'))
             self.rip_status_label.set_label(status)
             self._set_progress_fraction(1.0 if n else 0.0)
-            self._show_progress_panel(title='Rip Failed')
+            self._show_progress_panel(title=_('Rip Failed'))
             self._hide_progress_panel(delay_ms=8000)
             self._toast_rip_finished(toast, result=result, success=False)
-            self._notify_rip_finished(
-                title='Rip Failed', body=f'{self._album_notify_label()} · {toast}'
-            )
+            self._notify_rip_outcome(result)
             self._schedule_auto_eject_if_enabled()
             return
 
@@ -709,48 +980,62 @@ class RipActionsMixin:
         dest = (
             dest_dirs[0]
             if len(dest_dirs) == 1
-            else (f'{len(dest_dirs)} folders' if dest_dirs else 'output folder')
+            else (
+                ngettext('{n} folder', '{n} folders', len(dest_dirs)).format(n=len(dest_dirs))
+                if dest_dirs
+                else _('output folder')
+            )
         )
         ar_bits = []
         if result.outcome_summary:
             ar_bits.append(result.outcome_summary)
         elif result.secure_ok:
-            ar_bits.append('Secure OK')
+            ar_bits.append(_('Secure OK'))
         if result.htoa_ripped:
-            ar_bits.append('HTOA')
+            ar_bits.append('HTOA')  # acronym, left untranslated
         if any(p.suffix.lower() == '.bin' for p in result.output_files):
-            ar_bits.append('data')
+            ar_bits.append(_('data'))
         if result.cover_path is not None:
-            ar_bits.append('cover saved')
+            ar_bits.append(_('cover saved'))
         if result.accuraterip and 'AR ' not in (result.outcome_summary or ''):
             matches = sum(
                 1 for r in result.accuraterip if r.confidence == AccurateRipConfidence.MATCH
             )
-            ar_bits.append(f'AR {matches}/{len(result.accuraterip)}')
+            # Translators: {matches} of {total} tracks matched AccurateRip.
+            ar_bits.append(
+                _('AR {matches}/{total}').format(matches=matches, total=len(result.accuraterip))
+            )
         intentional_burst = bool(self.store.get().burst_mode)
         if result.burst_tracks and intentional_burst:
             n_burst = len(result.burst_tracks)
             if 'Burst mode' not in (result.outcome_summary or ''):
-                ar_bits.append(f'burst mode (-Z) · {n_burst} track{"s" if n_burst != 1 else ""}')
+                ar_bits.append(
+                    ngettext(
+                        'burst mode (-Z) · {n} track',
+                        'burst mode (-Z) · {n} tracks',
+                        n_burst,
+                    ).format(n=n_burst)
+                )
         if result.log_path is not None:
-            ar_bits.append('log saved')
-        detail = f'{files} saved to {dest}'
+            ar_bits.append(_('log saved'))
+        # Translators: {files} is a file count phrase; {dest} is a folder name.
+        detail = _('{files} saved to {dest}').format(files=files, dest=dest)
         if ar_bits:
             detail = f'{detail} · {", ".join(ar_bits)}'
-        self.rip_title_label.set_label('Rip Complete')
+        self.rip_title_label.set_label(_('Rip Complete'))
         self.rip_status_label.set_label(detail)
         self._set_progress_fraction(1.0)
         self._banner_hold = True
-        self.toolbar_view.set_reveal_bottom_bars(True)
+        self._set_rip_bottom_bars(True)
         self.rip_revealer.set_reveal_child(True)
         if getattr(self, '_banner_release_id', None) is not None:
             GLib.source_remove(self._banner_release_id)
         self._banner_release_id = GLib.timeout_add(560, self._release_banner)
         toast = self._rip_success_toast(result, n=n, intentional_burst=intentional_burst)
         self._toast_rip_finished(toast, result=result, success=True)
-        self._notify_rip_finished(
-            title='Rip Complete', body=f'{self._album_notify_label()} · {toast}'
-        )
+        self._notify_rip_outcome(result)
+        self._maybe_show_rip_summary(result, elapsed_s=elapsed_s)
+        self._remember_multidisc_continue()
 
         self._schedule_auto_eject_if_enabled()
 
@@ -775,19 +1060,23 @@ class RipActionsMixin:
         files = RipActionsMixin._file_count_label(n)
         summary = (result.outcome_summary or '').strip()
         if summary:
-            return f'{summary} · {files}'
+            return _('{summary} · {files}').format(summary=summary, files=files)
         if intentional_burst and result.burst_tracks:
             n_burst = len(result.burst_tracks)
-            return f'Burst mode · {files} · {n_burst} track{"s" if n_burst != 1 else ""} (-Z)'
+            return ngettext(
+                'Burst mode · {files} · {n} track (-Z)',
+                'Burst mode · {files} · {n} tracks (-Z)',
+                n_burst,
+            ).format(files=files, n=n_burst)
         if result.secure_ok and not result.db_verified:
             if result.accuraterip:
-                return f'Secure OK · not DB-verified · {files}'
-            return f'Secure OK · {files}'
+                return _('Secure OK · not DB-verified · {files}').format(files=files)
+            return _('Secure OK · {files}').format(files=files)
         if result.secure_ok and result.db_verified:
-            return f'Secure OK · DB verified · {files}'
+            return _('Secure OK · DB verified · {files}').format(files=files)
         if result.db_verified:
-            return f'DB verified · {files}'
-        return f'Rip complete · {files}'
+            return _('DB verified · {files}').format(files=files)
+        return _('Rip complete · {files}').format(files=files)
 
     def _toast_rip_finished(
         self,
@@ -810,18 +1099,19 @@ class RipActionsMixin:
             toast = make_toast(
                 GLib.markup_escape_text(title),
                 timeout=6,
-                button='Open Folder',
+                button=_('Open Folder'),
                 on_button=lambda path=folder: self._open_output_folder(path),
                 high_priority=True,
             )
             self.toast_overlay.add_toast(toast)
             return
-        self._toast(title, timeout=6 if not success else (5 if 'not in' in title else 4))
+        longer = 'not in' in title
+        self._toast(title, timeout=6 if not success else (5 if longer else 4))
 
     def _eject_disc(self) -> None:
         """Open the tray / eject media on the configured optical device."""
         device = self._current_device()
-        self.eject_button.set_sensitive(False)
+        self._set_eject_sensitive(False)
 
         def work():
             try:
@@ -833,18 +1123,18 @@ class RipActionsMixin:
 
         def on_done(result) -> None:
             ok, message = result
-            self.eject_button.set_sensitive(not self._ripping)
+            self._set_eject_sensitive(not self._ripping)
             if ok:
-                self._toast('Disc ejected')
+                self._toast(_('Disc ejected'))
                 self._last_tray_state = DriveTrayState.TRAY_OPEN
                 self._clear_disc_ui_for_empty(
-                    title='Tray Open',
-                    description=('Disc ejected. Close the tray or insert another CD.'),
+                    title=_('Tray Open'),
+                    description=_('Disc ejected. Close the tray or insert another CD.'),
                 )
             else:
-                self._toast(f'Eject failed: {message}')
+                self._toast(_('Eject failed: {message}').format(message=message))
 
-        run_in_background(work, on_done, name='ready2rip-eject')
+        run_in_background(work, on_done, name='ready2rip-eject', owner=self)
 
     def _do_auto_eject(self) -> bool:
         self._auto_eject_id = None

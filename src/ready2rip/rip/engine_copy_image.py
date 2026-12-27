@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ready2rip.disc.probe import DiscInfo
+from ready2rip.i18n import _
 from ready2rip.rip._engine_shared import (
     REPLAYGAIN_AUDIO_SUFFIXES,
     AccurateRipVerifier,
@@ -32,8 +34,10 @@ from ready2rip.rip._engine_shared import (
     job_extract_mode,
     log,
     overread_span,
+    record_secure_retry_speed,
     rip_scratch_dir,
     run_secure_test_and_copy,
+    secure_retry_read_speed,
     threading,
     trim_wav_to_expected,
     unique_album_dirs,
@@ -53,7 +57,7 @@ if TYPE_CHECKING:
 class _CopyImageWork:
     """Copy Image–specific scratch state for one run."""
 
-    disc: object
+    disc: DiscInfo
     file_start: int
     end_sector: int
     total_sectors: int
@@ -75,6 +79,21 @@ class _CopyImageWork:
     span_timeout_secure: int = 600
     span_timeout_burst: int = 300
     img_span: Callable[..., tuple[str, ParanoiaStats]] | None = None
+
+
+def _image_encode_status(enc_fmt: str, index: int, total: int) -> str:
+    """Status line while a disc image is written or encoded."""
+    if enc_fmt == 'wav':
+        return _('Writing image WAV…')
+    if enc_fmt == 'aiff':
+        return _('Writing image AIFF…')
+    codec = enc_fmt.upper()
+    if total > 1:
+        # Translators: {format} is the codec; {index} and {total} are encode counts.
+        return _('Encoding disc image to {format} ({index}/{total})…').format(
+            format=codec, index=index + 1, total=total
+        )
+    return _('Encoding disc image to {format}…').format(format=codec)
 
 
 class CopyImageMixin:
@@ -132,7 +151,7 @@ class CopyImageMixin:
         except Exception as exc:
             log.exception('Copy Image failed')
             return ctx.failed(
-                'Cancelled' if self._cancelled else exc,
+                _('Cancelled') if self._cancelled else exc,
                 cancelled=self._cancelled,
                 secure_ok=False,
             )
@@ -150,7 +169,7 @@ class CopyImageMixin:
         notes: list[str] = list(layout_notes or [])
         disc = job.disc_info
         if disc is None or not disc.tracks:
-            return RipResult(success=False, error='No disc TOC for Copy Image')
+            return RipResult(success=False, error=_('No disc TOC for Copy Image'))
 
         progress_lock = threading.Lock()
         work_holder: dict[str, _CopyImageWork | None] = {'work': None}
@@ -197,7 +216,7 @@ class CopyImageMixin:
             encode_format=fmt,
             m4a_feat_artists=job.m4a_feat_artists,
         )
-        album_dir, _ = build_output_paths(
+        album_dir, _track_path = build_output_paths(
             base_dir=base,
             album_folder_template=job.album_folder_template,
             filename_template=job.filename_template,
@@ -209,9 +228,11 @@ class CopyImageMixin:
         try:
             album_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            return RipResult(success=False, error=f'Cannot create album folder: {exc}')
+            return RipResult(
+                success=False, error=_('Cannot create album folder: {error}').format(error=exc)
+            )
 
-        report(RipState.PREPARING, 0.02, 'Preparing album folder (Copy Image)…')
+        report(RipState.PREPARING, 0.02, _('Preparing album folder (Copy Image)…'))
         embed_art, _folder_art, cover_path, art_notes = _prepare_artwork(job, album_dir)
         notes.extend(art_notes)
 
@@ -227,7 +248,7 @@ class CopyImageMixin:
 
         end_sector = t_last.start_sector + t_last.length_sectors
         if end_sector <= file_start:
-            return RipResult(success=False, error='Invalid disc span for Copy Image')
+            return RipResult(success=False, error=_('Invalid disc span for Copy Image'))
 
         total_sectors = end_sector - file_start
         expected_bytes = 44 + total_sectors * 2352  # WAV header + CDDA
@@ -288,7 +309,9 @@ class CopyImageMixin:
         report(
             RipState.RIPPING,
             0.05,
-            f'Extracting disc image ({total_sectors / 75.0 / 60.0:.1f} min)…',
+            _('Extracting disc image ({minutes} min)…').format(
+                minutes=f'{total_sectors / 75.0 / 60.0:.1f}'
+            ),
         )
         read_start, read_end = overread_span(
             file_start,
@@ -315,6 +338,7 @@ class CopyImageMixin:
             *,
             force_mode: str | None = None,
             on_extract_progress: Callable[[float], None] | None = None,
+            read_speed: int | None = None,
         ) -> tuple[str, ParanoiaStats]:
             return self._rip_span(
                 job.device,
@@ -331,6 +355,7 @@ class CopyImageMixin:
                 timeout_secure=work.span_timeout_secure,
                 timeout_burst=work.span_timeout_burst,
                 on_extract_progress=on_extract_progress,
+                read_speed=read_speed,
             )
 
         work.img_span = _img_span
@@ -340,13 +365,13 @@ class CopyImageMixin:
             report(
                 RipState.RIPPING,
                 0.15 + 0.25 * local_c,
-                'Extracting disc image…',
+                _('Extracting disc image…'),
             )
 
         image_burst_recovered = False
         image_primary = job_extract_mode(job)
         if job.burst_mode or image_primary == 'burst':
-            report(RipState.RIPPING, 0.15, 'Burst extracting disc image…')
+            report(RipState.RIPPING, 0.15, _('Burst extracting disc image…'))
             mode, img_stats = _img_span(
                 test_wav,
                 force_mode='burst',
@@ -354,7 +379,7 @@ class CopyImageMixin:
             )
             notes.append('Disc image extracted in burst mode (-Z)')
         else:
-            report(RipState.RIPPING, 0.15, 'Extracting disc image…')
+            report(RipState.RIPPING, 0.15, _('Extracting disc image…'))
             try:
                 mode, img_stats = _img_span(
                     test_wav,
@@ -367,7 +392,7 @@ class CopyImageMixin:
                 report(
                     RipState.RIPPING,
                     0.15,
-                    'Secure image extract failed — burst recovery…',
+                    _('Secure image extract failed — burst recovery…'),
                 )
                 mode, img_stats = _img_span(
                     test_wav,
@@ -376,7 +401,7 @@ class CopyImageMixin:
                 )
                 image_burst_recovered = True
                 notes.append(f'Secure image extract failed ({first_exc}); recovered in burst mode')
-        report(RipState.RIPPING, 0.40, 'Disc image extracted…')
+        report(RipState.RIPPING, 0.40, _('Disc image extracted…'))
         trim_wav_to_expected(test_wav, expected_bytes)
         if mode == 'burst' or image_burst_recovered:
             mode = 'burst'
@@ -421,6 +446,14 @@ class CopyImageMixin:
             img_attempts = 1 + max_img_retries
             attempt_n = {'n': 0}
             copy_mode = mode
+            image_speed_notes: list[str] = []
+
+            def _img_on_attempt(attempt: int) -> None:
+                attempt_n['n'] = attempt
+                record_secure_retry_speed(attempt, 'Image', image_speed_notes)
+
+            def _img_read_speed() -> int | None:
+                return secure_retry_read_speed(attempt_n['n'])
 
             def _img_flush() -> None:
                 if not job.defeat_audio_cache:
@@ -428,7 +461,7 @@ class CopyImageMixin:
                 report(
                     RipState.RIPPING,
                     max(work.last_overall, 0.31),
-                    'Defeating drive cache…',
+                    _('Defeating drive cache…'),
                 )
                 flush_drive_cache(
                     job.device,
@@ -442,7 +475,9 @@ class CopyImageMixin:
                 report(
                     RipState.RIPPING,
                     extract_base,
-                    f'Retrying disc image test & copy (attempt {attempt_n["n"] + 1})…',
+                    _('Retrying disc image test & copy (attempt {n})…').format(
+                        n=attempt_n['n'] + 1
+                    ),
                 )
                 self._unlink_quiet(test_wav, copy_wav)
                 flush_drive_cache(
@@ -457,19 +492,20 @@ class CopyImageMixin:
                     report(
                         RipState.RIPPING,
                         _base + 0.20 * local_c,
-                        'Retrying disc image…',
+                        _('Retrying disc image…'),
                     )
 
                 mode_l, retry_stats = _img_span(
                     dest,
                     force_mode='secure',
                     on_extract_progress=_img_retry_progress,
+                    read_speed=_img_read_speed(),
                 )
                 img_stats.merge(retry_stats)
                 report(
                     RipState.RIPPING,
                     work.last_overall,
-                    'Trimming disc image…',
+                    _('Trimming disc image…'),
                 )
                 return mode_l
 
@@ -478,7 +514,7 @@ class CopyImageMixin:
                 report(
                     RipState.RIPPING,
                     max(work.last_overall, 0.30),
-                    'Checking image CRC…',
+                    _('Checking image CRC…'),
                 )
 
             def _extract_copy(dest: Path) -> str:
@@ -486,7 +522,7 @@ class CopyImageMixin:
                 report(
                     RipState.RIPPING,
                     copy_base,
-                    'Copy pass for disc image…',
+                    _('Copy pass for disc image…'),
                 )
 
                 def _img_copy_progress(local: float, *, _base=copy_base) -> None:
@@ -494,26 +530,26 @@ class CopyImageMixin:
                     report(
                         RipState.RIPPING,
                         _base + 0.20 * local_c,
-                        'Copy pass for disc image…',
+                        _('Copy pass for disc image…'),
                     )
 
                 report(
                     RipState.RIPPING,
                     0.45,
-                    'Copy pass for disc image…',
+                    _('Copy pass for disc image…'),
                 )
                 mode_l, copy_stats = _img_span(
                     dest,
                     force_mode='secure',
                     on_extract_progress=_img_copy_progress,
+                    read_speed=_img_read_speed(),
                 )
                 img_stats.merge(copy_stats)
                 report(
                     RipState.RIPPING,
                     0.55,
-                    'Disc image copy complete…',
+                    _('Disc image copy complete…'),
                 )
-                attempt_n['n'] += 1
                 return mode_l
 
             def _after_copy(path: Path) -> None:
@@ -521,7 +557,7 @@ class CopyImageMixin:
                 report(
                     RipState.RIPPING,
                     0.58,
-                    'Checking image CRC…',
+                    _('Checking image CRC…'),
                 )
 
             def _extract_burst(dest: Path) -> str:
@@ -530,7 +566,7 @@ class CopyImageMixin:
                     report(
                         RipState.RIPPING,
                         max(work.last_overall, 0.84 + 0.10 * local_c),
-                        'Burst recovery for disc image…',
+                        _('Burst recovery for disc image…'),
                     )
 
                 mode_l, burst_stats = _img_span(
@@ -545,7 +581,7 @@ class CopyImageMixin:
                 report(
                     RipState.RIPPING,
                     work.last_overall,
-                    'Trimming disc image…',
+                    _('Trimming disc image…'),
                 )
                 trim_wav_to_expected(path, expected_bytes)
 
@@ -553,7 +589,7 @@ class CopyImageMixin:
                 report(
                     RipState.RIPPING,
                     work.last_overall,
-                    'Checking image CRC…',
+                    _('Checking image CRC…'),
                     nudge=True,
                 )
 
@@ -568,7 +604,7 @@ class CopyImageMixin:
                 report(
                     RipState.RIPPING,
                     max(work.last_overall, 0.84),
-                    'Image test & copy failed — burst recovery…',
+                    _('Image test & copy failed — burst recovery…'),
                 )
                 flush_drive_cache(
                     job.device,
@@ -580,8 +616,10 @@ class CopyImageMixin:
             report(
                 RipState.RIPPING,
                 max(work.last_overall, 0.30),
-                'Checking image CRC…',
+                _('Checking image CRC…'),
             )
+            # Copy Image stays on standard Secure test & copy. Fast First Pass
+            # applies only to track-by-track rips.
             session = run_secure_test_and_copy(
                 test_wav=test_wav,
                 copy_wav=copy_wav,
@@ -600,10 +638,15 @@ class CopyImageMixin:
                 test_crc_tick=_crc_tick,
                 copy_crc_tick=_crc_tick,
                 on_mismatch=_on_mismatch,
+                on_attempt=_img_on_attempt,
                 on_before_burst=_on_before_burst,
                 unlink_test_after_crc=False,
                 label='Image',
             )
+            for line in image_speed_notes:
+                notes.append(line)
+                if rip_log is not None:
+                    rip_log.notes.append(f'Image: {line}')
             test_crc = session.secure_test_crc or session.test_crc
             copy_crc = session.secure_copy_crc or session.copy_crc
             copy_mode = session.copy_mode or mode
@@ -751,17 +794,7 @@ class CopyImageMixin:
             report(
                 RipState.ENCODING,
                 enc_frac,
-                (
-                    'Writing image WAV…'
-                    if enc_fmt == 'wav'
-                    else (
-                        'Writing image AIFF…'
-                        if enc_fmt == 'aiff'
-                        else f'Encoding disc image to {enc_fmt.upper()}'
-                        + (f' ({t_i + 1}/{n_targets})' if n_targets > 1 else '')
-                        + '…'
-                    )
-                ),
+                _image_encode_status(enc_fmt, t_i, n_targets),
             )
 
         def _img_encode_activity(msg: str) -> None:
@@ -834,7 +867,7 @@ class CopyImageMixin:
                 report(
                     RipState.ENCODING,
                     0.95,
-                    'Writing CUE sheet…',
+                    _('Writing CUE sheet…'),
                 )
                 write_cue_sheet(
                     this_cue,
@@ -865,7 +898,7 @@ class CopyImageMixin:
         ctx.outputs = output_files
 
         if job.apply_replaygain and output_files and not self._cancelled:
-            loud_msg = 'Analyzing ReplayGain (track + album)…'
+            loud_msg = _('Analyzing ReplayGain (track + album)…')
             report(RipState.REPLAYGAIN, 0.94, loud_msg)
             audio_for_rg = [
                 p for p in output_files if p.suffix.lower() in REPLAYGAIN_AUDIO_SUFFIXES
@@ -919,6 +952,6 @@ class CopyImageMixin:
             htoa_ripped=htoa_in_image,
         )
         if result.log_path is not None:
-            done_msg = f'{done_msg} · log saved'
+            done_msg = _('{message} · log saved').format(message=done_msg)
         report(RipState.DONE, 1.0, done_msg)
         return result

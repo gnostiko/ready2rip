@@ -15,7 +15,9 @@ from typing import Any
 
 from ready2rip.disc.probe import DiscInfo
 from ready2rip.http_util import USER_AGENT, HttpFetchError, RateLimiter, http_get_bytes
+from ready2rip.i18n import N_, _
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
+from ready2rip.paths import atomic_write_text
 
 log = logging.getLogger(__name__)
 
@@ -85,12 +87,12 @@ LYRICS_PLAIN = 'plain'
 
 # Tooltip / accessible label of the row button, and the popover's dim caption.
 LYRICS_KIND_LABELS = {
-    LYRICS_SYNCED: 'Show synced lyrics',
-    LYRICS_PLAIN: 'Show plain lyrics',
+    LYRICS_SYNCED: N_('Show synced lyrics'),
+    LYRICS_PLAIN: N_('Show plain lyrics'),
 }
 LYRICS_KIND_CAPTIONS = {
-    LYRICS_SYNCED: 'Synced',
-    LYRICS_PLAIN: 'Plain',
+    LYRICS_SYNCED: N_('Synced'),
+    LYRICS_PLAIN: N_('Plain'),
 }
 
 
@@ -149,7 +151,7 @@ class LyricsView:
 
     @property
     def caption(self) -> str:
-        return LYRICS_KIND_CAPTIONS[self.kind]
+        return _(LYRICS_KIND_CAPTIONS[self.kind])
 
 
 def lyrics_view(track: TrackMetadata | None, *, fallback_title: str = '') -> LyricsView | None:
@@ -183,10 +185,10 @@ def write_lyrics_sidecar(out_path: Path, track: TrackMetadata | None) -> Path | 
     try:
         if synced:
             path = out_path.with_suffix('.lrc')
-            path.write_text(synced + ('' if synced.endswith('\n') else '\n'), encoding='utf-8')
+            atomic_write_text(path, synced + ('' if synced.endswith('\n') else '\n'))
         else:
             path = out_path.with_suffix('.txt')
-            path.write_text(plain + ('' if plain.endswith('\n') else '\n'), encoding='utf-8')
+            atomic_write_text(path, plain + ('' if plain.endswith('\n') else '\n'))
         return path
     except OSError as exc:
         log.warning('Could not write lyrics sidecar for %s: %s', out_path, exc)

@@ -18,6 +18,7 @@ gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from ready2rip.i18n import _
 from ready2rip.icons import apply_icon
 from ready2rip.settings import (
     AAC_QUALITIES,
@@ -51,7 +52,6 @@ from ready2rip.settings import (
     with_default_marker,
 )
 from ready2rip.tags.artists import ARTIST_STYLES
-from ready2rip.util import validate_device_path
 
 if TYPE_CHECKING:
     from ready2rip.window import Ready2RipWindow
@@ -112,8 +112,8 @@ class PreferencesController:
     def build_calibration_row(self) -> None:
         """Detect row on Ripping › Device; Sample offset nests inside the expander."""
         settings = self.store.get()
-        self._setup_row = Adw.ExpanderRow(title='Detect Sample Offset')
-        self._setup_row.set_tooltip_text('Measure this drive’s AccurateRip sample offset')
+        self._setup_row = Adw.ExpanderRow(title=_('Detect Sample Offset'))
+        self._setup_row.set_tooltip_text(_('Measure how this drive reads a CD'))
 
         # Status checkmark when calibrated (GNOME: symbolic + success).
         self._setup_ok_icon = Gtk.Image()
@@ -124,28 +124,32 @@ class PreferencesController:
         self._setup_row.add_suffix(self._setup_ok_icon)
 
         # Action: text button, or compact grey optical icon when complete.
-        self._setup_btn = Gtk.Button(label='Detect…')
+        self._setup_btn = Gtk.Button(label=_('Detect…'))
         self._setup_btn.set_valign(Gtk.Align.CENTER)
         self._setup_btn.connect('clicked', self.window.present_drive_setup)
         self._setup_row.add_suffix(self._setup_btn)
 
         status = (
-            f'Configured for {settings.drive_offset_device or "this drive"}'
+            # Translators: {drive} is the drive name the offset was measured on.
+            _('Configured for {drive}').format(
+                drive=settings.drive_offset_device or _('this drive')
+            )
             if settings.drive_offset_configured
-            else 'Not calibrated yet'
+            else _('Not calibrated yet')
         )
         self._offset_row = Adw.SpinRow(
-            title='Sample Offset',
+            title=_('Sample Offset'),
             adjustment=Gtk.Adjustment(
                 value=settings.drive_sample_offset,
-                lower=-2000,
-                upper=2000,
+                lower=-2940,
+                upper=2940,
                 step_increment=1,
                 page_increment=10,
             ),
             digits=0,
         )
         self._offset_row.set_tooltip_text(status)
+        self._syncing_offset = False
         self._offset_row.connect('changed', self._on_offset_changed)
         self._setup_row.add_row(self._offset_row)
 
@@ -154,37 +158,187 @@ class PreferencesController:
 
     def update_calibration_row(self) -> None:
         """Refresh detect expander: title, check, and detect button style."""
+        from ready2rip.drive_profiles import (
+            STATE_CONFIRMED,
+            STATE_PROVISIONAL,
+            calibration_subtitle,
+            parse_drive_profiles,
+            resolved_offset,
+        )
+
         settings = self.store.get()
-        done = bool(settings.drive_offset_configured)
+        data = parse_drive_profiles(settings.drive_profiles)
+        profile = (data.get('profiles') or {}).get(data.get('selected') or '')
+        subtitle = calibration_subtitle(profile)
+        _off, _src, state = resolved_offset(profile)
+        done = state == STATE_CONFIRMED
         btn = self._setup_btn
         row = self._setup_row
 
         for cls in ('suggested-action', 'flat', 'circular', 'ready2rip-setup-icon'):
             btn.remove_css_class(cls)
 
+        row.set_title(_('Detect Sample Offset'))
+        row.set_subtitle(subtitle)
         if done:
-            device = settings.drive_offset_device or settings.device or 'this drive'
-            offset = settings.drive_sample_offset
-            row.set_title('Sample Offset Detected')
-            row.set_subtitle(f'{offset:+d} samples')
-            row.set_tooltip_text(f'{offset:+d} samples · {device}')
             self._setup_ok_icon.set_visible(True)
             apply_icon(btn, 'media-optical-symbolic', display=self.window.get_display())
             btn.add_css_class('flat')
             btn.add_css_class('circular')
             btn.add_css_class('ready2rip-setup-icon')
-            btn.set_tooltip_text('Detect the sample offset again')
-            self._offset_row.set_tooltip_text(f'Configured for {device}')
+            btn.set_tooltip_text(_('Detect the sample offset again'))
         else:
-            row.set_title('Detect Sample Offset')
-            row.set_subtitle('')
-            row.set_tooltip_text('Measure this drive’s AccurateRip sample offset')
-            self._setup_ok_icon.set_visible(False)
+            self._setup_ok_icon.set_visible(state == STATE_PROVISIONAL)
             btn.set_icon_name('')
-            btn.set_label('Detect…')
+            btn.set_label(_('Detect…'))
             btn.add_css_class('suggested-action')
-            btn.set_tooltip_text('Detect the sample offset for this drive')
-            self._offset_row.set_tooltip_text('Not calibrated yet')
+            btn.set_tooltip_text(_('Detect the sample offset for this drive'))
+        self._offset_row.set_tooltip_text(subtitle)
+        self._sync_offset_row(settings.drive_sample_offset)
+
+    def _sync_offset_row(self, offset: int) -> None:
+        """Show *offset* on the Sample Offset row without saving a manual value."""
+        row = getattr(self, '_offset_row', None)
+        if row is None:
+            return
+        value = int(offset)
+        if int(row.get_value()) == value:
+            return
+        self._syncing_offset = True
+        try:
+            row.set_value(value)
+        finally:
+            self._syncing_offset = False
+
+    def refresh_drive_picker(self) -> None:
+        """Rebuild the Disc Drive row for 0 / 1 / 2+ connected drives."""
+        from ready2rip.disc.enumerate import enumerate_optical_drives, tray_state_subtitle
+        from ready2rip.ui.prefs_drive import drive_picker_kind
+
+        window = self.window
+        drives = enumerate_optical_drives(allow_sgio=False)
+        kind = drive_picker_kind(len(drives))
+        settings = self.store.get()
+        selected = None
+        for drive in drives:
+            if drive.device == settings.device:
+                selected = drive
+                break
+        if selected is None and drives:
+            selected = drives[0]
+
+        old = getattr(self, '_device_row', None)
+        old_kind = getattr(self, '_drive_picker_kind', None)
+        if old is not None and old_kind == kind:
+            self._apply_drive_picker_state(drives, selected)
+            return
+
+        if old is not None:
+            try:
+                window.device_group.remove(old)
+            except Exception:
+                pass
+
+        if kind == 'none':
+            row = Adw.ActionRow(title=_('Disc Drive'))
+            row.set_subtitle(_('No disc drive connected'))
+        elif kind == 'one':
+            drive = drives[0]
+            row = Adw.ActionRow(title=drive.friendly_name)
+            row.set_subtitle(self._drive_live_subtitle(drive.device, tray_state_subtitle))
+        else:
+            row = Adw.ComboRow(title=_('Disc Drive'))
+            labels = [d.label or d.friendly_name for d in drives]
+            row.set_model(Gtk.StringList.new(labels))
+            if selected is not None:
+                try:
+                    row.set_selected(drives.index(selected))
+                except ValueError:
+                    row.set_selected(0)
+            handler = row.connect('notify::selected', self._on_drive_combo_changed)
+            self._drive_combo_handler = handler
+            self._drive_combo_devices = [d.device for d in drives]
+            if selected is not None:
+                row.set_subtitle(self._drive_live_subtitle(selected.device, tray_state_subtitle))
+
+        self._device_row = row
+        self._drive_picker_kind = kind
+        self._drive_picker_devices = [d.device for d in drives]
+        # Keep the picker above Detect / Overread.
+        window.device_group.add(row)
+        setup = getattr(self, '_setup_row', None)
+        overread = getattr(self, '_overread_row', None)
+        if setup is not None:
+            try:
+                window.device_group.remove(setup)
+                window.device_group.add(setup)
+            except Exception:
+                pass
+        if overread is not None:
+            try:
+                window.device_group.remove(overread)
+                window.device_group.add(overread)
+            except Exception:
+                pass
+
+    def _drive_live_subtitle(self, device: str, tray_state_subtitle) -> str:
+        status = getattr(self.window, '_drive_status', None)
+        if status is not None and getattr(status, 'device', None) == device:
+            return tray_state_subtitle(status.state.value)
+        last = getattr(self.window, '_last_tray_state', None)
+        if last is not None and getattr(self.window, '_device', None) == device:
+            return tray_state_subtitle(last.value)
+        return _('Checking…')
+
+    def _apply_drive_picker_state(self, drives, selected) -> None:
+        from ready2rip.disc.enumerate import tray_state_subtitle
+
+        row = self._device_row
+        if row is None:
+            return
+        kind = getattr(self, '_drive_picker_kind', 'none')
+        if kind == 'none':
+            row.set_title(_('Disc Drive'))
+            row.set_subtitle(_('No disc drive connected'))
+            return
+        if kind == 'one' and drives:
+            drive = drives[0]
+            row.set_title(drive.friendly_name)
+            row.set_subtitle(self._drive_live_subtitle(drive.device, tray_state_subtitle))
+            return
+        if kind == 'many':
+            labels = [d.label or d.friendly_name for d in drives]
+            devices = [d.device for d in drives]
+            if devices != getattr(self, '_drive_picker_devices', None):
+                row.set_model(Gtk.StringList.new(labels))
+                self._drive_picker_devices = devices
+                self._drive_combo_devices = devices
+            if selected is not None and selected.device in devices:
+                idx = devices.index(selected.device)
+                if int(row.get_selected()) != idx:
+                    handler = getattr(self, '_drive_combo_handler', None)
+                    if handler is not None:
+                        row.handler_block(handler)
+                    row.set_selected(idx)
+                    if handler is not None:
+                        row.handler_unblock(handler)
+            if selected is not None:
+                row.set_subtitle(self._drive_live_subtitle(selected.device, tray_state_subtitle))
+
+    def _on_drive_combo_changed(self, row: Adw.ComboRow, *_args) -> None:
+        devices = getattr(self, '_drive_combo_devices', [])
+        idx = int(row.get_selected())
+        if not (0 <= idx < len(devices)):
+            return
+        device = devices[idx]
+        self.store.update(device=device)
+        self.window.set_device(device)
+        self.window.refresh_disc(from_monitor=False)
+        self.update_calibration_row()
+        self.window.update_overread_row()
+        note_ready = getattr(self.window, '_note_drive_offset_ready', None)
+        if callable(note_ready):
+            note_ready()
 
     # —— row helpers ——
 
@@ -211,7 +365,7 @@ class PreferencesController:
         apply_icon(btn, 'folder-open-symbolic', display=self.window.get_display())
         btn.add_css_class('flat')
         btn.set_valign(Gtk.Align.CENTER)
-        btn.set_tooltip_text('Choose folder')
+        btn.set_tooltip_text(_('Choose folder'))
         btn.connect('clicked', on_clicked)
         return btn
 
@@ -275,7 +429,7 @@ class PreferencesController:
             return
         self.store.update(**{key: row.get_active()})
         if key == 'write_cue_file' and row.get_active():
-            self.window.toast('Write CUE on — sheet saved with the rip')
+            self.window.toast(_('Write CUE on — sheet saved with the rip'))
 
     # —— quality combos ——
 
@@ -289,13 +443,13 @@ class PreferencesController:
         """Return (labels, selected_index) for a codec quality combo."""
         settings = self.store.get()
         if fmt == 'flac':
-            labels = [label for _level, label in FLAC_LEVELS]
+            labels = [_(label) for _level, label in FLAC_LEVELS]
             selected = self._flac_levels.index(
                 normalize_flac_compression(settings.flac_compression)
             )
             return labels, selected
         if fmt == 'wavpack':
-            labels = [label for _level, label in WAVPACK_LEVELS]
+            labels = [_(label) for _level, label in WAVPACK_LEVELS]
             try:
                 selected = self._wavpack_levels.index(
                     normalize_wavpack_level(settings.wavpack_compression)
@@ -307,14 +461,14 @@ class PreferencesController:
             return labels, selected
         if fmt == 'mp3':
             labels = [
-                with_default_marker(label, qid == DEFAULT_MP3_QUALITY)
+                with_default_marker(_(label), qid == DEFAULT_MP3_QUALITY)
                 for qid, label in MP3_QUALITIES
             ]
             selected = self._mp3_qualities.index(normalize_mp3_quality(settings.mp3_quality))
             return labels, selected
         if fmt == 'aac':
             labels = [
-                with_default_marker(label, qid == DEFAULT_AAC_QUALITY)
+                with_default_marker(_(label), qid == DEFAULT_AAC_QUALITY)
                 for qid, label in AAC_QUALITIES
             ]
             selected = self._aac_qualities.index(normalize_aac_quality(settings.aac_quality))
@@ -324,11 +478,12 @@ class PreferencesController:
                 with_default_marker(opus_bitrate_label(r), r == DEFAULT_OPUS_BITRATE)
                 for r in self._opus_values
             ]
-            selected = self._opus_values.index(normalize_opus_bitrate(settings.opus_bitrate))
+            bitrate = normalize_opus_bitrate(settings.opus_bitrate)
+            selected = self._opus_values.index(bitrate) if bitrate in self._opus_values else 0
             return labels, selected
         if fmt == 'vorbis':
             labels = [
-                with_default_marker(label, qid == DEFAULT_VORBIS_QUALITY)
+                with_default_marker(_(label), qid == DEFAULT_VORBIS_QUALITY)
                 for qid, label in VORBIS_QUALITIES
             ]
             selected = self._vorbis_qualities.index(
@@ -453,7 +608,9 @@ class PreferencesController:
         is_default = self.store.output_directory_is_default()
         label = display_output_directory(path)
         if is_default:
-            row.set_subtitle(f'Music folder · {label}' if label else 'Music folder')
+            row.set_subtitle(
+                _('Music folder · {path}').format(path=label) if label else _('Music folder')
+            )
         else:
             row.set_subtitle(label)
         row.set_tooltip_text(path)
@@ -475,21 +632,7 @@ class PreferencesController:
             self._refresh_output_row()
             self._refresh_also_directory_row()
 
-        self._choose_folder('Output Folder', current, on_path)
-
-    def _on_device_path_changed(self, row: Adw.EntryRow) -> None:
-        text = row.get_text().strip() or '/dev/sr0'
-        try:
-            text = validate_device_path(text)
-        except ValueError as exc:
-            self.window.toast(str(exc))
-            row.set_text(self.store.get().device or '/dev/sr0')
-            return
-        if row.get_text() != text:
-            row.set_text(text)
-        self.store.update(device=text)
-        self.window.set_device(text)
-        self.window.refresh_disc(from_monitor=False)
+        self._choose_folder(_('Output Folder'), current, on_path)
 
     def _refresh_naming_preview(self) -> None:
         section = getattr(self.window, 'naming_section', None)
@@ -576,9 +719,11 @@ class PreferencesController:
             self.store.update(also_encode_directory=value)
             self._refresh_also_directory_row()
 
-        self._choose_folder('Portable Copy Folder', current, on_path)
+        self._choose_folder(_('Portable Copy Folder'), current, on_path)
 
     def _on_offset_changed(self, row: Adw.SpinRow) -> None:
+        if getattr(self, '_syncing_offset', False):
+            return
         device = self.window.current_device
         self.store.update(
             drive_sample_offset=int(row.get_value()),
@@ -590,6 +735,9 @@ class PreferencesController:
         self.window.update_overread_row()
         if not bool(self.store.get().drive_overread_probed):
             self.window.schedule_overread_probe()
+        note_ready = getattr(self.window, '_note_drive_offset_ready', None)
+        if callable(note_ready):
+            note_ready()
 
     def _on_mb_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
         self.apply_feature_enable(row, 'use_musicbrainz')
@@ -607,7 +755,7 @@ class PreferencesController:
         from ready2rip.settings_defs import normalize_rip_mode
 
         idx = int(row.get_selected())
-        modes = getattr(self, '_rip_modes', ['archival', 'normal', 'burst'])
+        modes = getattr(self, '_rip_modes', ['archival', 'burst'])
         mode = normalize_rip_mode(modes[idx] if 0 <= idx < len(modes) else 'archival')
         self.store.update(rip_mode=mode)
         self._sync_rip_mode_sensitivity(mode)
@@ -616,7 +764,7 @@ class PreferencesController:
         self.store.update(copy_image=row.get_active())
         self.window.sync_copy_image_ui()
         if row.get_active():
-            self.window.toast('Copy Image is on — the rip writes one continuous disc image')
+            self.window.toast(_('Copy Image is on — the rip writes one continuous disc image'))
 
     def _on_fetch_lyrics_toggled(self, row: Adw.ExpanderRow, *_args) -> None:
         enabled = self.apply_feature_enable(row, 'fetch_lyrics')
@@ -632,15 +780,32 @@ class PreferencesController:
             self.store.update(lyrics_save_mode=self._lyrics_save_modes[idx])
 
     def _on_ar_toggled(self, row: Adw.SwitchRow, *_args) -> None:
+        from ready2rip.settings_defs import normalize_rip_mode
+
         self.store.update(verify_accuraterip=bool(row.get_active()))
+        self._sync_rip_mode_sensitivity(normalize_rip_mode(self.store.get().rip_mode))
+
+    def _on_adaptive_secure_toggled(self, row: Adw.SwitchRow, *_args) -> None:
+        self.store.update(adaptive_secure=bool(row.get_active()))
 
     def _sync_rip_mode_sensitivity(self, rip_mode: str) -> None:
-        self._burst_row.set_sensitive(rip_mode == 'archival')
+        from ready2rip.settings_defs import fast_first_pass_shown
+
+        burst_shown = rip_mode == 'archival'
+        self._burst_row.set_visible(burst_shown)
+        self._burst_row.set_sensitive(burst_shown)
+        row = getattr(self, '_fast_first_pass_row', None)
+        if row is None:
+            return
+        ar_on = bool(self._ar_row.get_active()) if getattr(self, '_ar_row', None) else False
+        show = fast_first_pass_shown(rip_mode, ar_on)
+        row.set_visible(show)
+        row.set_sensitive(show)
 
     def _on_auto_rip_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         self.store.update(auto_rip=row.get_active())
         if row.get_active():
-            self.window.toast('Auto-rip on — insert a disc to start')
+            self.window.toast(_('Auto-rip on — insert a disc to start'))
         else:
             self.window.clear_auto_rip_pending()
 
@@ -713,7 +878,17 @@ class PreferencesController:
         win.update_cover_size_label()
         emb = win.artwork_embed if kind == 'lossy' else win.artwork_embed_lossless
         if emb is not None and win.artwork is not None:
+            # Translators: {kind} is Portable or Archive; sizes are pixels.
+            kind_label = _('Portable') if kind == 'lossy' else _('Archive')
             win.toast(
-                f'{kind.capitalize()} embed size set to {emb.width}×{emb.height} '
-                f'(from {win.artwork.width}×{win.artwork.height} source)'
+                _(
+                    '{kind} embed size set to {width}×{height} '
+                    '(from {src_width}×{src_height} source)'
+                ).format(
+                    kind=kind_label,
+                    width=emb.width,
+                    height=emb.height,
+                    src_width=win.artwork.width,
+                    src_height=win.artwork.height,
+                )
             )

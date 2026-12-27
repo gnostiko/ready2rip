@@ -144,6 +144,22 @@ class MmcDevice:
             return None
         return int(data[2])
 
+    def inquiry_vpd_serial(self) -> str:
+        """Unit serial from SCSI INQUIRY VPD page 0x80, or empty."""
+        cdb = bytes([0x12, 0x01, 0x80, 0x00, 0xFF, 0x00])
+        data = self._sg_read(cdb, bytearray(255))
+        if data is None or len(data) < 4:
+            return ''
+        if data[1] != 0x80:
+            return ''
+        length = int(data[3])
+        raw = data[4 : 4 + length]
+        try:
+            text = raw.decode('ascii', errors='replace')
+        except Exception:
+            return ''
+        return ' '.join(text.split()).strip()
+
     def read_raw_sectors(self, lba: int, count: int) -> bytes | None:
         n = max(1, min(int(count), _MAX_SECTORS_PER_READ))
         buf = bytearray(2352 * n)

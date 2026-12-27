@@ -19,6 +19,7 @@ from ready2rip.artwork.fetch import ArtworkImage, image_size
 from ready2rip.disc.discid_util import DiscIdentifiers
 from ready2rip.disc.probe import DiscInfo
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
+from ready2rip.paths import atomic_write_text
 from ready2rip.util import ensure_path_under
 
 log = logging.getLogger(__name__)
@@ -379,9 +380,9 @@ class MetadataCache:
                     payload['accuraterip_offset'] = prior['accuraterip_offset']
 
         try:
-            path.write_text(
+            atomic_write_text(
+                path,
                 json.dumps(payload, indent=2, ensure_ascii=False) + '\n',
-                encoding='utf-8',
             )
             log.debug('Saved metadata cache %s', path)
         except OSError as exc:
@@ -451,9 +452,9 @@ class MetadataCache:
     def _touch_saved_at(self, path: Path, payload: dict) -> None:
         payload['saved_at'] = datetime.now(UTC).isoformat()
         try:
-            path.write_text(
+            atomic_write_text(
+                path,
                 json.dumps(payload, indent=2, ensure_ascii=False) + '\n',
-                encoding='utf-8',
             )
         except OSError as exc:
             log.debug('Could not touch cache LRU timestamp %s: %s', path, exc)

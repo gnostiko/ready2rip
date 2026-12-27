@@ -11,6 +11,7 @@ from ready2rip.rip._engine_shared import (
     find_cdparanoia,
     log,
     run_paranoia_streaming,
+    stop_process,
     subprocess,
     subprocess_env_for,
     wav_size_minimum,
@@ -33,8 +34,9 @@ class ParanoiaMixin:
         mode: str,
         sample_offset: int = 0,
         force_overread: bool = False,
+        read_speed: int | None = None,
     ) -> list[str]:
-        """Build shared cdparanoia argv for secure, normal, or burst extract."""
+        """Build shared cdparanoia argv for secure or burst extract."""
         from ready2rip.rip.paranoia_cmd import build_paranoia_argv
 
         return build_paranoia_argv(
@@ -43,6 +45,7 @@ class ParanoiaMixin:
             mode=mode,
             sample_offset=sample_offset,
             force_overread=force_overread,
+            read_speed=read_speed,
         )
 
     def _run_cdparanoia(
@@ -59,6 +62,7 @@ class ParanoiaMixin:
         on_extract_progress: Callable[[float], None] | None = None,
         expected_frames: int = 0,
         expected_bytes: int | None = None,
+        read_speed: int | None = None,
     ) -> ParanoiaStats:
         from ready2rip.rip.paranoia_cmd import want_force_overread
 
@@ -71,6 +75,7 @@ class ParanoiaMixin:
             mode=mode,
             sample_offset=sample_offset,
             force_overread=want_force_overread(sample_offset, overread),
+            read_speed=read_speed,
         )
         cmd.extend([str(track_number), str(wav_path)])
         return self._run_paranoia(
@@ -99,6 +104,7 @@ class ParanoiaMixin:
         on_extract_progress: Callable[[float], None] | None = None,
         expected_frames: int = 0,
         expected_bytes: int | None = None,
+        read_speed: int | None = None,
     ) -> ParanoiaStats:
         """Extract absolute sector range ``[start, end)`` to *wav_path*.
 
@@ -122,6 +128,7 @@ class ParanoiaMixin:
             mode=mode,
             sample_offset=sample_offset,
             force_overread=want_force_overread(sample_offset, overread),
+            read_speed=read_speed,
         )
         cmd.extend([span, str(wav_path)])
         return self._run_paranoia(
@@ -180,6 +187,9 @@ class ParanoiaMixin:
         def register(proc: subprocess.Popen) -> None:
             with self._proc_lock:
                 self._procs.add(proc)
+                cancelled = self._cancelled
+            if cancelled:
+                stop_process(proc)
 
         def unregister(proc: subprocess.Popen) -> None:
             with self._proc_lock:
@@ -250,6 +260,10 @@ class ParanoiaMixin:
             )
             with self._proc_lock:
                 self._procs.add(proc)
+                cancelled = self._cancelled
+            if cancelled:
+                stop_process(proc)
+                raise RuntimeError('Rip cancelled')
             try:
                 stdout, stderr = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:

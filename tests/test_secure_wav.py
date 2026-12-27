@@ -9,7 +9,9 @@ from pathlib import Path
 
 from ready2rip.disc.overread import (
     OverreadCapability,
+    format_overread_progress,
     format_overread_settings_status,
+    is_overread_progress_message,
     offset_margin_sectors,
     overread_span,
     overread_usage_label,
@@ -53,6 +55,12 @@ def test_overread_usage_and_settings_status() -> None:
     sub3, _tip3 = format_overread_settings_status(probed=True, overread=no, sample_offset=667)
     assert 'Detected: No' in sub3
     assert 'Not used' in sub3 or 'silence' in sub3.lower()
+
+    progress = format_overread_progress(667, yes)
+    assert progress.startswith('Overread:')
+    assert is_overread_progress_message(progress)
+    assert not is_overread_progress_message('Probing drive overread…')
+    assert not is_overread_progress_message('')
 
 
 def test_overread_span_expands_when_capable() -> None:

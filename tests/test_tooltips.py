@@ -4,7 +4,8 @@
 Tooltips belong on icon-only buttons and icons, and on dim captions or badges
 whose meaning is not obvious. Never on rows, boxes or pictures, and never just
 repeating visible text. Fragments are short, start with a capital and have no
-trailing period; icon buttons with a shortcut name it.
+trailing period; icon buttons with a shortcut name it. The primary menu
+tooltip is "Main Menu".
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ def test_template_tooltips_only_on_buttons_and_name_their_shortcut() -> None:
     accels = _accels()
     assert tips['eject_button'] == f'Eject Disc ({_label(accels["win.eject"])})'
     assert tips['find_release_button'] == f'Find Release ({_label(accels["win.find-release"])})'
-    assert tips['menu_button'] == 'Main Menu (F10)'
+    assert tips['menu_button'] == 'Main Menu'
     assert tips['cover_menu_button'] == 'Edit Cover'
     # No ellipsis in a tooltip; the album picture has none at all.
     assert all('…' not in tip and not tip.endswith('.') for tip in tips.values())
@@ -76,16 +77,16 @@ def test_rip_button_tooltips_follow_the_shortcut() -> None:
     assert ready.tooltip == f'Rip 3 selected tracks ({accel})'
     image = rip_button_state(ripping=False, has_disc=True, selected_tracks=0, copy_image=True)
     assert image.tooltip.endswith(f'({accel})')
-    # A disabled button says why; Cancel repeats its own label, so it has no tip.
+    # A disabled button says why; Stop repeats its own label, so it has no tip.
     assert rip_button_state(ripping=False, has_disc=False, selected_tracks=0).tooltip
     assert rip_button_state(ripping=True, has_disc=True, selected_tracks=3).tooltip == ''
 
 
 def test_shortcut_labels_match_the_shortcuts_dialog() -> None:
     shortcuts = (SRC / 'shortcuts.py').read_text(encoding='utf-8')
-    assert "('Main Menu', 'F10')" in shortcuts
+    assert "(N_('Main Menu'), 'F10')" in shortcuts
     for name, action in (('Find Release', 'win.find-release'), ('Eject Disc', 'win.eject')):
-        assert f"('{name}', '{_accels()[action]}')" in shortcuts
+        assert f"(N_('{name}'), '{_accels()[action]}')" in shortcuts
 
 
 def test_no_tooltips_on_rows_containers_or_big_areas() -> None:
@@ -130,12 +131,15 @@ def test_tooltip_wording_is_short_sentence_case_without_a_period() -> None:
 def test_checkbox_and_extras_tooltips_are_short_and_consistent() -> None:
     album = (SRC / 'ui' / 'album_edit.py').read_text(encoding='utf-8')
     rip = (SRC / 'ui' / 'window_rip.py').read_text(encoding='utf-8')
-    assert "select_all.set_tooltip_text('Select all tracks')" in album
-    assert "f'Include track {number:02d}'" in album and "f'Include track {number:02d}'" in rip
+    assert "select_all.set_tooltip_text(_('Select all tracks'))" in album
+    assert "_('Include track {n}').format(n=f'{number:02d}')" in album
+    assert "_('Include track {n}').format(n=f'{number:02d}')" in rip
     assert "'Select all tracks'" in rip
-    assert 'Not used while Copy Image is on' in rip
-    assert "toggle.set_tooltip_text('Show extras')" in album
-    assert "'Hide extras' if expanded else 'Show extras'" in album
+    assert (
+        'Not used while Copy Image is on' in rip or "_('Unavailable while Copy Image is on')" in rip
+    )
+    assert "toggle.set_tooltip_text(_('Show extras'))" in album
+    assert "_('Hide extras') if expanded else _('Show extras')" in album
     # The track number lives in the accessible label, not the tooltip.
     assert 'Show extras for track' in album
 

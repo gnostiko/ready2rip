@@ -1,15 +1,30 @@
-desktop_file = configure_file(
+desktop_configured = configure_file(
   input: 'io.github.gnostiko.ready2rip.desktop.in',
-  output: 'io.github.gnostiko.ready2rip.desktop',
+  output: 'io.github.gnostiko.ready2rip.desktop.in.configured',
   configuration: conf,
+)
+
+desktop_file = i18n.merge_file(
+  input: desktop_configured,
+  output: 'io.github.gnostiko.ready2rip.desktop',
+  type: 'desktop',
+  po_dir: meson.project_source_root() / 'po',
   install: true,
   install_dir: datadir / 'applications',
 )
 
-appstream_file = configure_file(
+# Keep a *.metainfo.xml name so msgfmt can find the AppStream ITS rules.
+appstream_configured = configure_file(
   input: 'io.github.gnostiko.ready2rip.metainfo.xml.in',
-  output: 'io.github.gnostiko.ready2rip.metainfo.xml',
+  output: 'configured.metainfo.xml',
   configuration: conf,
+)
+
+appstream_file = i18n.merge_file(
+  input: appstream_configured,
+  output: 'io.github.gnostiko.ready2rip.metainfo.xml',
+  type: 'xml',
+  po_dir: meson.project_source_root() / 'po',
   install: true,
   install_dir: datadir / 'metainfo',
 )

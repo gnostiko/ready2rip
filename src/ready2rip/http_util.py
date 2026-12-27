@@ -23,10 +23,7 @@ from ready2rip.util import (
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = (
-    f'{config.APPLICATION_NAME}/{config.APPLICATION_VERSION} '
-    f'( https://github.com/gnostiko/ready2rip )'
-)
+USER_AGENT = f'Ready2Rip/{config.APPLICATION_VERSION} ( https://github.com/gnostiko/ready2rip )'
 
 __all__ = [
     'USER_AGENT',

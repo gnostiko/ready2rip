@@ -208,7 +208,7 @@ def test_candidate_from_search_hit() -> None:
 def test_format_label_counts_media() -> None:
     cand = ReleaseCandidate(formats=['CD', 'CD', 'DVD-Video'], medium_track_counts=[10, 9, 4])
     assert cand.format_label == '2×CD + DVD-Video'
-    assert cand.track_count_label == '10 + 9 + 4 tracks'
+    assert cand.track_count_label == '3 discs · 10 + 9 + 4 tracks'
 
 
 def test_parse_release_list_count() -> None:

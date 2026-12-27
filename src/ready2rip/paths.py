@@ -3,16 +3,20 @@
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from ready2rip.i18n import N_, _
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.tags.artists import (
-    ARTIST_STYLE_SLASH,
+    ARTIST_STYLE_FEAT_TITLE,
     DEFAULT_ARTIST_STYLE,
     format_artists,
     normalize_artist_style,
+    title_with_feat,
 )
 from ready2rip.util import ensure_path_under
 
@@ -44,8 +48,9 @@ class NamingScheme:
 
 def scheme_tooltip(scheme: NamingScheme) -> str:
     """Hover text: template (or Custom) plus a short description."""
-    head = scheme.template if scheme.template else 'Custom template'
-    desc = (scheme.description or '').strip()
+    head = scheme.template if scheme.template else _('Custom template')
+    desc = _(scheme.description) if scheme.description else ''
+    desc = desc.strip()
     return f'{head}\n{desc}' if desc else head
 
 
@@ -53,50 +58,62 @@ def scheme_tooltip(scheme: NamingScheme) -> str:
 FOLDER_SCHEMES: tuple[NamingScheme, ...] = (
     NamingScheme(
         'artist_dated',
-        'Artist / (Date) - Album',
+        N_('Artist / (Date) - Album'),
         DEFAULT_ALBUM_FOLDER_TEMPLATE,
-        'Full release date when known; otherwise just the album name',
+        N_('Full release date when known; otherwise just the album name'),
     ),
     NamingScheme(
         'artist_album_year',
-        'Artist / Album (Year)',
+        N_('Artist / Album (Year)'),
         '{album_artist}/{album} ({year})/{disc_folder}',
-        'Common library layout — album artist, then album with year',
+        N_('Common library layout — album artist, then album with year'),
     ),
     NamingScheme(
         'artist_album',
-        'Artist / Album',
+        N_('Artist / Album'),
         '{album_artist}/{album}/{disc_folder}',
-        'Album artist and album title only',
+        N_('Album artist and album title only'),
     ),
     NamingScheme(
         'custom',
-        'Custom…',
+        N_('Custom…'),
         '',
-        'Build your own with the + button',
+        N_('Build your own with the + button'),
     ),
 )
 
 FILENAME_SCHEMES: tuple[NamingScheme, ...] = (
     NamingScheme(
         'smart_disc',
-        '01 - Title',
+        N_('01 - Title'),
         DEFAULT_FILENAME_TEMPLATE,
-        'Track number and title',
+        N_('Track number and title'),
     ),
     NamingScheme(
         'va_smart',
-        '01 - Artist - Title',
+        N_('01 - Artist - Title'),
         '{track:02d} - {artist} - {title}',
-        'Includes the track artist — useful for compilations',
+        N_('Includes the track artist — useful for compilations'),
     ),
     NamingScheme(
         'custom',
-        'Custom…',
+        N_('Custom…'),
         '',
-        'Build your own with the + button',
+        N_('Build your own with the + button'),
     ),
 )
+
+
+def scheme_label(schemes: tuple[NamingScheme, ...], template: str) -> str:
+    """Translated preset name for *template*, or Custom… when none match."""
+    return _(schemes[scheme_index(schemes, template)].label)
+
+
+def naming_preset_summary(folder_template: str, filename_template: str) -> str:
+    """Output-page subtitle: the active album-folder and track-filename presets."""
+    folder = scheme_label(FOLDER_SCHEMES, folder_template)
+    filename = scheme_label(FILENAME_SCHEMES, filename_template)
+    return f'{folder} · {filename}'
 
 
 def scheme_index(schemes: tuple[NamingScheme, ...], template: str) -> int:
@@ -153,6 +170,20 @@ def migrate_filename_template(template: str | None) -> str:
     return _FILENAME_PRESETS_NORMALIZE.get(text, text)
 
 
+def _truncate_utf8(text: str, limit: int = 180) -> str:
+    """Trim *text* to at most *limit* UTF-8 bytes on a character boundary."""
+    raw = text.encode('utf-8')
+    if len(raw) <= limit:
+        return text
+    cut = raw[:limit]
+    while cut:
+        try:
+            return cut.decode('utf-8')
+        except UnicodeDecodeError:
+            cut = cut[:-1]
+    return ''
+
+
 def sanitize_component(name: str, *, fallback: str = 'Unknown') -> str:
     """Make a single path component safe for common filesystems."""
     cleaned = _UNSAFE.sub('', name).strip().strip('.')
@@ -162,7 +193,42 @@ def sanitize_component(name: str, *, fallback: str = 'Unknown') -> str:
         return fallback
     if cleaned.upper() in _WIN_RESERVED:
         cleaned = f'_{cleaned}'
-    return cleaned[:180]
+    cleaned = _truncate_utf8(cleaned).rstrip(' .')
+    if not cleaned:
+        return fallback
+    return cleaned
+
+
+def atomic_write_text(path: Path, text: str, *, encoding: str = 'utf-8') -> None:
+    """Write *text* to *path* via a same-directory temp file and replace."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f'.{path.name}.', suffix='.tmp', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding=encoding) as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def claim_output_path(path: Path, claimed: set[Path]) -> Path:
+    """Return *path*, or ``stem (N)`` when this rip already claimed it."""
+    candidate = path
+    n = 2
+    while candidate in claimed:
+        candidate = path.parent / f'{path.stem} ({n}){path.suffix}'
+        n += 1
+        if n > 10_000:
+            break
+    claimed.add(candidate)
+    return candidate
 
 
 def format_template(template: str, values: dict) -> str:
@@ -245,12 +311,14 @@ def template_values(
     disc_prefix = ''
     disc_track = track_padded
 
-    # feat. guests go on the artist string; title stays the plain track name.
+    # Filenames follow the same artist / title layout the tags use.
     display_album_artist = format_artists(album_artist, style)
     display_track_artist = format_artists(track_artist, style)
     display_title = track_title
+    if style == ARTIST_STYLE_FEAT_TITLE:
+        display_title = title_with_feat(track_title, track_artist)
 
-    safe_artist = sanitize_component(_path_safe_artist(display_album_artist, style))
+    safe_artist = sanitize_component(display_album_artist)
     safe_album = sanitize_component(album_title)
     return {
         'album_artist': safe_artist,
@@ -265,21 +333,13 @@ def template_values(
         'track': track_number,
         'track_total': track_total,
         'title': sanitize_component(display_title),
-        'artist': sanitize_component(_path_safe_artist(display_track_artist, style)),
+        'artist': sanitize_component(display_track_artist),
         'disc': disc,
         'totaldiscs': total_discs,
         'disc_prefix': disc_prefix,
         'disc_track': disc_track,
         'disc_folder': sanitize_component(disc_folder, fallback='') if disc_folder else '',
     }
-
-
-def _path_safe_artist(value: str, style: str) -> str:
-    """Keep slash-style artists readable in paths (ASCII ``/`` is unsafe)."""
-    if normalize_artist_style(style) != ARTIST_STYLE_SLASH:
-        return value
-    # Fullwidth solidus looks like ``/`` but is a valid filename character.
-    return value.replace('/', '／')
 
 
 def unique_output_path(path: Path) -> Path:
@@ -308,6 +368,7 @@ def build_output_paths(
     track_number: int,
     extension: str,
     artist_style: str | None = DEFAULT_ARTIST_STYLE,
+    claimed: set[Path] | None = None,
 ) -> tuple[Path, Path]:
     """Return ``(album_dir, file_path)`` for one track."""
     values = template_values(
@@ -337,4 +398,6 @@ def build_output_paths(
         extension = f'.{extension}'
     file_path = album_dir / f'{file_stem}{extension}'
     ensure_path_under(base, file_path)
+    if claimed is not None:
+        file_path = claim_output_path(file_path, claimed)
     return album_dir, file_path

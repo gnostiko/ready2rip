@@ -14,6 +14,7 @@ from ready2rip.disc.mmc import (
     detect_sector_mode,
 )
 from ready2rip.disc.probe import DataTrackInfo
+from ready2rip.i18n import _
 
 log = logging.getLogger(__name__)
 
@@ -102,6 +103,31 @@ def data_test_path(dest_dir: Path, number: int) -> Path:
     return dest_dir / f'.{data_bin_name(number)}.test'
 
 
+def _data_track_label(number: int, attempt: int = 0) -> str:
+    """User-facing data-track name for extract progress."""
+    n = f'{int(number):02d}'
+    if attempt:
+        # Translators: {n} is the two-digit track number; {attempt} is the retry count.
+        return _('Data track {n} (retry {attempt})').format(n=n, attempt=attempt)
+    return _('Data track {n}').format(n=n)
+
+
+def _data_pass_label(number: int, attempt: int, pass_name: str) -> str:
+    """Progress label for a data-track test, copy, or single pass."""
+    n = f'{int(number):02d}'
+    if pass_name == 'test':
+        if attempt:
+            # Translators: {n} is the two-digit track number; {attempt} is the retry count.
+            return _('Data track {n} test (retry {attempt})').format(n=n, attempt=attempt)
+        return _('Data track {n} test').format(n=n)
+    if pass_name == 'copy':
+        if attempt:
+            # Translators: {n} is the two-digit track number; {attempt} is the retry count.
+            return _('Data track {n} copy (retry {attempt})').format(n=n, attempt=attempt)
+        return _('Data track {n} copy').format(n=n)
+    return _data_track_label(number, attempt)
+
+
 def _extract_one(
     mmc: MmcDevice,
     track: DataTrackInfo,
@@ -125,7 +151,6 @@ def _extract_one(
     for attempt in range(attempts):
         if cancelled is not None and cancelled():
             raise RuntimeError('Cancelled')
-        label = f'Data track {track.number:02d}' + (f' (retry {attempt})' if attempt else '')
         if test_and_copy:
             test_res = _read_to_file(
                 mmc,
@@ -133,7 +158,7 @@ def _extract_one(
                 test_path,
                 on_progress=on_progress,
                 cancelled=cancelled,
-                phase=f'{label} test',
+                phase=_data_pass_label(track.number, attempt, 'test'),
             )
             if flush is not None:
                 try:
@@ -146,7 +171,7 @@ def _extract_one(
                 path,
                 on_progress=on_progress,
                 cancelled=cancelled,
-                phase=f'{label} copy',
+                phase=_data_pass_label(track.number, attempt, 'copy'),
             )
             try:
                 test_path.unlink(missing_ok=True)
@@ -181,7 +206,7 @@ def _extract_one(
             path,
             on_progress=on_progress,
             cancelled=cancelled,
-            phase=label,
+            phase=_data_pass_label(track.number, attempt, ''),
         )
         msg = (
             f'Data track {track.number:02d} {single.track.cue_mode} '
@@ -226,7 +251,7 @@ def _read_to_file(
     retries = 0
     crc = 0
     if on_progress is not None:
-        on_progress(track.number, 0, length, f'{phase}…')
+        on_progress(track.number, 0, length, _('{phase}…').format(phase=phase))
 
     was_cancelled = False
     with path.open('wb') as fh:
@@ -251,7 +276,9 @@ def _read_to_file(
                     track.number,
                     offset,
                     length,
-                    f'{phase}: {offset}/{length} sectors',
+                    _('{phase}: {done}/{total} sectors').format(
+                        phase=phase, done=offset, total=length
+                    ),
                 )
 
     if was_cancelled:

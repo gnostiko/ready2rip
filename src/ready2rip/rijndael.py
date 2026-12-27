@@ -15,7 +15,7 @@ Authors: Bram Cohen; Trevor Perrin (Python 3); packaging via pprp.
 ################ RIJNDAEL ###
 # Trevor edited below code for python 3, and ease of packaging
 
-"""Pure-Python Rijndael used by ``rip.eac_logcrc`` for EAC-compatible log CRCs."""
+"""Pure-Python Rijndael used by ``rip.logcrc`` for rip-log checksums."""
 
 # Ported from the Java reference code by Bram Cohen, April 2001.
 

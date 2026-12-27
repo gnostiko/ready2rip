@@ -76,3 +76,37 @@ def test_build_paranoia_argv_burst_quiet() -> None:
     assert cmd[0] == '/usr/bin/cd-paranoia'
     assert '-Z' in cmd
     assert '-q' in cmd
+
+
+def test_build_paranoia_argv_mmc_timeout_libcdio_only(tmp_path) -> None:
+    from ready2rip.rip.secure import LIBCDIO_MMC_TIMEOUT_SEC
+
+    lib = build_paranoia_argv('/usr/bin/cd-paranoia', '/dev/sr0', mode='secure')
+    assert '-m' in lib
+    assert lib[lib.index('-m') + 1] == str(LIBCDIO_MMC_TIMEOUT_SEC)
+    assert LIBCDIO_MMC_TIMEOUT_SEC == 30
+
+    xiph = build_paranoia_argv(_classic_xiph(tmp_path), '/dev/sr0', mode='secure')
+    assert '-m' not in xiph
+
+
+def test_build_paranoia_argv_read_speed_only_when_set() -> None:
+    default = build_paranoia_argv('/usr/bin/cd-paranoia', '/dev/sr0', mode='secure')
+    assert '-S' not in default
+
+    zero = build_paranoia_argv(
+        '/usr/bin/cd-paranoia',
+        '/dev/sr0',
+        mode='secure',
+        read_speed=0,
+    )
+    assert '-S' not in zero
+
+    slowed = build_paranoia_argv(
+        '/usr/bin/cd-paranoia',
+        '/dev/sr0',
+        mode='secure',
+        read_speed=8,
+    )
+    assert '-S' in slowed
+    assert slowed[slowed.index('-S') + 1] == '8'

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ready2rip.accuraterip import AccurateRipConfidence, AccurateRipResult
+from ready2rip.i18n import _
 
 if TYPE_CHECKING:
     from ready2rip.rip.engine_types import RipJob, RipResult
@@ -66,6 +67,8 @@ def archival_fail_reasons(
     Hard-fail on insecure extract / verify infrastructure errors only.
     AccurateRip *mismatches* and discs missing from the database are soft:
     they are noted in the log and summary but never fail the rip.
+    A fast first pass that AccurateRip confirmed is not a burst extraction.
+    A missing AccurateRip entry after Secure re-reading is not an extract error.
     """
     reasons: list[str] = []
     # Intentional Burst mode already opted out of secure extract — do not
@@ -118,7 +121,8 @@ def compute_tiers(
     from ready2rip.settings_defs import normalize_rip_mode
 
     rip_mode = normalize_rip_mode(job.rip_mode)
-    # Secure OK only for archival dual-pass without burst recovery.
+    # Secure OK for archival without burst recovery. A track kept after a
+    # fast first pass AccurateRip match is fully verified and stays Secure OK.
     secure_ok = rip_mode == 'archival' and not bool(burst_tracks) and not bool(job.burst_mode)
     db_verified = _db_verified(job, ar_results=ar_results)
     archival_ok = not fail_reasons
@@ -186,8 +190,6 @@ def _tier_summary(
         parts.append('Secure OK')
     elif job.burst_mode or rip_mode == 'burst':
         parts.append('Burst mode')
-    elif rip_mode == 'normal':
-        parts.append('Normal')
     elif burst_tracks:
         parts.append('Insecure burst')
     if db_verified:
@@ -219,41 +221,45 @@ def format_done_message(
 ) -> str:
     """Banner/progress Done string shared by per-track and Copy Image paths."""
     if copy_image:
-        label = image_label or 'image'
+        label = image_label or _('image')
         if tiers.archival_ok:
-            done_msg = f'Copy Image complete → {label}'
+            # Translators: {label} is the disc-image file name.
+            done_msg = _('Copy Image complete → {label}').format(label=label)
         else:
-            done_msg = f'Copy Image failed Secure checks → {label}'
+            done_msg = _('Copy Image failed Secure checks → {label}').format(label=label)
     elif tiers.archival_ok:
-        done_msg = f'Done — {len(outputs)} file(s)'
+        done_msg = _('Done — {n} file(s)').format(n=len(outputs))
     else:
-        done_msg = f'Rip failed Secure checks — {len(outputs)} file(s) kept'
+        done_msg = _('Rip failed Secure checks — {n} file(s) kept').format(n=len(outputs))
     if htoa_ripped:
-        done_msg = f'{done_msg} (incl. HTOA)'
+        done_msg = _('{message} (incl. HTOA)').format(message=done_msg)
     if data_count:
-        done_msg = f'{done_msg} · {data_count} data'
+        done_msg = _('{message} · {n} data').format(message=done_msg, n=data_count)
     ar_summary = summarize_ar(ar_results)
     if ar_summary:
-        done_msg = f'{done_msg} · {ar_summary}'
+        done_msg = _('{message} · {summary}').format(message=done_msg, summary=ar_summary)
     if burst_tracks:
         if copy_image and burst_tracks == [0]:
-            done_msg = f'{done_msg} · burst (-Z) on disc image'
+            done_msg = _('{message} · burst (-Z) on disc image').format(message=done_msg)
         else:
             tracks_txt = ', '.join(str(n) for n in burst_tracks)
-            done_msg = f'{done_msg} · burst (-Z) on track(s) {tracks_txt}'
+            # Translators: {tracks} is a comma-separated list of track numbers.
+            done_msg = _('{message} · burst (-Z) on track(s) {tracks}').format(
+                message=done_msg, tracks=tracks_txt
+            )
     mismatches = test_copy_mismatches or []
     if job.test_and_copy and not job.burst_mode:
         if mismatches:
             tracks_txt = ', '.join(str(n) for n in mismatches)
-            done_msg = (
-                f'{done_msg} · test & copy mismatch on track(s) {tracks_txt} (burst recovery)'
-            )
+            done_msg = _(
+                '{message} · test & copy mismatch on track(s) {tracks} (burst recovery)'
+            ).format(message=done_msg, tracks=tracks_txt)
         else:
-            done_msg = f'{done_msg} · test & copy OK'
+            done_msg = _('{message} · test & copy OK').format(message=done_msg)
     # Prefix Secure OK when local CRC passed but DB did not confirm.
     if tiers.archival_ok and tiers.secure_ok and not tiers.db_verified and ar_results:
-        if 'Secure OK' not in done_msg:
-            done_msg = f'Secure OK · {done_msg}'
+        if _('Secure OK') not in done_msg:
+            done_msg = _('Secure OK · {message}').format(message=done_msg)
     return done_msg
 
 
@@ -276,6 +282,7 @@ def finish_result(
     db_verified: bool = False,
     archival_ok: bool | None = None,
     outcome_summary: str = '',
+    track_count: int = 0,
 ) -> RipResult:
     """Build a RipResult; write the rip log beside the *first* encode only.
 
@@ -323,6 +330,7 @@ def finish_result(
         db_verified=db_verified,
         archival_ok=ok_archival,
         outcome_summary=outcome_summary,
+        track_count=max(0, int(track_count or 0)),
     )
 
 

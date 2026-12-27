@@ -1,19 +1,20 @@
 project(
   'ready2rip',
   'c',
-  version: '0.6.6',
+  version: '0.7.0',
   meson_version: '>= 1.0.0',
   default_options: ['warning_level=2', 'prefix=/usr'],
 )
 
 python = import('python')
 gnome = import('gnome')
+i18n = import('i18n')
 
 py_installation = python.find_installation('python3')
 
 # Application identity
 APPLICATION_ID = 'io.github.gnostiko.ready2rip'
-APPLICATION_NAME = 'Ready2Rip'
+APPLICATION_NAME = 'Ready to Rip'
 APPLICATION_VERSION = meson.project_version()
 GETTEXT_PACKAGE = meson.project_name()
 PACKAGE_URL = 'https://github.com/gnostiko/ready2rip'
@@ -38,6 +39,7 @@ conf.set('BUGTRACKER_URL', BUGTRACKER_URL)
 
 subdir('data')
 subdir('src')
+subdir('po')
 
 # Uninstalled run: meson compile -C build run
 # (or ./run from the source tree — no Meson required)
