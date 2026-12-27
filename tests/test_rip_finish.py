@@ -8,6 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
+gi = pytest.importorskip('gi')
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+
 from ready2rip.accuraterip import AccurateRipConfidence, AccurateRipResult
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.rip.engine_types import RipResult

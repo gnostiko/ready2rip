@@ -8,6 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
+gi = pytest.importorskip('gi')
+gi.require_version('Gtk', '4.0')
+
 from ready2rip.disc.enumerate import OpticalDrive
 from ready2rip.drive_profiles import profiles_need_migration
 from ready2rip.settings import AppSettings, _hydrate_drive_profiles

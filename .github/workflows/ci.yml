@@ -91,7 +91,10 @@ jobs:
             tests/test_rip_mode.py \
             tests/test_riplog_outcome.py \
             tests/test_ui_smoke.py \
-            tests/test_drive_offset_detection.py
+            tests/test_drive_offset_detection.py \
+            tests/test_prefs_sync.py \
+            tests/test_rip_finish.py \
+            tests/test_startup_edge_cases.py
 
   package:
     name: Meson install + metadata validate

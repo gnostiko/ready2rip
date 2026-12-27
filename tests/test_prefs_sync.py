@@ -5,6 +5,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
+gi = pytest.importorskip('gi')
+gi.require_version('Gtk', '4.0')
+
 from ready2rip.settings import ENCODERS
 from ready2rip.ui.prefs_sync import sync_options_from_store
 
