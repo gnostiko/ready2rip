@@ -588,4 +588,6 @@ class DriveMonitorMixin:
         identity = getattr(self, '_disc_identity_key', None)
         if not callable(identity):
             return
-        self._maybe_schedule_auto_rip(identity(disc, getattr(self, '_ids', None)))
+        disc_key = identity(disc, getattr(self, '_ids', None))
+        if isinstance(disc_key, str):
+            self._maybe_schedule_auto_rip(disc_key)
