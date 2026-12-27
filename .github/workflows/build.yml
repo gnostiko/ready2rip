@@ -118,7 +118,7 @@ jobs:
       PYTHON: python3
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -249,7 +249,7 @@ jobs:
           ldd --version | head -1
 
       - name: Cache GNOME prefix (GLib / GI / GTK / libadwaita)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             build-appimage/gnome-prefix
@@ -318,7 +318,7 @@ jobs:
           ./appimage/smoke-appimage.sh "$img"
 
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ready2rip-appimage-${{ matrix.arch }}
           path: |
@@ -337,7 +337,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -365,7 +365,7 @@ jobs:
           ./packaging/build-deb-rpm.sh
 
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ready2rip-deb-rpm-${{ matrix.arch }}
           path: |
