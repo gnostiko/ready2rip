@@ -98,12 +98,19 @@ _TRACK_LINE_RE = re.compile(
 _FREEDB_RE = re.compile(r'CDDB discid:\s*([0-9a-fA-F]+)', re.IGNORECASE)
 
 
-def probe_disc(device: str = '/dev/sr0') -> DiscInfo | None:
+def probe_disc(
+    device: str = '/dev/sr0',
+    *,
+    runner=None,
+    timeout: float = 20,
+) -> DiscInfo | None:
     """Query *device* with ``cdparanoia -Q`` and parse the TOC.
 
     Returns ``None`` if cdparanoia is missing, the device cannot be read,
     or no audio tracks are found. Data tracks (ioctl TOC) are attached when
     the kernel exposes them; INDEX 00 pregaps are filled later at rip start.
+
+    *runner*, when given, runs the probe command so a caller can cancel it.
     """
     from ready2rip.util import validate_device_path
 
@@ -122,7 +129,10 @@ def probe_disc(device: str = '/dev/sr0') -> DiscInfo | None:
         probe_cmd = [cdparanoia, '-Q', '-d', device]
         # Start a new session so a timed-out probe does not leave orphans
         # holding the device open.
-        completed = run_tool(probe_cmd, timeout=20, start_new_session=True)
+        if runner is not None:
+            completed = runner(probe_cmd, timeout=timeout)
+        else:
+            completed = run_tool(probe_cmd, timeout=timeout, start_new_session=True)
     except (OSError, subprocess.TimeoutExpired):
         return None
 

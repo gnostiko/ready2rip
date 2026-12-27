@@ -135,7 +135,10 @@ def test_two_pane_layout_is_wired_in_the_window() -> None:
     assert '<property name="name">split</property>' in ui
     assert '_sync_window_chrome' in window
     styles = (_SRC / 'window_styles.py').read_text(encoding='utf-8')
-    assert 'background-color: var(--sidebar-bg-color);' in styles
+    from ready2rip.window_styles import window_css
+
+    assert 'var(--sidebar-bg-color)' in styles
+    assert 'background-color: var(--sidebar-bg-color);' in window_css()
     assert (
         '.ready2rip-track-header {\n    /* Match Adwaita dim-label readability without competing with track rows. */\n    opacity: 0.65;'
         in styles

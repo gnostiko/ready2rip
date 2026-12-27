@@ -328,14 +328,11 @@ class RipEngine(
         notes.extend(art_notes)
         if cover_path is not None:
             notes.append(f'Cover art saved: {cover_path}')
-            if rip_log is not None:
-                rip_log.notes.append(f'Cover art saved before rip: {cover_path}')
 
         ar_verifier: AccurateRipVerifier | None = None
         if job.verify_accuraterip and job.disc_info is not None:
             ar_verifier = AccurateRipVerifier(sample_offset=0)
             status = ar_verifier.prepare(job.disc_info)
-            notes.append(status)
             if job.sample_offset:
                 notes.append(
                     f'Read offset {job.sample_offset} samples applied during extraction (-O)'
@@ -521,9 +518,10 @@ class RipEngine(
                     run_ffmpeg=self._run_capture_text,
                     is_cancelled=lambda: self._cancelled,
                 )
-        ctx.notes.extend(rg_notes)
         if ctx.rip_log is not None:
             ctx.rip_log.replaygain_notes.extend(rg_notes)
+        else:
+            ctx.notes.extend(rg_notes)
 
     def _stage_cue(self, ctx: RipRunContext) -> None:
         """Write multi-file CUE sheets for lossless (and ALAC) encodes."""
@@ -559,8 +557,6 @@ class RipEngine(
                     wrote_cue = True
                     ctx.outputs.append(cue_path)
                     ctx.notes.append(f'CUE sheet: {cue_path.name}')
-                    if ctx.rip_log is not None:
-                        ctx.rip_log.notes.append(f'CUE sheet (multi-file): {cue_path.name}')
             except Exception as cue_exc:
                 log.warning('Failed to write multi-file CUE: %s', cue_exc)
                 ctx.notes.append(f'CUE sheet warning: {cue_exc}')

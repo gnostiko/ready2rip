@@ -56,6 +56,14 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.7.1" date="2026-12-26">
+      <description>
+        <ul>
+          <li>Drive offset detection is faster and reports a clearer result</li>
+          <li>Rip logs are shorter and easier to read</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-12-26">
       <description>
         <ul>

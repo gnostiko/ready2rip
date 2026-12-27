@@ -20,6 +20,14 @@ from dataclasses import dataclass, field
 # CDDA: 44100 Hz stereo, 16-bit → 2352 bytes/sector → 588 frames/sector
 FRAMES_PER_SECTOR = 588
 
+_STAT_LABEL_WIDTH = max(len('Error correction'), len('Read activity'))
+
+
+def _stat_line(label: str, body: str) -> str:
+    """Pad *label* so summary colons share one column."""
+    return f'{label:<{_STAT_LABEL_WIDTH}} : {body}'
+
+
 # ##: <cb_id> [<stage>] @ <frame>
 _PROGRESS_RE = re.compile(
     r'##:\s*(\d+)\s*\[([a-z_]+)\]\s*@\s*(-?\d+)',
@@ -195,13 +203,16 @@ class ParanoiaStats:
         if self.backoff:
             parts.append(f'backoff={self.backoff}')
         if parts:
-            lines.append('Error correction     : ' + ', '.join(parts))
+            lines.append(_stat_line('Error correction', ', '.join(parts)))
         else:
-            lines.append('Error correction     : none required')
+            lines.append(_stat_line('Error correction', 'none required'))
         # Optional activity footprint for forensics.
         if self.reads or self.verifies:
             lines.append(
-                f'Read activity         : {self.reads} reads, {self.verifies} verify passes'
+                _stat_line(
+                    'Read activity',
+                    f'{self.reads} reads, {self.verifies} verify passes',
+                )
             )
 
         for pos in self.suspicious_msf_labels():

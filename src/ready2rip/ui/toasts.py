@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Adw.Toast helpers that only use APIs present on libadwaita 1.5+."""
+"""Adw.Toast helpers for libadwaita 1.8 and newer."""
 
 from __future__ import annotations
 
@@ -31,9 +31,6 @@ def make_toast(
         toast.set_button_label(button)
         if on_button is not None:
             toast.connect('button-clicked', lambda *_: on_button())
-    if high_priority and hasattr(toast, 'set_priority') and hasattr(Adw, 'ToastPriority'):
-        try:
-            toast.set_priority(Adw.ToastPriority.HIGH)
-        except (AttributeError, TypeError):
-            pass
+    if high_priority:
+        toast.set_priority(Adw.ToastPriority.HIGH)
     return toast

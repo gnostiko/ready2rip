@@ -365,7 +365,7 @@ class PreferencesController:
         apply_icon(btn, 'folder-open-symbolic', display=self.window.get_display())
         btn.add_css_class('flat')
         btn.set_valign(Gtk.Align.CENTER)
-        btn.set_tooltip_text(_('Choose folder'))
+        btn.set_tooltip_text(_('Choose Folder'))
         btn.connect('clicked', on_clicked)
         return btn
 

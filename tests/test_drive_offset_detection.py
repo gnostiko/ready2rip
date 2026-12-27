@@ -124,7 +124,7 @@ def test_failed_confirms_keep_the_matched_offset_in_the_message(
         cancelled=lambda: False,
     )
     assert ok is False
-    assert reason == 'AccurateRip matched +6, but the confirm read failed'
+    assert reason == 'The confirm read failed.'
 
 
 def test_cancel_kills_the_active_child_process_group() -> None:
@@ -282,3 +282,109 @@ def test_close_during_detection_does_not_save_or_touch_widgets(gtk_dialog, monke
     assert dialog._prog_title.get_label() == title_before
     assert dialog._update_progress('Reading track 1', 0.2) == GLib.SOURCE_REMOVE
     assert dialog._prog_title.get_label() == title_before
+
+
+def test_progress_fraction_reaches_the_dialog(gtk_dialog) -> None:
+    dialog, _store = gtk_dialog
+    dialog._show_page('progress')
+    assert dialog._update_progress('Checking offsets', 0.45) is False
+    assert dialog._progress.get_fraction() == 0.45
+    assert dialog._prog_title.get_label() == 'Checking offsets'
+    assert dialog._cancel_btn.get_label() == 'Cancel'
+
+
+def test_drive_polling_pauses_while_setup_is_open() -> None:
+    gi = pytest.importorskip('gi')
+    gi.require_version('Gtk', '4.0')
+    from ready2rip.startup_gate import StartupGate
+    from ready2rip.ui.window_drive import DriveMonitorMixin
+
+    started: list[str] = []
+    gate = StartupGate()
+    gate.open_setup()
+    host = type('Host', (), {})()
+    host.startup_gate = gate
+    host._ripping = False
+    host._rip_art_pending = False
+    host._probe_in_flight = False
+    host._poll_in_flight = False
+    host._current_device = lambda: started.append('poll') or '/dev/sr0'
+    DriveMonitorMixin._poll_drive(host, force_refresh=False)
+    assert started == []
+    assert host._poll_in_flight is False
+
+
+def test_cancel_during_toc_fetch_and_mmc_ends_promptly(monkeypatch) -> None:
+    import ready2rip.drive_setup as ds
+
+    def slow_probe(_device, *, runner=None, timeout=20):
+        if runner is not None:
+            runner(['sleep', '30'], timeout=timeout)
+        time.sleep(30)
+        return None
+
+    monkeypatch.setattr(ds, 'probe_disc', slow_probe)
+    started = time.monotonic()
+
+    def cancel_soon() -> None:
+        time.sleep(0.2)
+        ds.cancel_active_calibration()
+
+    threading.Thread(target=cancel_soon, daemon=True).start()
+    result = ds.calibrate_drive_offset('/dev/sr0', should_cancel=lambda: False)
+    assert result.message == 'Detection cancelled.'
+    assert time.monotonic() - started < 2.0
+
+    info = _cancel_disc()
+    monkeypatch.setattr(ds, 'probe_disc', lambda _device, **_kwargs: info)
+    monkeypatch.setattr(
+        ds,
+        'disc_ids_from_info',
+        lambda _info: type('Ids', (), {'disc_id_string': 'disc'})(),
+    )
+
+    def slow_fetch(_ids):
+        time.sleep(30)
+        return None
+
+    monkeypatch.setattr(ds, 'fetch_database', slow_fetch)
+    started = time.monotonic()
+    threading.Thread(target=cancel_soon, daemon=True).start()
+    result = ds.calibrate_drive_offset('/dev/sr0', should_cancel=lambda: False)
+    assert result.message == 'Detection cancelled.'
+    assert time.monotonic() - started < 2.0
+
+    run = ds._CalibrationRun(lambda: False)
+    monkeypatch.setattr(ds, '_ACTIVE_RUN', run)
+
+    class FakeMmc:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read_raw_sectors(self, _lba, _count):
+            time.sleep(0.3)
+            return b'\x00' * 2352
+
+    monkeypatch.setattr('ready2rip.disc.mmc.MmcDevice', lambda _device: FakeMmc())
+    started = time.monotonic()
+
+    def stop_mmc() -> None:
+        time.sleep(0.2)
+        run.request_stop()
+
+    threading.Thread(target=stop_mmc, daemon=True).start()
+    with pytest.raises(ds.CalibrationCancelled):
+        ds._read_cdda_span_mmc('/dev/sr0', 0, 64)
+    assert time.monotonic() - started < 2.0
+
+
+def _cancel_disc():
+    from ready2rip.disc.probe import DiscInfo, TrackInfo
+
+    return DiscInfo(
+        device='/dev/sr0',
+        tracks=[TrackInfo(number=1, start_sector=0, length_sectors=1000)],
+    )

@@ -139,6 +139,7 @@ class DriveMonitorMixin:
             or getattr(self, '_rip_art_pending', False)
             or self._probe_in_flight
             or self._poll_in_flight
+            or self.startup_gate.setup_dialog_open
         ):
             return
         device = self._current_device()
@@ -568,6 +569,8 @@ class DriveMonitorMixin:
             elif self._pending_auto_lookup:
                 self._pending_auto_lookup = False
                 self._start_metadata_lookup()
+            if not getattr(self, '_closed', False):
+                self._poll_drive(force_refresh=True)
         return pending
 
     def _note_drive_offset_ready(self) -> None:

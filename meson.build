@@ -1,7 +1,7 @@
 project(
   'ready2rip',
   'c',
-  version: '0.7.0',
+  version: '0.7.1',
   meson_version: '>= 1.0.0',
   default_options: ['warning_level=2', 'prefix=/usr'],
 )
@@ -59,3 +59,30 @@ gnome.post_install(
   gtk_update_icon_cache: true,
   update_desktop_database: true,
 )
+
+# Pre-compile the installed package so the first launch does not write bytecode.
+meson.add_install_script(
+  py_installation,
+  '-c',
+  '''
+import compileall
+import os
+import sys
+
+target = os.path.join(
+    os.environ['MESON_INSTALL_DESTDIR_PREFIX'],
+    '@0@',
+)
+ok = compileall.compile_dir(
+    target,
+    ddir='@1@',
+    force=True,
+    quiet=1,
+)
+sys.exit(0 if ok else 1)
+'''.format(
+    get_option('datadir') / meson.project_name() / 'ready2rip',
+    pkgdatadir / 'ready2rip',
+  ),
+)
+

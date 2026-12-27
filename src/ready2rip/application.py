@@ -248,13 +248,13 @@ _COMMENTS = N_(
 def build_about_dialog() -> Adw.AboutDialog:
     """About dialog from the AppStream metainfo (release notes included).
 
-    ``Adw.AboutDialog.new_from_appdata`` (libadwaita 1.5+) fills the name, icon,
-    developer, version, links, license and "What's New" from the metainfo
-    GResource. Without the resource (or on older libadwaita) the same fields are
-    set by hand. Stock layout only; no reaching into the dialog's children.
+    ``Adw.AboutDialog.new_from_appdata`` fills the name, icon, developer,
+    version, links, license and "What's New" from the metainfo GResource.
+    Without the compiled resource the same fields are set by hand. Stock
+    layout only; no reaching into the dialog's children.
     """
     about = None
-    if register_resources() and hasattr(Adw.AboutDialog, 'new_from_appdata'):
+    if register_resources():
         try:
             about = Adw.AboutDialog.new_from_appdata(METAINFO_RESOURCE, config.APPLICATION_VERSION)
         except Exception:

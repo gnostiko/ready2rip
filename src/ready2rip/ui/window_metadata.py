@@ -681,7 +681,13 @@ class MetadataActionsMixin:
             return
         self._save_metadata_cache()
         if count:
-            self._toast(_('Lyrics found for {count} track(s)').format(count=count))
+            self._toast(
+                ngettext(
+                    'Lyrics found for {count} track',
+                    'Lyrics found for {count} tracks',
+                    count,
+                ).format(count=count)
+            )
         else:
             self._toast(_('No lyrics found'))
 
@@ -757,7 +763,7 @@ class MetadataActionsMixin:
             images.add_mime_type(mime)
         filters.append(images)
         all_files = Gtk.FileFilter()
-        all_files.set_name(_('All files'))
+        all_files.set_name(_('All Files'))
         all_files.add_pattern('*')
         filters.append(all_files)
         dialog.set_filters(filters)

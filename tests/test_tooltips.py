@@ -133,7 +133,7 @@ def test_checkbox_and_extras_tooltips_are_short_and_consistent() -> None:
     rip = (SRC / 'ui' / 'window_rip.py').read_text(encoding='utf-8')
     assert "select_all.set_tooltip_text(_('Select all tracks'))" in album
     assert "_('Include track {n}').format(n=f'{number:02d}')" in album
-    assert "_('Include track {n}').format(n=f'{number:02d}')" in rip
+    assert 'track_include_label' in rip
     assert "'Select all tracks'" in rip
     assert (
         'Not used while Copy Image is on' in rip or "_('Unavailable while Copy Image is on')" in rip

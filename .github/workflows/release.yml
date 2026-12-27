@@ -52,7 +52,7 @@ env:
 jobs:
   draft:
     name: Create draft release
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
@@ -75,7 +75,7 @@ jobs:
   upload:
     name: Upload assets to draft
     needs: [draft, build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
@@ -101,7 +101,7 @@ jobs:
   publish:
     name: Publish release
     needs: [draft, build, upload]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:

@@ -20,19 +20,28 @@ def window_css() -> str:
     Prefer stock AdwEntryRow and PreferencesGroup metrics for Album.
     Cover size is set via widget size_request, not CSS, so resize does not
     force a stylesheet reload.
+
+    GTK 4.16 and newer use CSS variables and ``color-mix()``.
     """
-    return """
+    sidebar_bg = 'var(--sidebar-bg-color)'
+    sidebar_backdrop = 'var(--sidebar-backdrop-color)'
+    empty_cover = 'color-mix(in srgb, var(--window-fg-color) 6%, transparent)'
+    placeholder = 'color-mix(in srgb, var(--window-fg-color) 35%, transparent)'
+    accent = 'var(--accent-bg-color)'
+    window_bg = 'var(--window-bg-color)'
+    wash = 'color-mix(in srgb, currentColor 8%, transparent)'
+    css = """
 .ready2rip-sidebar-toolbar,
 .ready2rip-sidebar-toolbar headerbar,
 .ready2rip-sidebar-pane,
 .ready2rip-sidebar-pane > viewport {
-    background-color: var(--sidebar-bg-color);
+    background-color: __SIDEBAR_BG__;
 }
 window:backdrop .ready2rip-sidebar-toolbar,
 window:backdrop .ready2rip-sidebar-toolbar headerbar,
 window:backdrop .ready2rip-sidebar-pane,
 window:backdrop .ready2rip-sidebar-pane > viewport {
-    background-color: var(--sidebar-backdrop-color);
+    background-color: __SIDEBAR_BACKDROP__;
 }
 
 .ready2rip-art-group {
@@ -64,17 +73,17 @@ window:backdrop .ready2rip-sidebar-pane > viewport {
     box-shadow: none;
 }
 .ready2rip-cover-frame.ready2rip-cover-empty {
-    background-color: color-mix(in srgb, var(--window-fg-color) 6%, transparent);
+    background-color: __EMPTY_COVER__;
 }
 .ready2rip-cover-frame.ready2rip-cover-drop {
     /* No resting border, so the drop highlight has to set the full border. */
-    border: 2px solid var(--accent-bg-color);
+    border: 2px solid __ACCENT__;
 }
 .ready2rip-cover-picture {
     border-radius: 12px;
 }
 image.ready2rip-cover-placeholder {
-    color: color-mix(in srgb, var(--window-fg-color) 35%, transparent);
+    color: __PLACEHOLDER__;
 }
 /* Background/foreground from libadwaita .osd (incl. High Contrast). */
 label.ready2rip-cover-bubble {
@@ -93,7 +102,7 @@ label.ready2rip-cover-bubble {
 }
 
 .ready2rip-rip-bar {
-    background-color: var(--window-bg-color);
+    background-color: __WINDOW_BG__;
     min-height: 48px;
 }
 
@@ -107,7 +116,7 @@ button.ready2rip-setup-icon:hover {
 /* Find Release: cover thumbnails (Adwaita 6px radius for small images). */
 .ready2rip-release-thumb {
     border-radius: 6px;
-    background-color: color-mix(in srgb, currentColor 8%, transparent);
+    background-color: __WASH__;
 }
 
 /* Match AdwActionRow / AdwEntryRow: 12px side inset, 50px header band. */
@@ -158,7 +167,7 @@ button.ready2rip-track-extras-toggle {
 }
 button.ready2rip-track-extras-toggle:checked,
 button.ready2rip-track-extras-toggle:checked:hover {
-    background: color-mix(in srgb, currentColor 8%, transparent);
+    background: __WASH__;
     box-shadow: none;
 }
 button.ready2rip-track-extras-toggle image.ready2rip-track-extras-arrow {
@@ -202,6 +211,15 @@ entry.ready2rip-track-entry {
     min-height: 34px;
 }
 """
+    return (
+        css.replace('__SIDEBAR_BG__', sidebar_bg)
+        .replace('__SIDEBAR_BACKDROP__', sidebar_backdrop)
+        .replace('__EMPTY_COVER__', empty_cover)
+        .replace('__PLACEHOLDER__', placeholder)
+        .replace('__ACCENT__', accent)
+        .replace('__WINDOW_BG__', window_bg)
+        .replace('__WASH__', wash)
+    )
 
 
 def progress_value_text(fraction: float, status: str = '') -> str:

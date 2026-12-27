@@ -41,33 +41,36 @@ _GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 
 
 def present_keyboard_shortcuts(parent: Gtk.Window | None) -> None:
-    """Show the keyboard shortcuts dialog (Adw.ShortcutsDialog, libadwaita 1.8+)."""
-    if not (
-        hasattr(Adw, 'ShortcutsDialog')
-        and hasattr(Adw, 'ShortcutsSection')
-        and hasattr(Adw, 'ShortcutsItem')
-    ):
-        log.warning('Adw.ShortcutsDialog is unavailable; keyboard shortcuts not shown')
-        return
+    """Show keyboard shortcuts with Adw.ShortcutsDialog."""
     try:
-        _adw_shortcuts_dialog().present(parent)
+        dialog = _adw_shortcuts_dialog()
+        dialog.present(parent)
     except Exception:
         log.exception('Failed to present keyboard shortcuts dialog')
 
 
-def _adw_shortcuts_dialog() -> Adw.Dialog:
-    dialog = Adw.ShortcutsDialog()
+def _shortcuts_sections() -> list[Adw.ShortcutsSection]:
+    sections: list[Adw.ShortcutsSection] = []
     for title, rows in _GROUPS:
         section = Adw.ShortcutsSection(title=_(title))
         for name, accel in rows:
-            if name == 'Rip':
-                # Translators: shortcut label for starting a rip.
-                label = C_('shortcut', 'Rip')
-            elif name == 'Quit':
-                # Translators: shortcut label for quitting the application.
-                label = C_('shortcut', 'Quit')
-            else:
-                label = _(name)
-            section.add(Adw.ShortcutsItem.new(label, accel))
+            section.add(Adw.ShortcutsItem.new(_shortcut_label(name), accel))
+        sections.append(section)
+    return sections
+
+
+def _adw_shortcuts_dialog() -> Adw.ShortcutsDialog:
+    dialog = Adw.ShortcutsDialog()
+    for section in _shortcuts_sections():
         dialog.add(section)
     return dialog
+
+
+def _shortcut_label(name: str) -> str:
+    if name == 'Rip':
+        # Translators: shortcut label for starting a rip.
+        return C_('shortcut', 'Rip')
+    if name == 'Quit':
+        # Translators: shortcut label for quitting the application.
+        return C_('shortcut', 'Quit')
+    return _(name)

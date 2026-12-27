@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from ready2rip.accuraterip import (
     FRAME_450,
@@ -114,6 +115,14 @@ def _patch_disagreeing_frame_450(monkeypatch) -> None:
 def test_disagreeing_frame_450_hits_return_none(monkeypatch) -> None:
     info, db = _two_track_disc()
     _patch_disagreeing_frame_450(monkeypatch)
+    monkeypatch.setattr(
+        'ready2rip.drive_setup._confirm_frame_450_window',
+        lambda *_args, **_kwargs: False,
+    )
+    monkeypatch.setattr(
+        'ready2rip.drive_setup._confirm_offset_full_track',
+        lambda **_kwargs: False,
+    )
     result = _calibrate_sector_450(
         '/dev/sr0',
         info,
@@ -128,10 +137,99 @@ def test_disagreeing_frame_450_hits_return_none(monkeypatch) -> None:
     assert result is None
 
 
-def test_disagreeing_frame_450_allows_full_track_scan(monkeypatch) -> None:
+def test_frame_450_agreement_accepts_plus_six_without_full_track_confirm(monkeypatch) -> None:
     info, db = _two_track_disc()
-    _patch_disagreeing_frame_450(monkeypatch)
-    monkeypatch.setattr('ready2rip.drive_setup.probe_disc', lambda _device: info)
+    full_calls: list[object] = []
+    confirm_tracks: list[int] = []
+
+    monkeypatch.setattr(
+        'ready2rip.drive_setup._read_cdda_span',
+        lambda _device, _start, _end: memoryview(b'\x01\x00\x00\x00'),
+    )
+    monkeypatch.setattr(
+        'ready2rip.drive_setup.scan_checksum_450_offsets',
+        lambda *_args, **_kwargs: [6],
+    )
+
+    def window_confirm(_device, track, _db, offset):
+        confirm_tracks.append(track.number)
+        return offset == 6
+
+    monkeypatch.setattr('ready2rip.drive_setup._confirm_frame_450_window', window_confirm)
+    monkeypatch.setattr(
+        'ready2rip.drive_setup._confirm_offset_full_track',
+        lambda **kwargs: full_calls.append(kwargs) or True,
+    )
+    result = _calibrate_sector_450(
+        '/dev/sr0',
+        info,
+        db,
+        'disc',
+        deadline=time.monotonic() + 30,
+        progress=lambda _msg, _frac: None,
+        cancelled=lambda: False,
+        timed_out=lambda: False,
+        cdparanoia='cdparanoia',
+    )
+    assert result is not None and result.success is True
+    assert result.offset == 6
+    assert full_calls == []
+    assert confirm_tracks == []
+    assert result.track_number == 2
+
+
+def test_negative_offset_confirms_on_track_one(monkeypatch) -> None:
+    info = DiscInfo(
+        device='/dev/sr0',
+        tracks=[
+            TrackInfo(number=1, start_sector=0, length_sectors=20_000),
+            TrackInfo(number=2, start_sector=20_000, length_sectors=20_000),
+        ],
+    )
+    db = AccurateRipDatabase(
+        by_track={1: [(11, 3)]},
+        checksum_450={1: [(101, 4)]},
+    )
+    seen: list[int] = []
+    monkeypatch.setattr(
+        'ready2rip.drive_setup._read_cdda_span',
+        lambda _device, _start, _end: memoryview(b'\x01\x00\x00\x00'),
+    )
+    monkeypatch.setattr(
+        'ready2rip.drive_setup.scan_checksum_450_offsets',
+        lambda *_args, **_kwargs: [-6],
+    )
+
+    def window_confirm(_device, track, _db, offset):
+        seen.append(track.number)
+        return offset == -6
+
+    monkeypatch.setattr('ready2rip.drive_setup._confirm_frame_450_window', window_confirm)
+    monkeypatch.setattr(
+        'ready2rip.drive_setup._confirm_offset_full_track',
+        lambda **_kwargs: False,
+    )
+    result = _calibrate_sector_450(
+        '/dev/sr0',
+        info,
+        db,
+        'disc',
+        deadline=time.monotonic() + 30,
+        progress=lambda _msg, _frac: None,
+        cancelled=lambda: False,
+        timed_out=lambda: False,
+        cdparanoia='cdparanoia',
+    )
+    assert result is not None and result.offset == -6
+    assert seen == [1]
+
+
+def test_fallback_stops_after_the_first_confirmed_edge_track(monkeypatch) -> None:
+    info, db = _two_track_disc()
+    db.by_track = {1: [(11, 4)], 2: [(22, 4)]}
+    reads: list[int] = []
+
+    monkeypatch.setattr('ready2rip.drive_setup.probe_disc', lambda _device, **_kwargs: info)
     monkeypatch.setattr(
         'ready2rip.drive_setup.disc_ids_from_info',
         lambda _info: type('Ids', (), {'disc_id_string': 'disc'})(),
@@ -141,9 +239,59 @@ def test_disagreeing_frame_450_allows_full_track_scan(monkeypatch) -> None:
         lambda _ids: AccurateRipFetchResult(database=db),
     )
     monkeypatch.setattr('ready2rip.drive_setup.find_cdparanoia', lambda: 'cdparanoia')
+    monkeypatch.setattr('ready2rip.drive_setup._listed_offset_for_device', lambda _device: None)
+    monkeypatch.setattr('ready2rip.drive_setup._calibrate_sector_450', lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        'ready2rip.drive_setup._calibration_tracks',
+        lambda _info, **_kwargs: [info.tracks[1], info.tracks[0]],
+    )
+
+    def fake_tool(cmd, **_kwargs):
+        # Track number is the argument before the wav path.
+        reads.append(int(cmd[-2]))
+        Path(cmd[-1]).write_bytes(b'RIFF' + b'\x00' * 2000)
+        return None
+
+    monkeypatch.setattr('ready2rip.drive_setup._run_calibration_tool', fake_tool)
+    monkeypatch.setattr(
+        'ready2rip.drive_setup.load_cdda_wav_samples',
+        lambda _path: memoryview(b'\x00\x00\x00\x00' * 32).cast('I'),
+    )
+    monkeypatch.setattr(
+        'ready2rip.drive_setup._scan_offsets',
+        lambda *_args, **_kwargs: [(6, 4)],
+    )
+    monkeypatch.setattr(
+        'ready2rip.drive_setup._confirm_found_offsets',
+        lambda found, **kwargs: ([(6, 4)], '') if kwargs['track'].number == 2 else ([], 'no'),
+    )
+    result = _calibrate_drive_offset(
+        '/dev/sr0',
+        run=_CalibrationRun(None),
+        on_progress=None,
+    )
+    assert result.success is True
+    assert result.offset == 6
+    assert reads == [2]
+
+
+def test_disagreeing_frame_450_allows_full_track_scan(monkeypatch) -> None:
+    info, db = _two_track_disc()
+    _patch_disagreeing_frame_450(monkeypatch)
+    monkeypatch.setattr('ready2rip.drive_setup.probe_disc', lambda _device, **_kwargs: info)
+    monkeypatch.setattr(
+        'ready2rip.drive_setup.disc_ids_from_info',
+        lambda _info: type('Ids', (), {'disc_id_string': 'disc'})(),
+    )
+    monkeypatch.setattr(
+        'ready2rip.drive_setup.fetch_database',
+        lambda _ids: AccurateRipFetchResult(database=db),
+    )
+    monkeypatch.setattr('ready2rip.drive_setup.find_cdparanoia', lambda: 'cdparanoia')
+    monkeypatch.setattr('ready2rip.drive_setup._listed_offset_for_device', lambda _device: None)
     entered = {'full_track': False}
 
-    def fake_tracks(_info):
+    def fake_tracks(_info, **_kwargs):
         entered['full_track'] = True
         return []
 

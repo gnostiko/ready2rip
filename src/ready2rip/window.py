@@ -237,7 +237,7 @@ class Ready2RipWindow(
         self._track_compact = False
         self._track_tight = False
         self._active_size_classes: set[str] = set()
-        self._art_layout_view = None
+        self._art_layout_view: Adw.MultiLayoutView | None = None
         self._album_field_rows: list[Gtk.Widget] = []
         self._album_title_row: Adw.EntryRow | None = None
         self._album_artist_row: Adw.EntryRow | None = None
@@ -357,6 +357,7 @@ class Ready2RipWindow(
         # Title the Tracks group early so the disc page is ready before a disc loads.
         self.track_edit_group.set_title(_('Tracks'))
         self.art_group.set_title('')
+        self._setup_art_breakpoint()
         self._sync_disc_layout()
         self.connect('close-request', self._on_close_request)
         # Do not touch the optical drive during construction — cdparanoia / ioctl
@@ -833,7 +834,6 @@ class Ready2RipWindow(
         focus.connect('leave', self._on_cover_focus_leave)
         self.cover_frame.add_controller(focus)
 
-        self._setup_art_breakpoint()
         # Re-fit when the window is resized, (un)maximized, or the disc page is
         # shown; wide layout matches the Album list height (see _cover_edge_for_window).
         for prop in ('default-width', 'default-height', 'maximized', 'fullscreened'):
@@ -844,7 +844,7 @@ class Ready2RipWindow(
         self.stack.connect('notify::visible-child', self._on_stack_visible_child)
 
     def _setup_art_breakpoint(self) -> None:
-        """Wide / narrow / compact / tight size classes via Adw.Breakpoint (libadwaita ≥ 1.4).
+        """Wide / narrow / compact / tight size classes via Adw.Breakpoint.
 
         HIG "Scaling & Adaptiveness": support down to 360×294 and switch layouts
         with breakpoints. Breakpoints need an explicit minimum size request.
@@ -854,8 +854,6 @@ class Ready2RipWindow(
         self._track_tight = False
         self._active_size_classes = set()
         self._art_layout_view = self._build_art_layout_view()
-        if not (hasattr(self, 'add_breakpoint') and hasattr(Adw, 'Breakpoint')):
-            return
         for name, condition_text in (
             ('two-pane', TWO_PANE_CONDITION),
             ('narrow', NARROW_CONDITION),
@@ -888,16 +886,13 @@ class Ready2RipWindow(
             breakpoint.connect('unapply', self._on_size_class_changed, False, name)
             self.add_breakpoint(breakpoint)
 
-    def _build_art_layout_view(self):
-        """Artwork + Album in an AdwMultiLayoutView (libadwaita ≥ 1.6), else None.
+    def _build_art_layout_view(self) -> Adw.MultiLayoutView:
+        """Artwork + Album in an Adw.MultiLayoutView.
 
         Two layouts share the same children through slots: *wide* puts Artwork
         beside Album, *narrow* stacks it centered above. 18 px is the Adwaita
         spacing between adjacent groups.
         """
-        if not hasattr(Adw, 'MultiLayoutView'):
-            self._attach_art_album_grid(stacked=False)
-            return None
         grid = self.art_album_row
         for child in (self.art_group, self.album_edit_group):
             if child.get_parent() is grid:
@@ -939,33 +934,6 @@ class Ready2RipWindow(
         grid.attach(view, 0, 0, 1, 1)
         return view
 
-    def _attach_art_album_grid(self, *, stacked: bool = False) -> None:
-        """Artwork beside Album (wide) or centered above it (narrow)."""
-        self._art_stacked = stacked
-        grid = self.art_album_row
-        art = self.art_group
-        album = self.album_edit_group
-        if art.get_parent() is grid:
-            grid.remove(art)
-        if album.get_parent() is grid:
-            grid.remove(album)
-        # Non-homogeneous: art column tracks the square cover; Album fills rest.
-        # 18px is Adwaita's medium spacing between adjacent preference groups.
-        grid.set_column_homogeneous(False)
-        grid.set_column_spacing(18)
-        art.set_hexpand(False)
-        art.set_halign(Gtk.Align.CENTER if stacked else Gtk.Align.START)
-        art.set_valign(Gtk.Align.START if stacked else Gtk.Align.END)
-        album.set_hexpand(True)
-        album.set_halign(Gtk.Align.FILL)
-        grid.set_row_spacing(18 if stacked else 0)
-        grid.attach(art, 0, 0, 1, 1)
-        if stacked:
-            grid.attach(album, 0, 1, 1, 1)
-        else:
-            grid.attach(album, 1, 0, 1, 1)
-        self._on_art_album_geometry()
-
     def _on_art_layout_changed(self, _view, *_args) -> None:
         if self._two_pane:
             # Switching the hidden stacked layout can pull Artwork back into
@@ -983,9 +951,6 @@ class Ready2RipWindow(
             self._active_size_classes.add(name)
         else:
             self._active_size_classes.discard(name)
-        if self._art_layout_view is None:
-            # libadwaita 1.4–1.5: no MultiLayoutView, re-attach grid cells.
-            self._attach_art_album_grid(stacked=bool(self._active_size_classes - {'two-pane'}))
         compact = bool({'compact', 'tight'} & self._active_size_classes)
         tight = 'tight' in self._active_size_classes
         if compact != self._track_compact or tight != self._track_tight:
@@ -1133,7 +1098,9 @@ class Ready2RipWindow(
             if not two_pane:
                 self._apply_art_stacked(self._art_layout_is_narrow())
             return
-        view = getattr(self, '_art_layout_view', None)
+        view = self._art_layout_view
+        if view is None:
+            return
         for widget in (
             self.art_group,
             self.album_edit_group,
@@ -1159,17 +1126,14 @@ class Ready2RipWindow(
             self.disc_layout_stack.set_visible_child_name(LAYOUT_STACKED)
             self._art_stacked = True
         else:
-            if view is not None:
-                # The view keeps the slot after unparent(); swap in a temporary
-                # child so the same widgets can be attached again.
-                if self.art_group.get_parent() is None:
-                    view.set_child('art', Gtk.Box())
-                if self.album_edit_group.get_parent() is None:
-                    view.set_child('album', Gtk.Box())
-                view.set_child('art', self.art_group)
-                view.set_child('album', self.album_edit_group)
-            else:
-                self._attach_art_album_grid(stacked=self._art_layout_is_narrow())
+            # The view keeps the slot after unparent(); swap in a temporary
+            # child so the same widgets can be attached again.
+            if self.art_group.get_parent() is None:
+                view.set_child('art', Gtk.Box())
+            if self.album_edit_group.get_parent() is None:
+                view.set_child('album', Gtk.Box())
+            view.set_child('art', self.art_group)
+            view.set_child('album', self.album_edit_group)
             self.content_box.append(self.track_edit_group)
             self.content_box.append(self.release_details_group)
             # Hidden two-pane chrome must not widen the stacked page.

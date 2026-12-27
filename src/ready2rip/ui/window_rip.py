@@ -116,7 +116,7 @@ class RipActionsMixin:
         if self._cancel_rip_dialog is not None:
             return
         dialog = Adw.AlertDialog(
-            heading=_('Stop ripping?'),
+            heading=_('Stop Ripping?'),
             body=_(
                 'Extraction or encoding is already in progress. '
                 'Stopping now may leave incomplete files.'
@@ -347,7 +347,7 @@ class RipActionsMixin:
             n,
         ).format(n=n, detail=detail)
         dialog = Adw.AlertDialog(
-            heading=_('Replace existing files?'),
+            heading=_('Replace Existing Files?'),
             body=body,
         )
         dialog.add_response('cancel', C_('button', 'Cancel'))
@@ -778,13 +778,20 @@ class RipActionsMixin:
             if not enabled and self.store.get().copy_image
             else None
         )
+        from ready2rip.ui.album_edit import set_accessible_label, track_include_label
+
         if self._track_select_all is not None:
             self._track_select_all.set_sensitive(enabled)
-            self._track_select_all.set_tooltip_text(tip or _('Select all tracks'))
+            select_label = tip or _('Select all tracks')
+            self._track_select_all.set_tooltip_text(select_label)
+            set_accessible_label(self._track_select_all, select_label)
         for number, check in self._track_checks.items():
             check.set_sensitive(enabled)
-            # Translators: {n} is the two-digit track number.
-            check.set_tooltip_text(tip or _('Include track {n}').format(n=f'{number:02d}'))
+            title_label = self._track_title_labels.get(number)
+            title = title_label.get_label() if title_label is not None else ''
+            include = tip or track_include_label(number, title)
+            check.set_tooltip_text(include)
+            set_accessible_label(check, include)
 
     def _sync_copy_image_ui(self) -> None:
         """Dim track selection and Portable Copy when Copy Image is on."""

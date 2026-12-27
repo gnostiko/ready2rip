@@ -46,7 +46,7 @@ def test_prefs_setup_and_status_sources_hide_sr0() -> None:
                 continue
             assert '/dev/sr0' not in stripped, f'{path}: {stripped}'
     setup = (ROOT / 'setup_dialog.py').read_text(encoding='utf-8')
-    assert 'Insert a regular store-bought CD' in setup
+    assert 'Insert a popular store-bought audio CD to calibrate your drive.' in setup
     controller = (ROOT / 'ui' / 'prefs_controller.py').read_text(encoding='utf-8')
     assert 'Disc Drive' in controller
     assert 'No disc drive connected' in controller

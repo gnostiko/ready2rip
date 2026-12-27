@@ -6,6 +6,7 @@ from __future__ import annotations
 import array
 import logging
 import os
+import re
 import sys
 import wave
 import zlib
@@ -44,6 +45,17 @@ _ENGLISH_MONTHS = (
 )
 
 
+# First dotted numeric token, optionally with a +suffix (e.g. 10.2+2.0.2).
+# Architecture triplets such as x86_64-pc-linux-gnu have no dotted number.
+_READ_VERSION_RE = re.compile(r'(?<![A-Za-z0-9_.])\d+\.\d+(?:\.\d+)*(?:\+[0-9A-Za-z.]+)?')
+
+
+def _parse_read_version(blob: str) -> str:
+    """Return the reader version from ``--version`` output, or ``''``."""
+    match = _READ_VERSION_RE.search(blob or '')
+    return match.group(0) if match else ''
+
+
 def _detect_read_backend() -> tuple[str, str]:
     """Return ``(binary path or name, version)`` for the paranoia reader."""
     try:
@@ -66,11 +78,7 @@ def _detect_read_backend() -> tuple[str, str]:
             timeout=2,
         )
         blob = (completed.stdout or '') + '\n' + (completed.stderr or '')
-        for line in blob.splitlines():
-            text = line.strip()
-            if text:
-                version = text.split()[-1] if ' ' in text else text
-                break
+        version = _parse_read_version(blob)
     except Exception:
         version = ''
     return binary, version
@@ -369,15 +377,9 @@ class RipLog:
         offset_note = (
             'calibrated' if self.offset_configured else 'NOT CALIBRATED — AccurateRip may mismatch'
         )
-        if self.overread_label == 'Yes':
-            fill = 'no silence fill'
-        elif self.overread_label == 'No':
-            fill = 'silence fill (no overread)'
-        else:
-            fill = 'partial silence fill'
         lines.append(
             f'Offset: {self.sample_offset} ({offset_note}) · '
-            f'Overread: {self.overread_label} · {fill}'
+            f'Overread: {_overread_log_text(self.overread_label)}'
         )
         lines.append('')
         return lines
@@ -419,7 +421,7 @@ class RipLog:
         if not self.rip_data_tracks:
             read_bits.append('no data tracks')
         lines.append(' · '.join(read_bits))
-        lines.append(f'Read: {read_cmd}')
+        lines.extend(self._render_read_commands(read_cmd))
 
         gap_bits = [
             'gaps kept in the disc image' if self.copy_image else 'append to previous track'
@@ -536,7 +538,7 @@ class RipLog:
             f'AccurateRip {"yes" if self.verify_accuraterip else "no"}',
         ]
         if self.ar_status:
-            db_bits.append(f'AR DB: {self.ar_status}')
+            db_bits.append(_ar_status_log_text(self.ar_status))
         lines.append(' · '.join(db_bits))
         lines.append(f'CUE: {"yes" if self.write_cue_file else "no"}')
         lines.append('')
@@ -545,11 +547,12 @@ class RipLog:
             lines.append('TOC')
             lines.append('     Track |   Start  |  Length  |   Pregap | Start sector | End sector')
             lines.append('    ------------------------------------------------------------------')
+            pregaps_known = _pregaps_known(self.disc)
             for t in self.disc.tracks:
                 end = t.start_sector + t.length_sectors - 1
                 start_lab = _msf_from_sectors(t.start_sector)
                 len_lab = _msf_from_sectors(t.length_sectors)
-                gap_lab = _msf_from_sectors(t.pregap_sectors)
+                gap_lab = _pregap_column(t.pregap_sectors, known=pregaps_known)
                 lines.append(
                     f'       {t.number:2d}  | {start_lab:>8s} | {len_lab:>8s} | '
                     f'{gap_lab:>8s} | {t.start_sector:9d}    | {end:8d}'
@@ -558,7 +561,7 @@ class RipLog:
                 end = d.start_sector + d.length_sectors - 1
                 start_lab = _msf_from_sectors(d.start_sector)
                 len_lab = _msf_from_sectors(d.length_sectors)
-                gap_lab = _msf_from_sectors(d.pregap_sectors)
+                gap_lab = _pregap_column(d.pregap_sectors, known=pregaps_known)
                 lines.append(
                     f'       {d.number:2d}  | {start_lab:>8s} | {len_lab:>8s} | '
                     f'{gap_lab:>8s} | {d.start_sector:9d}    | {end:8d}  '
@@ -629,6 +632,36 @@ class RipLog:
             speeds = ', '.join(str(speed) for speed in SECURE_RETRY_SPEEDS)
             text += f'; retries add -S {speeds}'
         return text
+
+    def _fast_first_pass_usage(self) -> str:
+        """``kept`` when every ripped track stayed on the fast pass, else ``fallback``."""
+        if self.copy_image or self.burst_mode or (self.rip_mode or '').strip().lower() == 'burst':
+            return ''
+        kept = False
+        fallback = False
+        for track in self.tracks:
+            mode = (track.extract_mode or '').strip().lower()
+            if 'after fast first pass' in mode:
+                fallback = True
+            elif 'fast first pass' in mode:
+                kept = True
+        if fallback:
+            return 'fallback'
+        if kept:
+            return 'kept'
+        return ''
+
+    def _render_read_commands(self, default_cmd: str) -> list[str]:
+        """Read command lines, including Fast First Pass and Secure fallback."""
+        usage = self._fast_first_pass_usage()
+        if usage == 'kept':
+            return [f'Read: fast first pass: {self._read_command(mode="burst")}']
+        if usage == 'fallback':
+            return [
+                f'Read: fast first pass: {self._read_command(mode="burst")}',
+                f'Secure fallback: {self._read_command(mode="secure")}',
+            ]
+        return [f'Read: {default_cmd}']
 
     def _log_filename(self, path: Path) -> str:
         """Path relative to the log directory, or the basename on another root."""
@@ -824,8 +857,9 @@ class RipLog:
             else:
                 db = 'DB checks off'
             outcome = f'Outcome: Pass {arch} · {secure} · {db}'
-            if self.outcome_summary:
-                outcome = f'{outcome} ({self.outcome_summary})'
+            extra = _outcome_summary_extra(self.outcome_summary, outcome)
+            if extra:
+                outcome = f'{outcome} ({extra})'
             lines.append(outcome)
 
         intentional_burst = (
@@ -973,6 +1007,71 @@ def title_for_track(album: AlbumMetadata | None, number: int) -> str:
     if meta and meta.title:
         return meta.title
     return f'Track {number:02d}'
+
+
+def _overread_log_text(label: str) -> str:
+    """Overread capability without repeating the capability name."""
+    text = (label or '').strip() or 'No'
+    if text == 'Yes':
+        return 'Yes'
+    if text == 'No':
+        return 'No (silence fill)'
+    if text == 'Lead-In only':
+        return 'Lead-In only (silence fill on lead-out)'
+    if text == 'Lead-Out only':
+        return 'Lead-Out only (silence fill on lead-in)'
+    return text
+
+
+def _ar_status_log_text(status: str) -> str:
+    """Drop a repeated AccurateRip prefix from the lookup status."""
+    text = (status or '').strip()
+    prefix = 'AccurateRip: '
+    if text.startswith(prefix):
+        return text[len(prefix) :]
+    return text
+
+
+def _pregaps_known(disc: DiscInfo) -> bool:
+    source = (getattr(disc, 'pregap_source', '') or '').strip().lower()
+    return bool(source) and source != 'none'
+
+
+def _pregap_column(sectors: int, *, known: bool) -> str:
+    if not known:
+        return '—'
+    return _msf_from_sectors(sectors)
+
+
+_REDUNDANT_OUTCOME_SUMMARY = frozenset(
+    {
+        'pass fail',
+        'pass ok',
+        'secure ok',
+        'burst mode',
+        'db verified',
+        'not db-verified',
+        'db checks off',
+        'secure extract',
+        'not secure ok',
+        'done',
+    }
+)
+
+
+def _outcome_summary_extra(summary: str, outcome: str) -> str:
+    """Return summary text that is not already printed on the Outcome line."""
+    shown = (outcome or '').casefold()
+    kept: list[str] = []
+    for part in (summary or '').split('·'):
+        token = part.strip()
+        if not token:
+            continue
+        folded = token.casefold()
+        if folded in shown or folded in _REDUNDANT_OUTCOME_SUMMARY:
+            continue
+        kept.append(token)
+    return ' · '.join(kept)
 
 
 def _msf_from_sectors(sectors: int) -> str:

@@ -505,8 +505,8 @@ class ExtractMixin:
             )
         try:
             attach_mmc_toc(disc)
-            source = enrich_pregaps(job.device, disc)
-            notes.append(f'Pregap detection: {source or "none"}')
+            enrich_pregaps(job.device, disc)
+            # Gaps and the TOC already name the detection source and INDEX 00 lengths.
             n_gaps = sum(1 for t in disc.tracks if t.pregap_sectors)
             if n_gaps:
                 notes.append(f'INDEX 00 pregaps on {n_gaps} audio track(s)')

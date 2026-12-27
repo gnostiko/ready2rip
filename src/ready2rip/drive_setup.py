@@ -52,8 +52,12 @@ _SCAN_SEC_PER_FOUR_MIN = 45.0
 _FOUR_MIN_SEC = 240.0
 # Leave a little room for saving results after the deadline check.
 _EXTRACT_TIMEOUT_SEC = 90
-# Short secure confirm is much cheaper than a full-track paranoia re-rip.
-_CONFIRM_TIMEOUT_SEC = 45
+# Short burst confirm is much cheaper than a full-track re-rip.
+_CONFIRM_TIMEOUT_SEC = 15
+# Keep the confirm window this many sectors clear of a lead-in/lead-out overread.
+_CONFIRM_INSET_EXTRA_SECTORS = 2
+# Listed-offset early return when AccurateRip confidence is at least this high.
+_LISTED_MATCH_CONFIDENCE = 2
 _CHILD_POLL_SEC = 0.05
 _CHILD_TERM_WAIT_SEC = 1.5
 # Try a few tracks when the first extract or match fails.
@@ -64,7 +68,7 @@ _MAX_CALIBRATION_TRACKS = 3
 _AR_SKIP_SECTORS = 5
 _AR_SKIP_FRAMES = _AR_SKIP_SECTORS * 588
 _MIN_CALIBRATION_SAMPLES = _AR_SKIP_FRAMES * 2 + 588
-# Short secure confirm window (sectors). Enough for AR edge + offset margin.
+# Short burst confirm window (sectors). Enough to compare a stable PCM slice.
 _CONFIRM_SPAN_SECTORS = 60
 # Allow a few mismatched frames at span edges (overread/silence padding).
 _CONFIRM_EDGE_SLACK_FRAMES = 588
@@ -448,8 +452,12 @@ def _calibrate_drive_offset(
     if cancelled():
         return CalibrationResult(success=False, message='Detection cancelled.')
 
-    progress('Reading disc table of contents', 0.02)
-    info = probe_disc(device)
+    progress('Reading disc', 0.02)
+
+    def _probe_runner(cmd, *, timeout: float):
+        return run.run(cmd, timeout=timeout)
+
+    info = probe_disc(device, runner=_probe_runner, timeout=8)
     if cancelled():
         return CalibrationResult(success=False, message='Detection cancelled.')
     if info is None or not info.tracks:
@@ -461,10 +469,7 @@ def _calibrate_drive_offset(
     if timed_out():
         return CalibrationResult(
             success=False,
-            message=(
-                f'Sample offset detection timed out after {int(CALIBRATION_BUDGET_SEC)}s. '
-                'Try again or enter offset manually.'
-            ),
+            message='Detection timed out.',
         )
 
     ids = disc_ids_from_info(info)
@@ -474,8 +479,8 @@ def _calibrate_drive_offset(
             message='Could not compute AccurateRip disc IDs for this disc.',
         )
 
-    progress(f'Looking up AccurateRip ({ids.disc_id_string})', 0.10)
-    fetched = fetch_database(ids)
+    progress('Looking up disc', 0.10)
+    fetched = _fetch_database_cancellable(ids, cancelled)
     if cancelled():
         return CalibrationResult(
             success=False,
@@ -494,15 +499,15 @@ def _calibrate_drive_offset(
     if fetched.not_in_db or db is None:
         return CalibrationResult(
             success=False,
-            message=(
-                'This disc is not in the database. Insert a regular store-bought CD and try again.'
-            ),
+            message='This disc is not in the database.',
             disc_id=ids.disc_id_string,
         )
 
     cdparanoia = find_cdparanoia()
     if cdparanoia is None:
         return CalibrationResult(success=False, message='cdparanoia not found')
+
+    listed_offset = _listed_offset_for_device(device)
 
     fast = _calibrate_sector_450(
         device,
@@ -514,11 +519,12 @@ def _calibrate_drive_offset(
         cancelled=cancelled,
         timed_out=timed_out,
         cdparanoia=cdparanoia,
+        listed_offset=listed_offset,
     )
     if fast is not None:
         return fast
 
-    try_tracks = _calibration_tracks(info)
+    try_tracks = _calibration_tracks(info, listed_offset=listed_offset)
     if not try_tracks:
         return CalibrationResult(
             success=False,
@@ -553,7 +559,7 @@ def _calibrate_drive_offset(
 
             extract_timeout = min(_EXTRACT_TIMEOUT_SEC, max(15, int(remaining() - 15)))
             progress(
-                f'Reading track {track.number} ({track.duration_label})',
+                f'Reading reference audio (track {index + 1} of {len(try_tracks)})',
                 0.20 + 0.05 * index,
             )
             wav_path = tmp_path / f'cal{track.number}.wav'
@@ -602,7 +608,7 @@ def _calibrate_drive_offset(
                 log.warning('WAV load failed: %s', exc)
                 continue
 
-            progress(f'Checking offsets (track {track.number})', 0.45)
+            progress('Checking offsets', 0.45)
             found = _scan_offsets(
                 samples,
                 track.number,
@@ -613,6 +619,7 @@ def _calibrate_drive_offset(
                 on_progress=on_progress,
                 should_cancel=cancelled,
                 track=track,
+                listed_offset=listed_offset,
             )
             if cancelled():
                 return CalibrationResult(
@@ -621,6 +628,7 @@ def _calibrate_drive_offset(
                     disc_id=ids.disc_id_string,
                     track_number=track.number,
                 )
+            progress('Confirming offset', 0.78)
             confirmed, confirm_error = _confirm_found_offsets(
                 found,
                 cdparanoia=cdparanoia,
@@ -642,10 +650,14 @@ def _calibrate_drive_offset(
                 )
             if confirmed:
                 track_matches[track.number] = confirmed
-                progress(
-                    f'Track {track.number} matched {len(confirmed)} offset(s)',
-                    0.84,
-                )
+                offsets = [int(off) for off, _conf in confirmed]
+                if _fallback_can_stop(offsets, track, info, track_matches):
+                    return _result_from_matches(
+                        offsets,
+                        disc_id=ids.disc_id_string,
+                        track_number=track.number,
+                    )
+                progress('Checking offsets', 0.84)
                 continue
             if confirm_error:
                 confirm_failures.append(confirm_error)
@@ -665,10 +677,7 @@ def _calibrate_drive_offset(
     if timed_out():
         return CalibrationResult(
             success=False,
-            message=(
-                f'Detection stopped after {int(CALIBRATION_BUDGET_SEC)}s without a match. '
-                'Try another store-bought CD, or enter an offset yourself.'
-            ),
+            message='Detection timed out.',
             disc_id=ids.disc_id_string,
             track_number=last_track_num,
         )
@@ -676,10 +685,7 @@ def _calibrate_drive_offset(
     if extract_failures and last_track_num is None:
         return CalibrationResult(
             success=False,
-            message=(
-                'Could not read audio from the drive. '
-                'Check the disc, close other CD apps, and try again.'
-            ),
+            message='Could not read audio from the drive.',
             disc_id=ids.disc_id_string,
         )
 
@@ -694,7 +700,7 @@ def _calibrate_drive_offset(
     if confirm_failures:
         return CalibrationResult(
             success=False,
-            message=confirm_failures[-1],
+            message='The confirm read failed.',
             disc_id=ids.disc_id_string,
             track_number=last_track_num,
             matches=[],
@@ -712,7 +718,32 @@ def _calibrate_drive_offset(
     )
 
 
-def _calibration_tracks(info: DiscInfo) -> list[TrackInfo]:
+def _listed_offset_for_device(device: str) -> int | None:
+    """Bundled or cached AccurateRip offset for *device*, without a network fetch."""
+    try:
+        from ready2rip.disc.enumerate import enumerate_optical_drives
+        from ready2rip.drive_offsets import lookup_listed_offset
+    except Exception:
+        return None
+    try:
+        drives = enumerate_optical_drives(allow_sgio=False)
+    except Exception:
+        return None
+    drive = next((item for item in drives if item.device == device), None)
+    if drive is None:
+        return None
+    try:
+        listed = lookup_listed_offset(drive.vendor, drive.model, download=False)
+    except Exception:
+        return None
+    return None if listed is None else int(listed)
+
+
+def _calibration_tracks(
+    info: DiscInfo,
+    *,
+    listed_offset: int | None = None,
+) -> list[TrackInfo]:
     """Tracks that can detect a non-zero read offset via AccurateRip.
 
     AccurateRip nulls 5 sectors at the start of track 1 and the end of the
@@ -720,7 +751,9 @@ def _calibration_tracks(info: DiscInfo) -> list[TrackInfo]:
     opposite edge with silence; that only stays invisible inside those skip
     windows. Middle tracks have no skip, so offsets like +6 never match.
 
-    Order: last track (positive offsets) → first track (negative) → others.
+    A known listed offset puts its matching edge track first. Otherwise the
+    last track is tried before track 1, because most drives have a positive
+    offset.
     """
     if not info.tracks:
         return []
@@ -733,17 +766,18 @@ def _calibration_tracks(info: DiscInfo) -> list[TrackInfo]:
     preferred: list[TrackInfo] = []
     last = by_num.get(info.track_count)
     first = by_num.get(1)
-    if last is not None and last in long_enough:
-        preferred.append(last)
-    if first is not None and first in long_enough and first not in preferred:
-        preferred.append(first)
+    if listed_offset is not None:
+        edge = _edge_track_for_offset(info, int(listed_offset))
+        ordered_edges = [edge, last, first]
+    else:
+        ordered_edges = [last, first]
+    for track in ordered_edges:
+        if track is not None and track in long_enough and track not in preferred:
+            preferred.append(track)
 
-    # Longer remaining tracks next — still unlikely to match non-zero offsets,
-    # but useful if first/last lack AccurateRip entries.
     rest = sorted(
         (t for t in long_enough if t not in preferred),
         key=lambda t: t.length_sectors,
-        reverse=True,
     )
     preferred.extend(rest)
     return preferred[:_MAX_CALIBRATION_TRACKS]
@@ -845,6 +879,9 @@ def _read_cdda_span_mmc(device: str, start: int, count: int) -> bytes | None:
     try:
         with MmcDevice(device) as mmc:
             while remaining > 0:
+                run = _current_run()
+                if run is not None and run.cancelled():
+                    raise CalibrationCancelled
                 n = min(remaining, 32)
                 data = mmc.read_raw_sectors(lba, n)
                 if data is None:
@@ -852,6 +889,8 @@ def _read_cdda_span_mmc(device: str, start: int, count: int) -> bytes | None:
                 chunks.append(data)
                 remaining -= n
                 lba += n
+    except CalibrationCancelled:
+        raise
     except OSError as exc:
         log.debug('MMC sector read failed on %s: %s', device, exc)
         return None
@@ -895,11 +934,31 @@ def _calibrate_sector_450(
     cancelled,
     timed_out,
     cdparanoia: str,
+    listed_offset: int | None = None,
 ) -> CalibrationResult | None:
     """Fast offset scan using frame-450 checksums. ``None`` → use full-track fallback."""
     if not _disc_has_frame_450(db, info):
         return None
+    if listed_offset is not None:
+        listed = _try_listed_frame_450(
+            device,
+            info,
+            db,
+            disc_id,
+            int(listed_offset),
+            progress=progress,
+            cancelled=cancelled,
+            timed_out=timed_out,
+        )
+        if listed is not None:
+            return listed
     tracks = _sector_450_tracks(info, db)
+    if listed_offset is not None:
+        edge = _edge_track_for_offset(info, int(listed_offset))
+        if edge is not None:
+            tracks = [track for track in tracks if track.number == edge.number] + [
+                track for track in tracks if track.number != edge.number
+            ]
     if len(tracks) < 1:
         return None
 
@@ -917,7 +976,7 @@ def _calibrate_sector_450(
         if timed_out():
             break
         progress(
-            f'Reading track {track.number}',
+            f'Reading reference audio (track {index + 1} of {len(tracks)})',
             0.18 + 0.5 * (index / max(1, len(tracks))),
         )
         start = int(track.start_sector) + SECTOR_450_READ_START
@@ -941,6 +1000,7 @@ def _calibrate_sector_450(
             )
         if hits:
             track_matches[track.number] = hits
+        progress('Checking offsets', 0.18 + 0.5 * ((index + 1) / max(1, len(tracks))))
 
     agreed = _offsets_matching_enough_tracks(track_matches)
     if not agreed:
@@ -950,7 +1010,7 @@ def _calibrate_sector_450(
 
     confirmed: list[int] = []
     confirm_error = ''
-    track_by_num = {track.number: track for track in tracks}
+    confirm_track_number = None
     with tempfile.TemporaryDirectory(prefix='ready2rip-cal-confirm-') as tmp:
         tmp_path = Path(tmp)
         for off in agreed:
@@ -960,19 +1020,17 @@ def _calibrate_sector_450(
                     message='Detection cancelled.',
                     disc_id=disc_id,
                 )
-            track = track_by_num.get(tracks[0].number) or tracks[0]
-            ok, reason = _confirm_candidate_offset(
-                off,
-                cdparanoia=cdparanoia,
-                device=device,
-                track=track,
-                info=info,
-                db=db,
-                burst_samples=None,
-                tmp_path=tmp_path,
-                deadline=deadline,
-                cancelled=cancelled,
-            )
+            track = _edge_track_for_offset(info, off)
+            if track is None:
+                continue
+            confirm_track_number = track.number
+            if _frame_450_agreement_count(track_matches, off) >= 2:
+                confirmed.append(off)
+                continue
+            progress('Confirming offset', 0.82)
+            if _confirm_frame_450_window(device, track, db, off):
+                confirmed.append(off)
+                continue
             if cancelled():
                 return CalibrationResult(
                     success=False,
@@ -980,10 +1038,32 @@ def _calibrate_sector_450(
                     disc_id=disc_id,
                     track_number=track.number,
                 )
-            if ok:
+            remaining = deadline - time.monotonic()
+            duration = max(1.0, float(track.length_sectors) / 75.0)
+            if remaining < duration + 2.0:
+                confirm_error = 'The confirm read failed.'
+                continue
+            progress('Confirming offset', 0.90)
+            if _confirm_offset_full_track(
+                cdparanoia=cdparanoia,
+                device=device,
+                track=track,
+                info=info,
+                offset=off,
+                db=db,
+                tmp_path=tmp_path,
+                timeout=min(max(12.0, remaining - 1.0), max(30.0, duration + 8.0)),
+            ):
                 confirmed.append(off)
-            elif reason:
-                confirm_error = reason
+            else:
+                confirm_error = 'The confirm read failed.'
+    if cancelled():
+        return CalibrationResult(
+            success=False,
+            message='Detection cancelled.',
+            disc_id=disc_id,
+            track_number=confirm_track_number,
+        )
     if not confirmed:
         # A frame-450 hit that failed confirm is not discarded silently:
         # the full-track path gets another chance, and the confirm reason
@@ -991,8 +1071,165 @@ def _calibrate_sector_450(
         if confirm_error:
             log.info('Frame-450 confirm failed: %s', confirm_error)
         return None
-    progress('Match found', 0.95)
-    return _result_from_matches(confirmed, disc_id=disc_id, track_number=tracks[0].number)
+    progress('Confirming offset', 0.95)
+    return _result_from_matches(
+        confirmed,
+        disc_id=disc_id,
+        track_number=confirm_track_number,
+    )
+
+
+def _try_listed_frame_450(
+    device: str,
+    info: DiscInfo,
+    db: AccurateRipDatabase,
+    disc_id: str,
+    listed_offset: int,
+    *,
+    progress,
+    cancelled,
+    timed_out,
+) -> CalibrationResult | None:
+    """Check the drive's listed offset on the edge track that can verify its sign."""
+    track = _edge_track_for_offset(info, listed_offset)
+    if track is None or int(track.length_sectors) < SECTOR_450_READ_END:
+        return None
+    if not db.frame_450_checksums(track.number):
+        return None
+    if cancelled():
+        return CalibrationResult(
+            success=False,
+            message='Detection cancelled.',
+            disc_id=disc_id,
+            track_number=track.number,
+        )
+    if timed_out():
+        return None
+    progress('Reading reference audio (track 1 of 1)', 0.18)
+    start = int(track.start_sector) + SECTOR_450_READ_START
+    end = int(track.start_sector) + SECTOR_450_READ_END
+    samples = _read_cdda_span(device, start, end)
+    if samples is None:
+        return None
+    targets = {crc for crc, _conf in db.frame_450_checksums(track.number)}
+    hits = scan_checksum_450_offsets(
+        samples,
+        targets,
+        window_start_sample=SECTOR_450_READ_START * SAMPLES_PER_SECTOR,
+        scan=SECTOR_450_SCAN,
+    )
+    progress('Checking offsets', 0.70)
+    if int(listed_offset) not in {int(hit) for hit in hits}:
+        return None
+    if cancelled():
+        return CalibrationResult(
+            success=False,
+            message='Detection cancelled.',
+            disc_id=disc_id,
+            track_number=track.number,
+        )
+    progress('Confirming offset', 0.82)
+    if not _confirm_frame_450_window(device, track, db, int(listed_offset)):
+        return None
+    progress('Confirming offset', 0.95)
+    return _result_from_matches(
+        [int(listed_offset)],
+        disc_id=disc_id,
+        track_number=track.number,
+    )
+
+
+def _edge_track_for_offset(info: DiscInfo, offset: int) -> TrackInfo | None:
+    """Track whose AccurateRip skip window can verify *offset*'s sign."""
+    tracks = sorted(info.tracks, key=lambda track: track.number)
+    if not tracks:
+        return None
+    if int(offset) > 0:
+        return tracks[-1]
+    if int(offset) < 0:
+        return tracks[0]
+    return min(tracks, key=lambda track: (track.length_sectors, track.number))
+
+
+def _frame_450_agreement_count(
+    track_matches: Mapping[int, list[tuple[int, int]] | list[int]],
+    offset: int,
+) -> int:
+    count = 0
+    for hits in track_matches.values():
+        values = {int(item[0] if isinstance(item, tuple) else item) for item in hits}
+        if int(offset) in values:
+            count += 1
+    return count
+
+
+def _confirm_frame_450_window(
+    device: str,
+    track: TrackInfo,
+    db: AccurateRipDatabase,
+    offset: int,
+) -> bool:
+    """Burst re-read the frame-450 window and check that track's checksum."""
+    if int(track.length_sectors) < SECTOR_450_READ_END:
+        return False
+    targets = {crc for crc, _conf in db.frame_450_checksums(track.number) if crc}
+    if not targets:
+        return False
+    start = int(track.start_sector) + SECTOR_450_READ_START
+    end = int(track.start_sector) + SECTOR_450_READ_END
+    samples = _read_cdda_span(device, start, end)
+    if samples is None:
+        return False
+    from ready2rip.accuraterip import compute_checksum_450
+
+    crc = compute_checksum_450(
+        samples,
+        sample_offset=int(offset),
+        window_start_sample=SECTOR_450_READ_START * SAMPLES_PER_SECTOR,
+    )
+    return crc in targets
+
+
+def _fallback_can_stop(
+    offsets: list[int],
+    track: TrackInfo,
+    info: DiscInfo,
+    track_matches: Mapping[int, list[tuple[int, int]] | list[int]],
+) -> bool:
+    """Stop the fallback once an edge track confirms, or two tracks agree."""
+    if len(track_matches) >= 2 and _offsets_matching_enough_tracks(track_matches):
+        return True
+    if not offsets:
+        return False
+    for offset in offsets:
+        edge = _edge_track_for_offset(info, int(offset))
+        if edge is None or int(edge.number) != int(track.number):
+            return False
+    return True
+
+
+def _fetch_database_cancellable(ids, cancelled: CancelCb):
+    """Fetch AccurateRip data and notice Cancel without waiting out the HTTP timeout."""
+    box: dict[str, object] = {}
+
+    def work() -> None:
+        try:
+            box['result'] = fetch_database(ids)
+        except BaseException as exc:
+            box['error'] = exc
+
+    thread = threading.Thread(target=work, name='ready2rip-ar-fetch', daemon=True)
+    thread.start()
+    while thread.is_alive():
+        if cancelled():
+            raise CalibrationCancelled
+        thread.join(0.05)
+    if cancelled():
+        raise CalibrationCancelled
+    error = box.get('error')
+    if isinstance(error, BaseException):
+        raise error
+    return box['result']
 
 
 def _targets_for_track(db: AccurateRipDatabase, track_number: int) -> set[int]:
@@ -1021,12 +1258,15 @@ def _scan_offsets(
     on_progress: ProgressCb | None = None,
     should_cancel: CancelCb | None = None,
     track: TrackInfo | None = None,
+    listed_offset: int | None = None,
 ) -> list[tuple[int, int]]:
     """Return every matching ``(offset, confidence)``.
 
-    Popular offsets, the ±5 fine-tune pass, and the full ±2000 scan run in the
-    C helper. If that helper is missing, times out, or finds nothing, the same
-    full range runs in a separate Python process.
+    A listed drive offset is checked first and returned immediately on a
+    high-confidence AccurateRip match. Otherwise popular offsets, the ±5
+    fine-tune pass, and the full ±2000 scan run in the C helper. If that
+    helper is missing, times out, or finds nothing, the same full range runs
+    in a separate Python process.
     """
 
     def remaining() -> float:
@@ -1037,6 +1277,21 @@ def _scan_offsets(
 
     if cancelled() or remaining() < 3:
         return []
+
+    if listed_offset is not None:
+        if on_progress is not None:
+            on_progress('Checking offsets', 0.46)
+        listed_hit = _match_listed_offset(
+            samples,
+            track_number,
+            total_tracks,
+            int(listed_offset),
+            db,
+        )
+        if listed_hit is not None:
+            return [listed_hit]
+        if cancelled() or remaining() < 3:
+            return []
 
     timeout = _scan_timeout_sec(track, remaining())
     if on_progress is not None:
@@ -1236,6 +1491,40 @@ def _run_python_scan(
     return _parse_scan_output(completed.stdout or '') or []
 
 
+def _confirm_inset_sectors(sample_offset: int) -> int:
+    """Sectors to keep between a signed confirm window and the track edge."""
+    off = int(sample_offset)
+    if off == 0:
+        return 0
+    sectors = (abs(off) + SAMPLES_PER_SECTOR - 1) // SAMPLES_PER_SECTOR
+    return sectors + _CONFIRM_INSET_EXTRA_SECTORS
+
+
+def _match_listed_offset(
+    samples,
+    track_number: int,
+    total_tracks: int,
+    offset: int,
+    db: AccurateRipDatabase,
+) -> tuple[int, int] | None:
+    """Return ``(offset, confidence)`` when *offset* is a high-confidence match."""
+    try:
+        v1, v2 = compute_checksums_samples(
+            samples,
+            int(track_number),
+            int(total_tracks),
+            sample_offset=int(offset),
+        )
+    except ValueError:
+        return None
+    match = db.best_match(int(track_number), v1, v2)
+    if match.confidence != AccurateRipConfidence.MATCH:
+        return None
+    if int(match.confidence_count) < _LISTED_MATCH_CONFIDENCE:
+        return None
+    return int(offset), int(match.confidence_count)
+
+
 def _confirm_span_sectors(
     track: TrackInfo,
     *,
@@ -1243,23 +1532,39 @@ def _confirm_span_sectors(
     sample_offset: int,
     sector_count: int = _CONFIRM_SPAN_SECTORS,
 ) -> tuple[int, int]:
-    """Absolute ``[start, end)`` sectors for a short secure confirm extract.
+    """Absolute ``[start, end)`` sectors for a short burst confirm extract.
 
-    Prefers the AccurateRip-sensitive edge: end of the last track (positive
-    offsets) or start of track 1 (negative / first-track checks).
+    The window stays inside the track by ``ceil(abs(offset) / 588) + 2``
+    sectors so ``cd-paranoia -O`` never asks for a lead-in or lead-out read.
+    Negative offsets start after the track beginning; positive offsets end
+    before the track end.
     """
-    margin = (abs(int(sample_offset)) + 587) // 588
+    off = int(sample_offset)
+    margin = (abs(off) + SAMPLES_PER_SECTOR - 1) // SAMPLES_PER_SECTOR
     n = max(int(sector_count), _AR_SKIP_SECTORS + margin + 8)
     length = max(1, int(track.length_sectors))
-    n = min(n, length)
     start0 = int(track.start_sector)
     end0 = start0 + length
-    if int(track.number) == int(track_count):
+    inset = min(_confirm_inset_sectors(off), max(0, length - 1))
+    n = min(n, max(1, length - inset))
+    if off < 0:
+        start = start0 + inset
+        # Disc sector 0 is the lead-in boundary for a negative offset.
+        if start <= 0:
+            start = 1
+        end = min(end0, start + n)
+    elif off > 0:
+        end = end0 - inset
+        start = max(start0, end - n)
+    elif int(track.number) == int(track_count):
         end = end0
-        start = end - n
+        start = max(start0, end - n)
     else:
         start = start0
-        end = start + n
+        end = min(end0, start + n)
+    if end <= start:
+        start = start0 if off >= 0 else max(start0, 1)
+        end = min(end0, start + 1)
     return start, end
 
 
@@ -1345,14 +1650,15 @@ def _confirm_offset_full_track(
     tmp_path: Path,
     timeout: float,
 ) -> bool:
-    """Re-rip the full track with ``-O`` and verify AccurateRip at offset 0."""
+    """Re-rip the full track in burst mode with ``-O`` and verify AccurateRip."""
     wav_path = tmp_path / f'confirm-full{int(track.number)}.wav'
     cmd = build_paranoia_argv(
         cdparanoia,
         device,
-        mode='secure',
+        mode='burst',
         sample_offset=int(offset),
         force_overread=want_force_overread(int(offset), None),
+        quiet=True,
     )
     cmd.extend([str(track.number), str(wav_path)])
     if not _run_secure_extract(cmd, wav_path, timeout=timeout):
@@ -1396,7 +1702,7 @@ def _confirm_candidate_offset(
     """Confirm one AccurateRip hit. A failed short read falls back to a full re-rip."""
     if cancelled():
         return False, 'Detection cancelled.'
-    timeout = min(_CONFIRM_TIMEOUT_SEC, max(12.0, deadline - time.monotonic()))
+    timeout = min(_CONFIRM_TIMEOUT_SEC, max(5.0, deadline - time.monotonic()))
     short_ok = False
     if burst_samples is not None:
         short_ok = _confirm_offset_secure(
@@ -1414,10 +1720,15 @@ def _confirm_candidate_offset(
         return False, 'Detection cancelled.'
     if short_ok:
         return True, ''
+    edge = _edge_track_for_offset(info, int(offset))
+    if edge is None or int(edge.number) != int(track.number):
+        return False, 'The confirm read failed.'
     remaining = max(0.0, deadline - time.monotonic())
     duration = max(1.0, float(track.length_sectors) / 75.0)
-    # A secure re-rip is slower than the checksum scan; keep it inside the budget.
-    full_timeout = max(timeout, min(max(5.0, remaining - 1.0), max(90.0, duration)))
+    # Last resort only, and only when the remaining budget can finish the read.
+    if remaining < duration + 2.0:
+        return False, 'The confirm read failed.'
+    full_timeout = min(max(5.0, remaining - 1.0), max(30.0, duration + 8.0))
     if _confirm_offset_full_track(
         cdparanoia=cdparanoia,
         device=device,
@@ -1431,7 +1742,7 @@ def _confirm_candidate_offset(
         return True, ''
     if cancelled():
         return False, 'Detection cancelled.'
-    return False, f'AccurateRip matched {int(offset):+d}, but the confirm read failed'
+    return False, 'The confirm read failed.'
 
 
 def _confirm_found_offsets(
@@ -1447,7 +1758,7 @@ def _confirm_found_offsets(
     deadline: float,
     cancelled: CancelCb,
 ) -> tuple[list[tuple[int, int]], str]:
-    """Keep AccurateRip hits that a secure confirm accepts."""
+    """Keep AccurateRip hits that a burst confirm accepts."""
     confirmed: list[tuple[int, int]] = []
     last_error = ''
     for off, conf in found:
@@ -1484,9 +1795,9 @@ def _confirm_offset_secure(
     tmp_path: Path,
     timeout: int,
 ) -> bool:
-    """Confirm a candidate offset with a short secure ``-O`` span extract.
+    """Confirm a candidate offset with a short burst ``-O`` span extract.
 
-    Burst discovery can bit-error; a paranoia re-read of the AR-sensitive edge
+    Burst discovery can bit-error; a burst re-read of a window inside the track
     must match the software-offset view of the burst audio, and the full-track
     AccurateRip checksum for *offset* must still MATCH.
     """
@@ -1504,12 +1815,12 @@ def _confirm_offset_secure(
             sample_offset=off,
         )
     except ValueError as exc:
-        log.warning('Secure offset confirm AR checksum failed: %s', exc)
+        log.warning('Offset confirm AR checksum failed: %s', exc)
         return False
     match = db.best_match(int(track.number), v1, v2)
     if match.confidence != AccurateRipConfidence.MATCH:
         log.warning(
-            'Secure offset confirm AR %s for track %s offset %+d: %s',
+            'Offset confirm AR %s for track %s offset %+d: %s',
             match.confidence.name,
             track.number,
             off,
@@ -1523,21 +1834,23 @@ def _confirm_offset_secure(
     except OSError:
         pass
 
-    # Calibration: omit --force-overread (capability often unknown; silence pad).
+    # Burst confirm, and never --force-overread: the span stays inside the track.
     cmd = build_paranoia_argv(
         cdparanoia,
         device,
-        mode='secure',
+        mode='burst',
         sample_offset=off,
-        force_overread=want_force_overread(off, None),
+        force_overread=False,
+        quiet=True,
     )
     try:
         span = absolute_span_arg(span_start, span_end)
     except ValueError as exc:
-        log.warning('Secure offset confirm span: %s', exc)
+        log.warning('Offset confirm span: %s', exc)
         return False
     cmd.extend([span, str(wav_path)])
-    if not _run_secure_extract(cmd, wav_path, timeout=max(12, int(timeout))):
+    confirm_timeout = min(_CONFIRM_TIMEOUT_SEC, max(5, int(timeout)))
+    if not _run_secure_extract(cmd, wav_path, timeout=confirm_timeout):
         return False
     if not wav_path.is_file() or wav_path.stat().st_size < 1000:
         return False
@@ -1545,7 +1858,7 @@ def _confirm_offset_secure(
     try:
         secure_samples = load_cdda_wav_samples(wav_path)
     except ValueError as exc:
-        log.warning('Secure offset confirm WAV load failed: %s', exc)
+        log.warning('Offset confirm WAV load failed: %s', exc)
         return False
 
     expected = _software_offset_span(
@@ -1562,8 +1875,8 @@ def _confirm_offset_secure(
     )
     if not ok:
         log.warning(
-            'Secure offset confirm PCM mismatch track %s offset %+d '
-            'span [%s, %s) (secure=%s frames, expected=%s)',
+            'Offset confirm PCM mismatch track %s offset %+d '
+            'span [%s, %s) (read=%s frames, expected=%s)',
             track.number,
             off,
             span_start,

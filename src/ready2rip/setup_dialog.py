@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 
 import gi
 
@@ -37,14 +38,14 @@ from ready2rip.ui.widgets import loading_spinner
 log = logging.getLogger(__name__)
 
 _INTRO_POLL_MS = 750
-INSERT_DISC_HINT = N_('Insert a regular store-bought CD.')
+INSERT_DISC_HINT = N_('Insert a popular store-bought audio CD to calibrate your drive.')
 NOT_IN_DATABASE = N_(
     "This CD wasn't found in the reference database. Try a different store-bought CD."
 )
 
 _SETUP_CSS = """
 .ready2rip-setup-page {
-    padding: 8px 20px 16px 20px;
+    padding: 12px 0 20px 0;
 }
 .ready2rip-setup-icon {
     margin-bottom: 4px;
@@ -57,19 +58,42 @@ _setup_css_provider: Gtk.CssProvider | None = None
 def tray_subtitle(state: DriveTrayState | str | None) -> str:
     """User-facing tray state; never a device path."""
     value = state.value if isinstance(state, DriveTrayState) else str(state or '')
-    if value == DriveTrayState.DISC_OK.value or value == DriveTrayState.NOT_READY.value:
+    if value == DriveTrayState.DISC_OK.value:
+        return _('Disc ready')
+    if value == DriveTrayState.NOT_READY.value:
         return _('Disc inserted')
     if value == DriveTrayState.TRAY_OPEN.value:
         return _('Tray open')
     if value == DriveTrayState.MISSING.value:
         return _('No disc drive connected')
-    return _('No disc')
+    return _('No disc inserted')
 
 
 def detect_ready(state: DriveTrayState | str | None) -> bool:
     """Detect is available only when a disc is loaded and the tray is closed."""
     value = state.value if isinstance(state, DriveTrayState) else str(state or '')
     return value == DriveTrayState.DISC_OK.value
+
+
+def _progress_step(message: str) -> str:
+    """Map calibration progress text onto the dialog's step labels."""
+    text = (message or '').strip()
+    lower = text.casefold()
+    if lower.startswith('reading reference audio'):
+        detail = text[len('Reading reference audio') :].strip()
+        label = _('Reading reference audio')
+        return f'{label} {detail}'.strip()
+    if 'confirm' in lower:
+        return _('Confirming offset')
+    if 'saving' in lower:
+        return _('Saving')
+    if 'checking offset' in lower or 'scanning' in lower or 'popular offset' in lower:
+        return _('Checking offsets')
+    if 'looking up' in lower:
+        return _('Looking up disc')
+    if 'reading disc' in lower or 'table of contents' in lower:
+        return _('Reading disc')
+    return text or _('Reading disc')
 
 
 def plain_setup_message(message: str) -> str:
@@ -79,19 +103,19 @@ def plain_setup_message(message: str) -> str:
     if not text:
         return _('Could not measure this drive with that CD. Try a different store-bought CD.')
     if 'not in the database' in lower or "wasn't found" in lower or 'not found in' in lower:
-        return _(NOT_IN_DATABASE)
-    if 'confirm read failed' in lower:
-        return text
+        return _('This disc is not in the database.')
+    if 'confirm read failed' in lower or 'confirm failed' in lower:
+        return _('The confirm read failed.')
+    if 'timed out' in lower or 'without a match' in lower:
+        return _('Detection timed out.')
+    if 'could not read' in lower:
+        return _('Could not read audio from the drive.')
     if 'accurate rip' in lower or 'accuraterip' in lower:
         if 'lookup failed' in lower or 'network' in lower:
             return _('Could not look up this CD. Check the network and try again.')
         return _(NOT_IN_DATABASE)
     if 'no audio cd' in lower or 'no disc' in lower:
         return _('No audio CD found. Insert a regular store-bought CD.')
-    if 'timed out' in lower or 'without a match' in lower:
-        return _('Detection took too long. Try a different store-bought CD.')
-    if 'could not read' in lower:
-        return _('Could not read audio from this CD. Check the disc and try again.')
     if 'several possible' in lower or 'more than one' in lower:
         return _('This CD matched more than one offset. Try a different store-bought CD.')
     if 'check with another' in lower or 'different offset' in lower:
@@ -144,6 +168,10 @@ class DriveSetupDialog(Adw.Dialog):
         self._busy = False
         self._cancel = threading.Event()
         self._leave_progress_id = None
+        self._elapsed_id = None
+        self._step_started = 0.0
+        self._step_text = ''
+        self._listed_offset: int | None = None
         self._poll_id = None
         self._poll_generation = 0
         self._poll_in_flight = False
@@ -157,33 +185,53 @@ class DriveSetupDialog(Adw.Dialog):
         settings = store.get()
         self._install_styles()
 
-        toolbar = Adw.ToolbarView()
+        self._nav = Adw.NavigationView()
+        root_toolbar = Adw.ToolbarView()
         self._header = Adw.HeaderBar()
         self._header.set_show_title(False)
-        self._back_btn = Gtk.Button(icon_name='go-previous-symbolic')
-        self._back_btn.set_tooltip_text(_('Back'))
-        self._back_btn.add_css_class('flat')
-        self._back_btn.connect('clicked', self._on_back)
-        self._back_btn.set_visible(False)
-        self._header.pack_start(self._back_btn)
-        toolbar.add_top_bar(self._header)
+        self._skip_btn = Gtk.Button(label=_('Skip'))
+        self._skip_btn.add_css_class('flat')
+        self._skip_btn.connect('clicked', self._on_skip)
+        self._header.pack_start(self._skip_btn)
+        root_toolbar.add_top_bar(self._header)
 
         self._stack = Gtk.Stack(vexpand=True, hexpand=True)
         self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self._stack.add_named(self._build_intro(settings), 'intro')
-        self._stack.add_named(self._build_progress(), 'progress')
-        self._stack.add_named(self._build_confirmed(), 'confirmed')
-        self._stack.add_named(self._build_provisional(), 'provisional')
-        self._stack.add_named(self._build_result(), 'result')
-        self._stack.add_named(self._build_manual(settings), 'manual')
+        self._stack.add_named(self._scrolled(self._build_intro(settings)), 'intro')
+        self._stack.add_named(self._scrolled(self._build_progress()), 'progress')
+        self._stack.add_named(self._scrolled(self._build_confirmed()), 'confirmed')
+        self._stack.add_named(self._scrolled(self._build_provisional()), 'provisional')
+        self._stack.add_named(self._scrolled(self._build_result()), 'result')
+        root_toolbar.set_content(self._stack)
+        self._root_page = Adw.NavigationPage(
+            child=root_toolbar,
+            title=_('Detect Sample Offset'),
+            tag='root',
+        )
+        self._nav.add(self._root_page)
 
-        toolbar.set_content(self._stack)
-        self.set_child(toolbar)
+        manual_toolbar = Adw.ToolbarView()
+        manual_header = Adw.HeaderBar()
+        manual_header.set_title_widget(Adw.WindowTitle(title=_('Sample Offset')))
+        manual_toolbar.add_top_bar(manual_header)
+        manual_toolbar.set_content(self._scrolled(self._build_manual(settings)))
+        self._manual_page = Adw.NavigationPage(
+            child=manual_toolbar,
+            title=_('Sample Offset'),
+            tag='manual',
+        )
+        self._manual_offset.connect('map', self._bind_manual_activate)
+        self._nav.connect('notify::visible-page', self._on_nav_page)
+        self.set_child(self._nav)
         self._refresh_drive_picker()
         self._show_page('intro')
         self.connect('closed', self._on_closed)
+        self.connect('map', lambda *_: self._apply_default_widget())
 
     def visible_page(self) -> str:
+        visible = self._nav.get_visible_page()
+        if visible is not None and visible.get_tag() == 'manual':
+            return 'manual'
         return self._stack.get_visible_child_name() or ''
 
     def apply_tray_status(self, state: DriveTrayState | str) -> None:
@@ -195,13 +243,13 @@ class DriveSetupDialog(Adw.Dialog):
                 state = DriveTrayState.UNKNOWN
         self._tray_state = state
         subtitle = tray_subtitle(state)
-        if self._drive_combo.get_visible():
-            self._drive_combo.set_subtitle(subtitle)
-        else:
-            self._drive_row.set_subtitle(subtitle)
+        self._drive_row.set_subtitle(subtitle)
+        self._drive_combo.set_subtitle(subtitle)
         ready = detect_ready(state) and bool(self._device())
         self._detect_btn.set_sensitive(ready and not self._busy)
-        self._intro_hint.set_visible(not ready)
+        self._ready_icon.set_visible(ready and self._drive_row.get_visible())
+        self._combo_ready_icon.set_visible(ready and self._drive_combo.get_visible())
+        self._intro_hint.set_visible(True)
         self._intro_hint.set_label(_(INSERT_DISC_HINT))
 
     def _install_styles(self) -> None:
@@ -227,40 +275,37 @@ class DriveSetupDialog(Adw.Dialog):
         intro.append(self._status_icon('media-optical-cd-audio-symbolic'))
         intro.append(self._heading(_('Detect Sample Offset')))
 
+        self._intro_hint = self._body(_(INSERT_DISC_HINT))
+        intro.append(self._intro_hint)
+
         device_group = Adw.PreferencesGroup()
         drive_name = _friendly_label(settings)
         self._drive_row = Adw.ActionRow(title=drive_name)
-        self._drive_row.set_subtitle(_('No disc'))
+        self._drive_row.set_subtitle(_('No disc inserted'))
+        self._ready_icon = self._ready_suffix()
+        self._drive_row.add_suffix(self._ready_icon)
         self._drive_combo = Adw.ComboRow(title=_('Disc Drive'))
-        self._drive_combo.set_subtitle(_('No disc'))
+        self._drive_combo.set_subtitle(_('No disc inserted'))
+        self._combo_ready_icon = self._ready_suffix()
+        self._drive_combo.add_suffix(self._combo_ready_icon)
         self._drive_combo.connect('notify::selected', self._on_drive_selected)
         device_group.add(self._drive_row)
         device_group.add(self._drive_combo)
         intro.append(device_group)
 
-        self._intro_hint = self._body(_(INSERT_DISC_HINT))
-        intro.append(self._intro_hint)
-
         self._detect_btn = Gtk.Button(label=_('Detect'))
         self._detect_btn.add_css_class('pill')
         self._detect_btn.add_css_class('suggested-action')
         self._detect_btn.set_halign(Gtk.Align.CENTER)
-        self._detect_btn.set_margin_top(8)
         self._detect_btn.set_sensitive(False)
+        self._detect_btn.set_receives_default(True)
         self._detect_btn.connect('clicked', self._on_start)
-        intro.append(self._detect_btn)
 
         manual_btn = Gtk.Button(label=_('Enter Offset Manually'))
         manual_btn.add_css_class('flat')
         manual_btn.set_halign(Gtk.Align.CENTER)
         manual_btn.connect('clicked', self._on_manual)
-        intro.append(manual_btn)
-
-        skip_btn = Gtk.Button(label=_('Skip for Now'))
-        skip_btn.add_css_class('flat')
-        skip_btn.set_halign(Gtk.Align.CENTER)
-        skip_btn.connect('clicked', self._on_skip)
-        intro.append(skip_btn)
+        intro.append(self._action_stack(self._detect_btn, manual_btn))
         return intro
 
     def _build_progress(self) -> Gtk.Box:
@@ -268,6 +313,7 @@ class DriveSetupDialog(Adw.Dialog):
         self._spinner = loading_spinner()
         self._spinner.set_halign(Gtk.Align.CENTER)
         self._spinner.set_size_request(32, 32)
+        self._spinner.set_margin_bottom(4)
         progress.append(self._spinner)
 
         self._prog_title = self._heading(_('Detecting…'))
@@ -283,12 +329,19 @@ class DriveSetupDialog(Adw.Dialog):
         self._prog_status.set_max_width_chars(36)
         progress.append(self._prog_status)
 
+        self._progress = Gtk.ProgressBar()
+        self._progress.set_size_request(280, -1)
+        self._progress.set_halign(Gtk.Align.CENTER)
+        self._progress.set_margin_top(12)
+        self._progress.set_fraction(0.0)
+        progress.append(self._progress)
+
         self._cancel_btn = Gtk.Button(label=C_('button', 'Cancel'))
         self._cancel_btn.add_css_class('pill')
         self._cancel_btn.set_halign(Gtk.Align.CENTER)
-        self._cancel_btn.set_margin_top(12)
+        self._cancel_btn.set_receives_default(True)
         self._cancel_btn.connect('clicked', self._on_cancel)
-        progress.append(self._cancel_btn)
+        progress.append(self._action_stack(self._cancel_btn))
         return progress
 
     def _build_confirmed(self) -> Gtk.Box:
@@ -299,13 +352,13 @@ class DriveSetupDialog(Adw.Dialog):
         page.append(self._confirmed_title)
         self._confirmed_desc = self._body(_('Sample offset: +0'))
         page.append(self._confirmed_desc)
-        done_btn = Gtk.Button(label=_('Done'))
-        done_btn.add_css_class('pill')
-        done_btn.add_css_class('suggested-action')
-        done_btn.set_halign(Gtk.Align.CENTER)
-        done_btn.set_margin_top(8)
-        done_btn.connect('clicked', lambda *_: self.close())
-        page.append(done_btn)
+        self._done_btn = Gtk.Button(label=_('Done'))
+        self._done_btn.add_css_class('pill')
+        self._done_btn.add_css_class('suggested-action')
+        self._done_btn.set_halign(Gtk.Align.CENTER)
+        self._done_btn.set_receives_default(True)
+        self._done_btn.connect('clicked', lambda *_: self.close())
+        page.append(self._action_stack(self._done_btn))
         return page
 
     def _build_provisional(self) -> Gtk.Box:
@@ -316,19 +369,18 @@ class DriveSetupDialog(Adw.Dialog):
         self._provisional_desc = self._body('')
         page.append(self._provisional_desc)
 
-        second_btn = Gtk.Button(label=_('Check Second CD'))
-        second_btn.add_css_class('pill')
-        second_btn.add_css_class('suggested-action')
-        second_btn.set_halign(Gtk.Align.CENTER)
-        second_btn.set_margin_top(8)
-        second_btn.connect('clicked', self._on_check_second)
-        page.append(second_btn)
+        self._second_btn = Gtk.Button(label=_('Check Second CD'))
+        self._second_btn.add_css_class('pill')
+        self._second_btn.add_css_class('suggested-action')
+        self._second_btn.set_halign(Gtk.Align.CENTER)
+        self._second_btn.set_receives_default(True)
+        self._second_btn.connect('clicked', self._on_check_second)
 
         use_btn = Gtk.Button(label=_('Use for Now'))
         use_btn.add_css_class('flat')
         use_btn.set_halign(Gtk.Align.CENTER)
         use_btn.connect('clicked', lambda *_: self.close())
-        page.append(use_btn)
+        page.append(self._action_stack(self._second_btn, use_btn))
         return page
 
     def _build_result(self) -> Gtk.Box:
@@ -339,24 +391,40 @@ class DriveSetupDialog(Adw.Dialog):
         self._result_desc = self._body('')
         page.append(self._result_desc)
 
-        self._retry_btn = Gtk.Button(label=_('Try Another CD'))
+        self._retry_btn = Gtk.Button(label=_('Try Again'))
         self._retry_btn.add_css_class('pill')
         self._retry_btn.add_css_class('suggested-action')
         self._retry_btn.set_halign(Gtk.Align.CENTER)
-        self._retry_btn.set_margin_top(8)
+        self._retry_btn.set_receives_default(True)
         self._retry_btn.connect('clicked', self._on_retry)
-        page.append(self._retry_btn)
 
-        manual_btn = Gtk.Button(label=_('Enter Offset Manually'))
-        manual_btn.add_css_class('flat')
-        manual_btn.set_halign(Gtk.Align.CENTER)
-        manual_btn.connect('clicked', self._on_manual)
-        page.append(manual_btn)
+        another_btn = Gtk.Button(label=_('Try Another CD'))
+        another_btn.add_css_class('flat')
+        another_btn.set_halign(Gtk.Align.CENTER)
+        another_btn.connect('clicked', self._on_retry)
+
+        self._listed_btn = Gtk.Button(label=_('Use Listed Offset'))
+        self._listed_btn.add_css_class('flat')
+        self._listed_btn.set_halign(Gtk.Align.CENTER)
+        self._listed_btn.set_visible(False)
+        self._listed_btn.connect('clicked', self._on_use_listed)
+
+        self._result_manual_btn = Gtk.Button(label=_('Enter Offset Manually'))
+        self._result_manual_btn.add_css_class('flat')
+        self._result_manual_btn.set_halign(Gtk.Align.CENTER)
+        self._result_manual_btn.connect('clicked', self._on_manual)
+        page.append(
+            self._action_stack(
+                self._retry_btn,
+                another_btn,
+                self._listed_btn,
+                self._result_manual_btn,
+            )
+        )
         return page
 
     def _build_manual(self, settings) -> Gtk.Box:
         manual = self._page()
-        manual.append(self._heading(_('Sample Offset')))
         manual.append(
             self._body(_('Enter the sample offset for this drive if you already know it.'))
         )
@@ -375,14 +443,47 @@ class DriveSetupDialog(Adw.Dialog):
         offset_group.add(self._manual_offset)
         manual.append(offset_group)
 
-        save_manual = Gtk.Button(label=_('Save'))
-        save_manual.add_css_class('pill')
-        save_manual.add_css_class('suggested-action')
-        save_manual.set_halign(Gtk.Align.CENTER)
-        save_manual.set_margin_top(4)
-        save_manual.connect('clicked', self._on_save_manual)
-        manual.append(save_manual)
+        self._save_manual_btn = Gtk.Button(label=_('Save'))
+        self._save_manual_btn.add_css_class('pill')
+        self._save_manual_btn.add_css_class('suggested-action')
+        self._save_manual_btn.set_halign(Gtk.Align.CENTER)
+        self._save_manual_btn.set_receives_default(True)
+        self._save_manual_btn.connect('clicked', self._on_save_manual)
+        manual.append(self._action_stack(self._save_manual_btn))
         return manual
+
+    @staticmethod
+    def _scrolled(child: Gtk.Widget) -> Gtk.ScrolledWindow:
+        clamp = Adw.Clamp(maximum_size=360)
+        clamp.set_margin_start(24)
+        clamp.set_margin_end(24)
+        clamp.set_child(child)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(False)
+        scroll.set_hexpand(True)
+        scroll.set_vexpand(True)
+        child.set_vexpand(True)
+        scroll.set_child(clamp)
+        return scroll
+
+    @staticmethod
+    def _action_stack(*buttons: Gtk.Button) -> Gtk.Box:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_top(24)
+        box.set_halign(Gtk.Align.CENTER)
+        for button in buttons:
+            box.append(button)
+        return box
+
+    @staticmethod
+    def _ready_suffix() -> Gtk.Image:
+        icon = Gtk.Image.new_from_icon_name('emblem-ok-symbolic')
+        icon.add_css_class('success')
+        icon.set_pixel_size(16)
+        icon.set_visible(False)
+        icon.set_valign(Gtk.Align.CENTER)
+        return icon
 
     @staticmethod
     def _page() -> Gtk.Box:
@@ -433,16 +534,72 @@ class DriveSetupDialog(Adw.Dialog):
         return self._store.get().device or ''
 
     def _show_page(self, name: str) -> None:
+        if name == 'manual':
+            if self.visible_page() != 'manual':
+                self._nav.push(self._manual_page)
+            self._stop_intro_poll()
+            self._sync_root_chrome()
+            self._apply_default_widget()
+            return
+        if self.visible_page() == 'manual':
+            self._nav.pop()
         self._stack.set_visible_child_name(name)
-        manual = name == 'manual'
-        self._back_btn.set_visible(manual)
-        self._header.set_show_title(manual)
-        if manual:
-            self._header.set_title_widget(Gtk.Label(label=_('Sample Offset')))
         if name == 'intro' and not self._closed:
             self._start_intro_poll()
         else:
             self._stop_intro_poll()
+        self._sync_root_chrome()
+        self._apply_default_widget()
+
+    def _on_nav_page(self, *_args) -> None:
+        if self._closed:
+            return
+        if self.visible_page() == 'intro':
+            self._start_intro_poll()
+        else:
+            self._stop_intro_poll()
+        self._sync_root_chrome()
+        self._apply_default_widget()
+
+    def _sync_root_chrome(self) -> None:
+        """Skip replaces the close button on Intro; other pages keep Close."""
+        intro = self.visible_page() == 'intro'
+        self._skip_btn.set_visible(intro)
+        self._header.set_show_end_title_buttons(not intro)
+        self._header.set_show_title(False)
+
+    def _apply_default_widget(self) -> None:
+        button = {
+            'intro': getattr(self, '_detect_btn', None),
+            'progress': getattr(self, '_cancel_btn', None),
+            'confirmed': getattr(self, '_done_btn', None),
+            'manual': getattr(self, '_save_manual_btn', None),
+            'provisional': getattr(self, '_second_btn', None),
+            'result': getattr(self, '_retry_btn', None),
+        }.get(self.visible_page())
+        if button is not None:
+            self.set_default_widget(button)
+
+    def _bind_manual_activate(self, *_args) -> None:
+        if getattr(self, '_manual_activate_bound', False):
+            return
+        spin = self._spin_button(self._manual_offset)
+        if spin is None:
+            return
+        spin.connect('activate', self._on_save_manual)
+        self._manual_activate_bound = True
+
+    @staticmethod
+    def _spin_button(widget: Gtk.Widget) -> Gtk.Widget | None:
+        if isinstance(widget, Gtk.SpinButton):
+            return widget
+        child = widget.get_first_child()
+        while child is not None:
+            found = DriveSetupDialog._spin_button(child)
+            if found is not None:
+                return found
+            child = child.get_next_sibling()
+        return None
 
     def _refresh_drive_picker(self) -> None:
         try:
@@ -467,6 +624,8 @@ class DriveSetupDialog(Adw.Dialog):
             self._drive_row.set_subtitle(_('No disc drive connected'))
             self._drive_combo.set_visible(False)
             self._drive_row.set_visible(True)
+            self._ready_icon.set_visible(False)
+            self._combo_ready_icon.set_visible(False)
             return
         if many:
             model = Gtk.StringList.new([drive.friendly_name for drive in drives])
@@ -476,6 +635,7 @@ class DriveSetupDialog(Adw.Dialog):
             self._updating_drive_picker = False
         else:
             self._drive_row.set_title(drives[0].friendly_name)
+        self.apply_tray_status(self._tray_state)
 
     def _on_drive_selected(self, *_args) -> None:
         if self._updating_drive_picker or not self._drive_combo.get_visible():
@@ -545,6 +705,7 @@ class DriveSetupDialog(Adw.Dialog):
         self._cancel.set()
         cancel_active_calibration()
         self._cancel_leave_progress()
+        self._stop_elapsed()
         self._stop_intro_poll()
 
     def _cancel_leave_progress(self) -> None:
@@ -557,6 +718,8 @@ class DriveSetupDialog(Adw.Dialog):
         self._show_page(page)
 
     def _on_back(self, *_args) -> None:
+        if self.visible_page() != 'manual':
+            return
         self._show_page(self._manual_return or 'intro')
 
     def _on_skip(self, *_args) -> None:
@@ -587,8 +750,12 @@ class DriveSetupDialog(Adw.Dialog):
         self._busy = True
         self._cancel.clear()
         self._cancel_leave_progress()
-        self._prog_title.set_label(_('Detecting…'))
-        self._prog_status.set_label(_('Starting'))
+        self._prog_title.set_label(_('Reading disc'))
+        self._prog_status.set_label('')
+        self._progress.set_fraction(0.0)
+        self._step_text = _('Reading disc')
+        self._step_started = time.monotonic()
+        self._start_elapsed()
         self._detect_btn.set_sensitive(False)
         self._cancel_btn.set_sensitive(True)
         if hasattr(self._spinner, 'set_spinning'):
@@ -630,6 +797,7 @@ class DriveSetupDialog(Adw.Dialog):
                     should_cancel=stopped,
                 )
             elif result.success and (result.offset is not None or result.matches):
+                GLib.idle_add(self._update_progress, 'Saving', 0.98)
                 saved = save_calibration(
                     self._store,
                     device=device,
@@ -648,6 +816,7 @@ class DriveSetupDialog(Adw.Dialog):
             if self._closed:
                 return
             self._busy = False
+            self._stop_elapsed()
             if hasattr(self._spinner, 'set_spinning'):
                 self._spinner.set_spinning(False)
             result, saved = payload
@@ -658,44 +827,59 @@ class DriveSetupDialog(Adw.Dialog):
 
         run_in_background(work, on_done, name='ready2rip-drive-setup')
 
-    def _update_progress(self, msg: str, _frac: float = 0.0) -> bool:
+    def _update_progress(self, msg: str, frac: float = 0.0) -> bool:
         if self._closed:
             return GLib.SOURCE_REMOVE
-        plain = plain_setup_message(msg) if msg else _('Working…')
         lower = (msg or '').casefold()
         if 'cancel' in lower:
             self._prog_title.set_label(_('Cancelling…'))
             self._prog_status.set_label(_('Stopping detection'))
             return GLib.SOURCE_REMOVE
-        if 'extract' in lower or 'reading track' in lower:
-            self._prog_title.set_label(_('Reading Track'))
-            self._prog_status.set_label(_('Reading audio from the CD'))
-        elif 'offset' in lower or 'scanning' in lower or 'checking' in lower:
-            self._prog_title.set_label(_('Matching Offsets'))
-            self._prog_status.set_label(_('Checking how this drive reads the CD'))
-        elif 'database' in lower or 'looking up' in lower:
-            self._prog_title.set_label(_('Looking Up Disc'))
-            self._prog_status.set_label(_('Looking up this CD'))
-        elif 'table of contents' in lower or 'reading disc' in lower:
-            self._prog_title.set_label(_('Reading Disc'))
-            self._prog_status.set_label(_('Reading the CD'))
-        elif 'loading audio' in lower:
-            self._prog_title.set_label(_('Reading Track'))
-            self._prog_status.set_label(_('Reading audio from the CD'))
-        elif 'match found' in lower:
-            self._prog_title.set_label(_('Sample Offset Detected'))
-            self._prog_status.set_label(_('Match found'))
-        else:
-            self._prog_title.set_label(_('Detecting…'))
-            self._prog_status.set_label(plain if '/dev/' not in plain else _('Working…'))
+        step = _progress_step(msg)
+        if step != self._step_text:
+            self._step_text = step
+            self._step_started = time.monotonic()
+        self._prog_title.set_label(step)
+        self._progress.set_fraction(max(0.0, min(1.0, float(frac))))
+        self._refresh_elapsed()
         return GLib.SOURCE_REMOVE
+
+    def _start_elapsed(self) -> None:
+        self._stop_elapsed()
+        self._elapsed_id = GLib.timeout_add(500, self._on_elapsed_tick)
+
+    def _stop_elapsed(self) -> None:
+        if self._elapsed_id is not None:
+            GLib.source_remove(self._elapsed_id)
+            self._elapsed_id = None
+
+    def _on_elapsed_tick(self) -> bool:
+        if self._closed or not self._busy:
+            self._elapsed_id = None
+            return GLib.SOURCE_REMOVE
+        self._refresh_elapsed()
+        return GLib.SOURCE_CONTINUE
+
+    def _refresh_elapsed(self) -> None:
+        elapsed = time.monotonic() - self._step_started
+        if elapsed > 10:
+            self._prog_status.set_label(_('{seconds} s').format(seconds=int(elapsed)))
+        else:
+            self._prog_status.set_label('')
 
     def show_confirmed(self, offset: int) -> None:
         self._confirmed_title.set_label(_('Drive Ready'))
         # Translators: {offset} is the signed sample-offset number.
-        self._confirmed_desc.set_label(
-            _('Sample offset: {offset}').format(offset=f'{int(offset):+d}')
-        )
+        text = _('Sample offset: {offset}').format(offset=f'{int(offset):+d}')
+        listed = self._listed_offset_for_drive()
+        if listed is not None and int(listed) == int(offset):
+            agrees = _('This matches the drive offset list.')
+            text = f'{text}\n{agrees}'
+        elif listed is not None:
+            text = f'{text}\n' + _('The drive offset list says {offset}.').format(
+                offset=f'{int(listed):+d}'
+            )
+        self._confirmed_desc.set_label(text)
         self._leave_progress('confirmed')
 
     def show_provisional(self, offset: int) -> None:
@@ -711,8 +895,53 @@ class DriveSetupDialog(Adw.Dialog):
 
     def show_problem(self, title: str, message: str) -> None:
         self._result_title.set_label(title)
-        self._result_desc.set_label(plain_setup_message(message))
+        text = plain_setup_message(message)
+        listed = self._listed_offset_for_drive()
+        self._listed_offset = listed
+        self._listed_btn.set_visible(listed is not None)
+        self._result_manual_btn.set_visible(True)
+        if listed is not None:
+            text = f'{text}\n' + _('This drive is in the offset list as {offset}.').format(
+                offset=f'{int(listed):+d}'
+            )
+        self._result_desc.set_label(text)
         self._leave_progress('result')
+
+    def _listed_offset_for_drive(self) -> int | None:
+        from ready2rip.drive_offsets import lookup_listed_offset
+
+        device = self._device()
+        try:
+            drives = enumerate_optical_drives(allow_sgio=False)
+        except Exception:
+            drives = []
+        drive = next((item for item in drives if item.device == device), None)
+        if drive is None and drives:
+            drive = drives[0]
+        if drive is None:
+            return None
+        try:
+            return lookup_listed_offset(drive.vendor, drive.model, download=False)
+        except Exception:
+            return None
+
+    def _on_use_listed(self, *_args) -> None:
+        if self._listed_offset is None:
+            return
+        device = self._device()
+        saved = save_calibration(
+            self._store,
+            device=device,
+            offset=int(self._listed_offset),
+            source='manual',
+        )
+        if not saved.success:
+            self.show_problem(
+                _('Could Not Save Offset'),
+                saved.message or _('The selected disc drive is no longer connected.'),
+            )
+            return
+        self.show_confirmed(int(self._listed_offset))
 
     def _show_result(
         self,

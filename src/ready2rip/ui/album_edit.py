@@ -359,6 +359,28 @@ def track_caption(
     return label
 
 
+def set_accessible_label(widget: Gtk.Widget, text: str) -> None:
+    """Set the screen-reader label for *widget*."""
+    widget.update_property([Gtk.AccessibleProperty.LABEL], [text])
+    widget.ready2rip_accessible_label = text
+
+
+def track_include_label(number: int, title: str = '') -> str:
+    """Accessible name for a track include checkbox."""
+    # Translators: {n} is the two-digit track number.
+    label = _('Include track {n}').format(n=f'{number:02d}')
+    shown = (title or '').strip()
+    placeholder = _('Track {n}').format(n=f'{number:02d}')
+    if shown and shown not in {'—', placeholder}:
+        return _('{label}: {title}').format(label=label, title=shown)
+    return label
+
+
+def track_field_label(number: int, field: str) -> str:
+    """Accessible name for a track edit entry, including the track number."""
+    return _('Track {n} {field}').format(n=f'{number:02d}', field=field)
+
+
 def make_track_field(
     window: Ready2RipWindow,
     *,
@@ -367,6 +389,7 @@ def make_track_field(
     empty_display: str,
     placeholder: str,
     css_class: str | None = None,
+    field_name: str = '',
 ) -> tuple[Gtk.Box, Gtk.Label, Gtk.Entry]:
     field = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
     field.set_hexpand(True)
@@ -390,6 +413,8 @@ def make_track_field(
     entry = Gtk.Entry()
     entry.set_text(value)
     entry.set_placeholder_text(placeholder)
+    if field_name:
+        set_accessible_label(entry, track_field_label(number, field_name))
     entry.set_hexpand(True)
     entry.set_valign(Gtk.Align.BASELINE)
     entry.add_css_class('ready2rip-track-entry')
@@ -427,6 +452,7 @@ def make_track_column_header(
     lead.set_baseline_position(Gtk.BaselinePosition.CENTER)
     select_all = Gtk.CheckButton(active=True)
     select_all.set_tooltip_text(_('Select all tracks'))
+    set_accessible_label(select_all, _('Select all tracks'))
     select_all.connect('toggled', window._on_select_all_toggled)
     window._track_select_all = select_all
     num_ph = track_caption('#', 'ready2rip-track-num', 'numeric', xalign=0.5)
@@ -551,8 +577,9 @@ def make_track_edit_row(
     lead.add_css_class('ready2rip-track-lead')
     lead.set_baseline_position(Gtk.BaselinePosition.CENTER)
     check = Gtk.CheckButton(active=True)
-    # Translators: {n} is the two-digit track number.
-    check.set_tooltip_text(_('Include track {n}').format(n=f'{number:02d}'))
+    include = track_include_label(number, title)
+    check.set_tooltip_text(include)
+    set_accessible_label(check, include)
     check.connect('toggled', window._on_track_check_toggled)
     num = Gtk.Label(label=f'{number:02d}')
     num.add_css_class('ready2rip-track-text')
@@ -573,6 +600,7 @@ def make_track_edit_row(
         empty_display=_('Track {n}').format(n=f'{number:02d}'),
         placeholder=_('Track {n} title').format(n=f'{number:02d}'),
         css_class='ready2rip-track-title',
+        field_name=_('title'),
     )
     artist_field, artist_label, artist_entry = make_track_field(
         window,
@@ -581,6 +609,7 @@ def make_track_edit_row(
         empty_display='—',
         placeholder=_('Artist One; Artist Two'),
         css_class='ready2rip-track-artist',
+        field_name=_('artist'),
     )
     fields = make_title_artist_grid(title_field, artist_field)
     window._track_field_grids.append((fields, title_field, artist_field))
@@ -793,6 +822,7 @@ def attach_track_extras_panel(
             empty_display='—',
             placeholder=placeholder,
             css_class=css_class,
+            field_name=title.casefold(),
         )
         cell.append(caption)
         cell.append(field)

@@ -1484,7 +1484,7 @@ def test_lyrics_arrive_live_silently(app, monkeypatch):
     assert buttons[3].get_tooltip_text() == 'Show plain lyrics'
     assert not buttons[1].get_visible() and not buttons[4].get_visible()
     # Only the pre-existing fetch toasts; the indicator adds none.
-    assert toasts == ['Fetching lyrics…', 'Lyrics found for 2 track(s)']
+    assert toasts == ['Fetching lyrics…', 'Lyrics found for 2 tracks']
     win.destroy()
 
 

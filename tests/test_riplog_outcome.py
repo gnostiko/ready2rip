@@ -19,7 +19,8 @@ def test_riplog_outcome_footer() -> None:
     text = log.render()
     assert 'require AR match' not in text
     assert 'strict Secure' not in text
-    assert 'Outcome: Pass OK · Secure OK · not DB-verified' in text
+    assert 'Outcome: Pass OK · Secure OK · not DB-verified (not in AccurateRip)' in text
+    assert '(Secure OK · not in AccurateRip)' not in text
 
 
 def test_riplog_outcome_fail() -> None:
@@ -33,6 +34,7 @@ def test_riplog_outcome_fail() -> None:
     log.finish(error='AccurateRip error on track(s) 1')
     text = log.render()
     assert 'Outcome: Pass FAIL' in text
+    assert '(Pass fail)' not in text
     assert 'not Secure OK' in text
     # Outcome precedes the Errors line (no “No errors” above FAIL).
     assert text.index('Outcome: Pass FAIL') < text.index('Errors occurred:')
@@ -52,6 +54,7 @@ def test_riplog_outcome_legacy_normal_not_labeled_burst() -> None:
     log.finish()
     text = log.render()
     assert 'Outcome: Pass FAIL · not Secure OK ·' in text
+    assert '(Secure extract)' not in text
     assert 'Normal' not in text
     assert 'burst' not in text.lower().split('outcome:')[1].split('\n')[0]
 
@@ -76,7 +79,24 @@ def test_riplog_outcome_intentional_burst() -> None:
     log.finish()
     text = log.render()
     assert 'Outcome: Pass OK · Burst mode ·' in text
+    assert '(Burst mode)' not in text
     assert 'paranoia disabled' in text
     assert 'Secure paranoia failed' not in text
     assert 'There were errors on track(s)' not in text
     assert 'burst fallback' not in text.lower()
+
+
+def test_riplog_outcome_prints_summary_that_adds_a_reason() -> None:
+    log = RipLog()
+    log.set_outcome(
+        secure_ok=False,
+        db_verified=False,
+        archival_ok=False,
+        summary='AccurateRip error on track 1',
+    )
+    log.finish(error='AccurateRip error on track 1')
+    text = log.render()
+    assert (
+        'Outcome: Pass FAIL · not Secure OK · not DB-verified (AccurateRip error on track 1)'
+        in text
+    )

@@ -199,17 +199,23 @@ def test_dialog_starts_on_intro_and_disables_detect_without_disc(gtk_dialog) -> 
     dialog.apply_tray_status(DriveTrayState.NO_DISC)
     assert dialog._detect_btn.get_sensitive() is False
     assert dialog._intro_hint.get_visible() is True
-    assert dialog._intro_hint.get_label() == 'Insert a regular store-bought CD.'
-    assert dialog._drive_row.get_subtitle() == 'No disc'
+    assert dialog._intro_hint.get_label() == (
+        'Insert a popular store-bought audio CD to calibrate your drive.'
+    )
+    assert dialog._drive_row.get_subtitle() == 'No disc inserted'
+    assert dialog._ready_icon.get_visible() is False
 
     dialog.apply_tray_status(DriveTrayState.TRAY_OPEN)
     assert dialog._detect_btn.get_sensitive() is False
     assert dialog._drive_row.get_subtitle() == 'Tray open'
+    assert dialog._ready_icon.get_visible() is False
 
     dialog.apply_tray_status(DriveTrayState.DISC_OK)
     assert dialog._detect_btn.get_sensitive() is True
-    assert dialog._intro_hint.get_visible() is False
-    assert dialog._drive_row.get_subtitle() == 'Disc inserted'
+    assert dialog._intro_hint.get_visible() is True
+    assert dialog._drive_row.get_subtitle() == 'Disc ready'
+    assert dialog._ready_icon.get_visible() is True
+    assert dialog._ready_icon.has_css_class('success')
 
 
 def test_dialog_state_transitions(gtk_dialog) -> None:
@@ -221,7 +227,7 @@ def test_dialog_state_transitions(gtk_dialog) -> None:
     dialog.show_confirmed(6)
     assert dialog.visible_page() == 'confirmed'
     assert dialog._confirmed_title.get_label() == 'Drive Ready'
-    assert dialog._confirmed_desc.get_label() == 'Sample offset: +6'
+    assert dialog._confirmed_desc.get_label().startswith('Sample offset: +6')
 
     dialog.show_provisional(6)
     assert dialog.visible_page() == 'provisional'
@@ -232,9 +238,10 @@ def test_dialog_state_transitions(gtk_dialog) -> None:
 
     dialog._on_manual()
     assert dialog.visible_page() == 'manual'
-    assert dialog._back_btn.get_visible() is True
+    assert dialog._nav.get_visible_page() is dialog._manual_page
     dialog._on_back()
     assert dialog.visible_page() == 'intro'
+    assert dialog._nav.get_visible_page() is dialog._root_page
 
 
 def test_failed_save_shows_problem_instead_of_drive_ready(gtk_dialog, monkeypatch) -> None:
@@ -267,6 +274,87 @@ def test_failed_save_shows_problem_instead_of_drive_ready(gtk_dialog, monkeypatc
     assert dialog.visible_page() == 'result'
     assert dialog._result_title.get_label() == 'Could Not Save Offset'
     assert 'no longer connected' in dialog._result_desc.get_label()
+
+
+def test_skip_header_button_is_intro_only_and_skips_setup(gtk_dialog) -> None:
+    dialog, DriveTrayState = gtk_dialog
+    assert dialog._skip_btn.get_visible() is True
+    assert dialog._skip_btn.get_label() == 'Skip'
+    assert dialog._header.get_show_end_title_buttons() is False
+    assert dialog._header.get_show_title() is False
+
+    dialog.apply_tray_status(DriveTrayState.DISC_OK)
+    dialog._show_page('progress')
+    assert dialog._skip_btn.get_visible() is False
+    assert dialog._header.get_show_end_title_buttons() is True
+    assert dialog._header.get_show_title() is False
+
+    dialog._show_page('intro')
+    assert dialog._skip_btn.get_visible() is True
+    dialog._skip_btn.emit('clicked')
+    assert drive_setup_skipped_this_session() is True
+
+
+def test_progress_bar_updates_and_manual_enter_saves(gtk_dialog, monkeypatch) -> None:
+    from ready2rip.drive_setup import CalibrationResult
+
+    dialog, DriveTrayState = gtk_dialog
+    dialog.apply_tray_status(DriveTrayState.DISC_OK)
+    dialog._show_page('progress')
+    assert dialog._progress.get_visible() is True
+    assert dialog._update_progress('Checking offsets', 0.4) is False
+    assert dialog._progress.get_fraction() == 0.4
+    assert dialog.get_default_widget() is dialog._cancel_btn
+
+    saved = {}
+
+    def fake_save(_store, *, device, offset, source='manual', **_kwargs):
+        saved['offset'] = offset
+        saved['source'] = source
+        return CalibrationResult(success=True, offset=offset, state='confirmed')
+
+    monkeypatch.setattr('ready2rip.setup_dialog.save_calibration', fake_save)
+    monkeypatch.setattr(
+        'ready2rip.setup_dialog.DriveSetupDialog._listed_offset_for_drive',
+        lambda self: None,
+    )
+    dialog._on_manual()
+    assert dialog.visible_page() == 'manual'
+    assert dialog.get_default_widget() is dialog._save_manual_btn
+    dialog._manual_offset.set_value(18)
+    dialog.get_default_widget().emit('clicked')
+    assert saved == {'offset': 18, 'source': 'manual'}
+    assert dialog.visible_page() == 'confirmed'
+    assert dialog.get_default_widget() is dialog._done_btn
+
+    dialog._show_page('intro')
+    assert dialog.get_default_widget() is dialog._detect_btn
+
+
+def test_failed_detection_offers_retry_another_cd_and_manual(gtk_dialog, monkeypatch) -> None:
+    dialog, DriveTrayState = gtk_dialog
+    dialog.apply_tray_status(DriveTrayState.DISC_OK)
+    monkeypatch.setattr(
+        'ready2rip.setup_dialog.DriveSetupDialog._listed_offset_for_drive',
+        lambda self: 6,
+    )
+    dialog.show_problem('Could Not Detect Offset', 'This disc is not in the database.')
+    assert dialog.visible_page() == 'result'
+    assert dialog._result_desc.get_label().startswith('This disc is not in the database.')
+    assert 'offset list as +6' in dialog._result_desc.get_label()
+    assert dialog._retry_btn.get_label() == 'Try Again'
+    assert dialog._listed_btn.get_visible() is True
+    assert dialog._result_manual_btn.get_visible() is True
+    labels = []
+    node = dialog._result_manual_btn.get_parent()
+    child = node.get_first_child() if node is not None else None
+    while child is not None:
+        getter = getattr(child, 'get_label', None)
+        if callable(getter) and getter():
+            labels.append(getter())
+        child = child.get_next_sibling()
+    assert 'Try Another CD' in labels
+    assert 'Enter Offset Manually' in labels
 
 
 def test_dialog_copy_never_shows_device_paths(gtk_dialog) -> None:

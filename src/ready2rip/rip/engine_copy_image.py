@@ -742,7 +742,6 @@ class CopyImageMixin:
         if job.verify_accuraterip:
             ar_verifier = AccurateRipVerifier(sample_offset=0)
             ar_status = ar_verifier.prepare(disc)
-            notes.append(ar_status)
             ar_verifier.set_total_tracks(disc.track_count)
             if rip_log is not None:
                 rip_log.ar_status = ar_status
@@ -885,8 +884,6 @@ class CopyImageMixin:
                 )
                 notes.append(f'CUE sheet: {this_cue.name}')
                 output_files.append(this_cue)
-                if rip_log is not None:
-                    rip_log.notes.append(f'CUE sheet (image): {this_cue.name}')
 
         if not job.write_cue_file:
             notes.append('CUE sheet skipped (Write .cue file is off)')
@@ -914,9 +911,10 @@ class CopyImageMixin:
                     run_ffmpeg=self._run_capture_text,
                     is_cancelled=lambda: self._cancelled,
                 )
-            notes.extend(rg_notes)
             if rip_log is not None:
                 rip_log.replaygain_notes.extend(rg_notes)
+            else:
+                notes.extend(rg_notes)
 
         done_label = primary_out.name if primary_out else 'image'
         if job.write_cue_file and primary_out is not None:
