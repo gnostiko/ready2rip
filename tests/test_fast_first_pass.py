@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ready2rip.accuraterip import AccurateRipConfidence, AccurateRipResult
 from ready2rip.rip.engine import RipEngine
 from ready2rip.rip.engine_extract import ExtractMixin
@@ -106,6 +108,7 @@ def test_rip_modes_are_secure_and_burst() -> None:
 def test_secure_defaults_enable_fast_first_pass() -> None:
     from pathlib import Path
 
+    pytest.importorskip('gi')
     from ready2rip.settings import AppSettings
 
     assert AppSettings().adaptive_secure is True
