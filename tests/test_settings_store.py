@@ -146,3 +146,102 @@ def test_release_details_expanded_memory_fallback() -> None:
     assert store.load_release_details_expanded() is False
     store.save_release_details_expanded(True)
     assert store.load_release_details_expanded() is True
+
+
+def _isolated_store(monkeypatch):
+    from gi.repository import Gio
+
+    import ready2rip.settings as settings_mod
+
+    source = settings_mod._schema_source()
+    schema = source.lookup(settings_mod.SCHEMA_ID, True) if source is not None else None
+    if schema is None:
+        pytest.skip('ready2rip GSettings schema not available')
+    backend = Gio.memory_settings_backend_new()
+    gsettings = Gio.Settings.new_full(schema, backend, None)
+    monkeypatch.setattr(SettingsStore, '_open_settings', staticmethod(lambda: gsettings))
+    store = SettingsStore()
+    store.get()
+    return store, gsettings
+
+
+def _record_writes(monkeypatch) -> list[str]:
+    from gi.repository import Gio
+
+    writes: list[str] = []
+    for name in ('set_string', 'set_int', 'set_boolean', 'set_value'):
+        original = getattr(Gio.Settings, name)
+
+        def record(self, key, value, _original=original):
+            writes.append(key)
+            return _original(self, key, value)
+
+        monkeypatch.setattr(Gio.Settings, name, record)
+    return writes
+
+
+def test_unchanged_settings_update_does_not_write(monkeypatch) -> None:
+    _patch_two_drives(monkeypatch)
+    store, gsettings = _isolated_store(monkeypatch)
+    store.update(device='/dev/sr0', drive_profiles=_two_drive_profiles(), auto_eject=True)
+    snap = store.get()
+    cached = store._snapshot
+    writes = _record_writes(monkeypatch)
+
+    assert store.update(auto_eject=True) == snap
+    assert store.update(device=snap.device, drive_profiles=snap.drive_profiles) == snap
+    assert store.update(rip_mode=snap.rip_mode) == snap
+    assert writes == []
+    assert store._snapshot is cached
+    assert gsettings.get_boolean('auto-eject') is True
+    store.update(auto_eject=False)
+    assert writes == ['auto-eject']
+
+
+def test_multi_key_settings_update_is_batched(monkeypatch) -> None:
+    import ready2rip.settings as settings_mod
+
+    store, gsettings = _isolated_store(monkeypatch)
+    applied: list[bool] = []
+    original = settings_mod._apply_batch
+
+    def record(settings, batch):
+        applied.append(batch is not settings and batch.get_has_unapplied())
+        original(settings, batch)
+
+    monkeypatch.setattr(settings_mod, '_apply_batch', record)
+    snap = store.get()
+    store.update(auto_eject=not snap.auto_eject, auto_rip=not snap.auto_rip)
+    assert applied == [True]
+    assert gsettings.get_boolean('auto-eject') is (not snap.auto_eject)
+    assert gsettings.get_boolean('auto-rip') is (not snap.auto_rip)
+    store.save_window_state(900, 600, False)
+    assert store.load_window_state() == (900, 600, False)
+
+
+def test_repeated_drive_offset_checks_do_not_write(monkeypatch) -> None:
+    from ready2rip.drive_profiles import ensure_profile_for_drive, parse_drive_profiles
+    from ready2rip.drive_setup import (
+        _apply_known_drive_offset,
+        _connected_drive_for_setup,
+        drive_offset_is_applied,
+        needs_drive_setup,
+    )
+
+    _patch_two_drives(monkeypatch)
+    store, _gsettings = _isolated_store(monkeypatch)
+    store.update(device='/dev/sr0', drive_profiles=_two_drive_profiles())
+    assert needs_drive_setup(store) is False
+    drive = _connected_drive_for_setup(store.get())
+
+    updates: list[dict] = []
+    monkeypatch.setattr(store, 'update', lambda **kwargs: updates.append(kwargs))
+    writes = _record_writes(monkeypatch)
+    for _ in range(3):
+        assert needs_drive_setup(store) is False
+        assert drive_offset_is_applied(store) is True
+        data = parse_drive_profiles(store.get().drive_profiles)
+        profile = ensure_profile_for_drive(data, drive)
+        _apply_known_drive_offset(store, drive, data, profile)
+    assert updates == []
+    assert writes == []

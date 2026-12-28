@@ -294,19 +294,50 @@ def _profile_offset_known(profile) -> bool:
     return offset_is_ready(profile)
 
 
-def _apply_known_drive_offset(store, drive, data, profile) -> None:
-    """Write a known profile offset into the live settings snapshot."""
+def _known_drive_offset_values(drive, data, profile) -> dict:
     from ready2rip.drive_profiles import dump_drive_profiles, profile_key_for_drive, resolved_offset
 
     offset, _source, _state = resolved_offset(profile)
     data['selected'] = profile_key_for_drive(data, drive)
-    store.update(
-        device=drive.device,
-        drive_sample_offset=int(offset),
-        drive_offset_configured=True,
-        drive_offset_device=drive.device,
-        drive_profiles=dump_drive_profiles(data),
-    )
+    return {
+        'device': drive.device,
+        'drive_sample_offset': int(offset),
+        'drive_offset_configured': True,
+        'drive_offset_device': drive.device,
+        'drive_profiles': dump_drive_profiles(data),
+    }
+
+
+def _settings_match(settings, values: dict) -> bool:
+    return all(getattr(settings, key, None) == value for key, value in values.items())
+
+
+def _apply_known_drive_offset(store, drive, data, profile) -> None:
+    """Write a known profile offset into the live settings snapshot."""
+    values = _known_drive_offset_values(drive, data, profile)
+    if _settings_match(store.get(), values):
+        return
+    store.update(**values)
+
+
+def drive_offset_is_applied(store) -> bool:
+    """True when the connected drive's known offset is already in settings.
+
+    Read-only, so polling can skip the setup check that may write settings.
+    """
+    from ready2rip.drive_profiles import ensure_profile_for_drive, parse_drive_profiles
+
+    settings = store.get()
+    if not getattr(settings, 'drive_offset_configured', False):
+        return False
+    drive = _connected_drive_for_setup(settings)
+    if drive is None:
+        return False
+    data = parse_drive_profiles(getattr(settings, 'drive_profiles', '') or '')
+    profile = ensure_profile_for_drive(data, drive)
+    if not _profile_offset_known(profile):
+        return False
+    return _settings_match(settings, _known_drive_offset_values(drive, data, profile))
 
 
 def drive_offset_already_known(store) -> bool:

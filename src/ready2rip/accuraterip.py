@@ -8,16 +8,24 @@ against the AccurateRip database.
 from __future__ import annotations
 
 import logging
+import os
+import shutil
 import struct
+import subprocess
+import sys
+import threading
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 
+from ready2rip import config
 from ready2rip.disc.discid_util import freedb_id_from_offsets
 from ready2rip.disc.probe import DiscInfo
 from ready2rip.http_util import USER_AGENT, HttpFetchError, http_get_bytes
 from ready2rip.i18n import _
+from ready2rip.util import subprocess_env_for
 
 log = logging.getLogger(__name__)
 
@@ -335,6 +343,169 @@ def compute_checksums_samples(
     return v1, v2
 
 
+_NATIVE_HELPER = 'ar_offset_scan'
+_NATIVE_SHORT_AUDIO = 3
+_NATIVE_TIMEOUT_S = 120.0
+_native_lock = threading.Lock()
+_native_checked = False
+_native_path: Path | None = None
+
+
+def _is_executable(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def _build_cached_helper(src: Path) -> Path | None:
+    cc = shutil.which('cc') or shutil.which('gcc')
+    if not cc or not src.is_file():
+        return None
+    cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'ready2rip'
+    binary = cache / _NATIVE_HELPER
+    scratch = cache / f'{_NATIVE_HELPER}.{os.getpid()}.tmp'
+    try:
+        if binary.is_file() and binary.stat().st_mtime >= src.stat().st_mtime:
+            return binary
+        cache.mkdir(parents=True, exist_ok=True)
+        cmd = [cc, '-O3', '-o', str(scratch), str(src)]
+        subprocess.run(
+            cmd, check=True, capture_output=True, timeout=60, env=subprocess_env_for(cmd)
+        )
+        os.replace(scratch, binary)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.debug('Could not build %s: %s', _NATIVE_HELPER, exc)
+        try:
+            scratch.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None
+    return binary
+
+
+def _find_native_helper() -> Path | None:
+    """Locate the C checksum helper: cached source build, bindir, PATH, local build."""
+    package = Path(__file__).resolve().parent
+    cached = _build_cached_helper(package / 'native' / f'{_NATIVE_HELPER}.c')
+    if cached is not None:
+        return cached
+    if config.PKGDATADIR:
+        installed = Path(config.PKGDATADIR).parent.parent / 'bin' / _NATIVE_HELPER
+        if _is_executable(installed):
+            return installed
+    on_path = shutil.which(_NATIVE_HELPER)
+    if on_path:
+        return Path(on_path)
+    local = package.parent.parent / 'build' / 'src' / _NATIVE_HELPER
+    if _is_executable(local):
+        return local
+    return None
+
+
+def _native_helper() -> Path | None:
+    global _native_checked, _native_path
+    with _native_lock:
+        if not _native_checked:
+            _native_path = _find_native_helper() if sys.byteorder == 'little' else None
+            _native_checked = True
+        return _native_path
+
+
+def _disable_native_helper() -> None:
+    global _native_path
+    with _native_lock:
+        _native_path = None
+
+
+def _native_checksums(
+    mode: str,
+    source: str,
+    track_number: int,
+    total_tracks: int,
+    sample_offset: int,
+    *,
+    pcm: bytes | None = None,
+) -> tuple[int, int] | None:
+    """Run the C helper. ``None`` means the caller should use Python."""
+    offset = int(sample_offset)
+    if track_number < 0 or total_tracks < 0 or not -(2**31) <= offset < 2**31:
+        return None
+    helper = _native_helper()
+    if helper is None:
+        return None
+    cmd = [str(helper), mode, source, str(int(track_number)), str(int(total_tracks)), str(offset)]
+    try:
+        completed = subprocess.run(
+            cmd,
+            input=pcm,
+            stdin=subprocess.DEVNULL if pcm is None else None,
+            capture_output=True,
+            timeout=_NATIVE_TIMEOUT_S,
+            check=False,
+            env=subprocess_env_for(cmd),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.debug('Native AccurateRip checksum failed: %s', exc)
+        _disable_native_helper()
+        return None
+    if completed.returncode == _NATIVE_SHORT_AUDIO:
+        raise ValueError('Audio too short for AccurateRip')
+    if completed.returncode == 2:
+        # An older helper without this mode.
+        _disable_native_helper()
+        return None
+    if completed.returncode != 0:
+        log.debug('Native AccurateRip checksum exit %s', completed.returncode)
+        return None
+    parts = completed.stdout.decode('ascii', 'replace').split()
+    if len(parts) != 2 or any(len(part) != 8 for part in parts):
+        return None
+    try:
+        return int(parts[0], 16), int(parts[1], 16)
+    except ValueError:
+        return None
+
+
+def compute_checksums_from_wav(
+    path: Path,
+    track_number: int,
+    total_tracks: int,
+    *,
+    sample_offset: int = 0,
+) -> tuple[int, int]:
+    """AccurateRip v1/v2 for a WAV file, using the C helper when available."""
+    with wave.open(str(path), 'rb') as wf:
+        cdda = wf.getnchannels() == 2 and wf.getsampwidth() == 2 and wf.getframerate() == 44100
+    if cdda:
+        native = _native_checksums(
+            '--track-crc', str(path), track_number, total_tracks, sample_offset
+        )
+        if native is not None:
+            return native
+    return compute_checksums_samples(
+        load_cdda_wav_samples(path), track_number, total_tracks, sample_offset=sample_offset
+    )
+
+
+def compute_checksums_from_pcm(
+    pcm: bytes,
+    track_number: int,
+    total_tracks: int,
+    *,
+    sample_offset: int = 0,
+) -> tuple[int, int]:
+    """AccurateRip v1/v2 for raw interleaved PCM, using the C helper when available."""
+    raw = pcm[: len(pcm) - (len(pcm) % 4)] if len(pcm) % 4 else pcm
+    frames = len(raw) // 4
+    if frames >= _SKIP_FRAMES * 2:
+        native = _native_checksums(
+            '--pcm-crc', str(frames), track_number, total_tracks, sample_offset, pcm=raw
+        )
+        if native is not None:
+            return native
+    return compute_checksums_samples(
+        memoryview(raw).cast('I'), track_number, total_tracks, sample_offset=sample_offset
+    )
+
+
 # AccurateRip offset-find CRC covers one sector at frame 450 of the track.
 FRAME_450 = 450
 SAMPLES_PER_SECTOR = 588
@@ -547,7 +718,12 @@ class AccurateRipVerifier:
 
     def verify_wav(self, path: Path, track_number: int) -> AccurateRipResult:
         try:
-            pcm = load_cdda_wav_samples(path)
+            with wave.open(str(path), 'rb') as wf:
+                cdda = (
+                    wf.getnchannels() == 2 and wf.getsampwidth() == 2 and wf.getframerate() == 44100
+                )
+            if not cdda:
+                load_cdda_wav_samples(path)
         except Exception as exc:
             log.warning('AccurateRip CRC failed for track %s: %s', track_number, exc)
             return AccurateRipResult(
@@ -555,17 +731,36 @@ class AccurateRipVerifier:
                 confidence=AccurateRipConfidence.ERROR,
                 message=f'CRC error: {exc}',
             )
-        return self.verify_samples(pcm, track_number)
+        return self._verify(
+            track_number,
+            lambda: compute_checksums_from_wav(
+                path, track_number, self._total_tracks, sample_offset=self.sample_offset
+            ),
+        )
 
     def verify_pcm(self, pcm: bytes, track_number: int) -> AccurateRipResult:
         """Verify from raw interleaved LE PCM (same layout as ``load_cdda_pcm``)."""
-        raw = pcm
-        if len(raw) % 4 != 0:
-            raw = raw[: len(raw) - (len(raw) % 4)]
-        samples = memoryview(raw).cast('I')
-        return self.verify_samples(samples, track_number)
+        return self._verify(
+            track_number,
+            lambda: compute_checksums_from_pcm(
+                pcm, track_number, self._total_tracks, sample_offset=self.sample_offset
+            ),
+        )
 
     def verify_samples(self, samples: memoryview, track_number: int) -> AccurateRipResult:
+        return self._verify(
+            track_number,
+            lambda: compute_checksums_samples(
+                samples,
+                track_number,
+                self._total_tracks,
+                sample_offset=self.sample_offset,
+            ),
+        )
+
+    def _verify(
+        self, track_number: int, checksums: Callable[[], tuple[int, int]]
+    ) -> AccurateRipResult:
         if self._fetch_error:
             return AccurateRipResult(
                 track_number=track_number,
@@ -579,12 +774,7 @@ class AccurateRipVerifier:
                 message='Track not in AccurateRip database',
             )
         try:
-            v1, v2 = compute_checksums_samples(
-                samples,
-                track_number,
-                self._total_tracks,
-                sample_offset=self.sample_offset,
-            )
+            v1, v2 = checksums()
         except Exception as exc:
             log.warning('AccurateRip CRC failed for track %s: %s', track_number, exc)
             return AccurateRipResult(

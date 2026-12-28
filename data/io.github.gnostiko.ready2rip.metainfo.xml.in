@@ -58,11 +58,18 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.7.3" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Fixed stuttering issues present in the Flatpak.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.2" date="2026-12-27">
       <description>
         <ul>
           <li>Added Recovery mode for damaged discs, with a per-track time limit</li>
-          <li>Secure mode re-reads and repairs damaged sections when two reads disagree</li>
+          <li>Secure mode re-reads and repairs damaged sections when two reads disagree (recommendation from @ivenos)</li>
           <li>Failed tracks can be retried in Recovery or Burst, and the rip log is updated with the new results</li>
           <li>Secure mode continues past a failed track, with an option to stop the disc instead</li>
           <li>Skip Existing checks files already on disk and fills in missing extra copies</li>

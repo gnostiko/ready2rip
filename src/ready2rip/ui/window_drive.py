@@ -20,7 +20,7 @@ from ready2rip.disc.drive_status import (
     query_drive_status,
 )
 from ready2rip.disc.probe import probe_disc
-from ready2rip.drive_setup import needs_drive_setup
+from ready2rip.drive_setup import drive_offset_is_applied, needs_drive_setup
 from ready2rip.i18n import _, ngettext
 from ready2rip.icons import apply_icon
 from ready2rip.setup_dialog import DriveSetupDialog
@@ -600,7 +600,7 @@ class DriveMonitor(WindowCollaborator):
 
     def _note_drive_offset_ready(self) -> None:
         """Return the startup gate to READY when the active drive is configured."""
-        if needs_drive_setup(self.store):
+        if not drive_offset_is_applied(self.store) and needs_drive_setup(self.store):
             return
         if not self.startup_gate.mark_ready():
             return

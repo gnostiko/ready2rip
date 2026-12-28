@@ -15,6 +15,12 @@
  * Prints one line per match: MATCH <offset> <v1_hex> <v2_hex>
  * or:     NONE
  * All matching offsets are printed; the scan does not stop at the first hit.
+ *
+ * Single track checksums:
+ *   ar_offset_scan --track-crc <wav_path> <track> <total> <sample_offset>
+ *   ar_offset_scan --pcm-crc <n_samples> <track> <total> <sample_offset>
+ * --pcm-crc reads raw little-endian PCM from stdin. Both print: <v1> <v2>
+ * Audio shorter than 10 sectors exits with status 3.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -103,8 +109,118 @@ static int matches_target(uint32_t v1, uint32_t v2, const uint32_t *targets, int
 	return 0;
 }
 
+#define EXIT_SHORT_AUDIO 3
+
+static uint32_t le32(const unsigned char *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+	       ((uint32_t)p[3] << 24);
+}
+
+static unsigned le16(const unsigned char *p)
+{
+	return (unsigned)p[0] | ((unsigned)p[1] << 8);
+}
+
+static int print_track_crc(FILE *fp, size_t n, char **args)
+{
+	unsigned track = (unsigned)strtoul(args[0], NULL, 10);
+	unsigned total = (unsigned)strtoul(args[1], NULL, 10);
+	int offset = (int)strtol(args[2], NULL, 10);
+	uint32_t *samples;
+	uint32_t v1, v2;
+	size_t got;
+
+	if (n < SKIP_FRAMES * 2) {
+		fprintf(stderr, "Audio too short for AccurateRip\n");
+		return EXIT_SHORT_AUDIO;
+	}
+	samples = malloc(n * sizeof(uint32_t));
+	if (!samples)
+		return 1;
+	got = fread(samples, sizeof(uint32_t), n, fp);
+	if (got != n) {
+		fprintf(stderr, "short read: %zu / %zu\n", got, n);
+		free(samples);
+		return 1;
+	}
+	compute(samples, n, track, total, offset, &v1, &v2);
+	free(samples);
+	printf("%08x %08x\n", v1, v2);
+	return 0;
+}
+
+static int wav_track_crc(char **argv)
+{
+	const char *path = argv[2];
+	unsigned char header[12];
+	unsigned char chunk[8];
+	unsigned char fmt[16];
+	int have_fmt = 0;
+	int status;
+	long file_size;
+	FILE *fp = fopen(path, "rb");
+
+	if (!fp) {
+		perror(path);
+		return 1;
+	}
+	if (fseek(fp, 0, SEEK_END) != 0 || (file_size = ftell(fp)) < 0 ||
+	    fseek(fp, 0, SEEK_SET) != 0 || fread(header, 1, 12, fp) != 12 ||
+	    memcmp(header, "RIFF", 4) != 0 || memcmp(header + 8, "WAVE", 4) != 0) {
+		fprintf(stderr, "%s: not a WAV file\n", path);
+		fclose(fp);
+		return 1;
+	}
+	/* The RIFF size bounds every chunk, as in Python's wave reader. */
+	if ((long)le32(header + 4) + 8 < file_size)
+		file_size = (long)le32(header + 4) + 8;
+	while (ftell(fp) + 8 <= file_size && fread(chunk, 1, 8, fp) == 8) {
+		uint32_t size = le32(chunk + 4);
+		long start = ftell(fp);
+		if (memcmp(chunk, "fmt ", 4) == 0) {
+			if (size < 16 || fread(fmt, 1, 16, fp) != 16 || le16(fmt) != 1 ||
+			    le16(fmt + 2) != 2 || le32(fmt + 4) != 44100 || le16(fmt + 14) != 16) {
+				fprintf(stderr, "%s: need 16-bit stereo 44.1 kHz PCM\n", path);
+				fclose(fp);
+				return 1;
+			}
+			have_fmt = 1;
+		} else if (memcmp(chunk, "data", 4) == 0) {
+			size_t available = (size_t)(file_size - start);
+			size_t bytes = size < available ? size : available;
+			if (!have_fmt)
+				break;
+			status = print_track_crc(fp, bytes / 4, argv + 3);
+			fclose(fp);
+			return status;
+		}
+		if (fseek(fp, start + (long)size + (long)(size & 1), SEEK_SET) != 0)
+			break;
+	}
+	fprintf(stderr, "%s: missing WAV chunks\n", path);
+	fclose(fp);
+	return 1;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc > 1 && strcmp(argv[1], "--track-crc") == 0) {
+		if (argc != 6) {
+			fprintf(stderr, "usage: ar_offset_scan --track-crc wav track total offset\n");
+			return 2;
+		}
+		return wav_track_crc(argv);
+	}
+	if (argc > 1 && strcmp(argv[1], "--pcm-crc") == 0) {
+		if (argc != 6) {
+			fprintf(stderr, "usage: ar_offset_scan --pcm-crc n track total offset\n");
+			return 2;
+		}
+		return print_track_crc(stdin, (size_t)strtoull(argv[2], NULL, 10), argv + 3);
+	}
+
+
 	const char *path;
 	size_t n_samples;
 	unsigned track, total;

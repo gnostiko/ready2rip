@@ -1064,6 +1064,27 @@ def _normalize_string_setting(
     return value, current
 
 
+def _batch_settings(settings: Gio.Settings) -> Gio.Settings:
+    """Return a delayed writer for *settings*' backend.
+
+    ``delay()`` cannot be undone, so batching uses a separate instance and
+    leaves the store's own settings object writing immediately.
+    """
+    try:
+        props = settings.props
+        batch = Gio.Settings.new_full(props.settings_schema, props.backend, props.path)
+        batch.delay()
+    except Exception as exc:
+        log.debug('GSettings batching unavailable: %s', exc)
+        return settings
+    return batch
+
+
+def _apply_batch(settings: Gio.Settings, batch: Gio.Settings) -> None:
+    if batch is not settings:
+        batch.apply()
+
+
 class SettingsStore:
     """Read/write GSettings when the schema is available; else memory defaults."""
 
@@ -1161,22 +1182,20 @@ class SettingsStore:
             return
         s = self._settings
         assert s is not None
-        s.delay()
+        batch = _batch_settings(s)
         try:
             if width > 0 and height > 0:
-                s.set_int('window-width', int(width))
-                s.set_int('window-height', int(height))
-            s.set_boolean('window-maximized', bool(maximized))
+                batch.set_int('window-width', int(width))
+                batch.set_int('window-height', int(height))
+            batch.set_boolean('window-maximized', bool(maximized))
         finally:
-            s.apply()
+            _apply_batch(s, batch)
 
     def invalidate(self) -> None:
         """Drop the cached snapshot so the next ``get()`` re-reads GSettings."""
         self._snapshot = None
 
     def update(self, **kwargs) -> AppSettings:
-        # Force a fresh read before applying changes (migrations / external edits).
-        self._snapshot = None
         known = {f.name for f in fields(AppSettings)}
         clean = {k: v for k, v in kwargs.items() if k in known}
         # Legacy extract bools are mirrors of rip_mode — never accept them alone.
@@ -1187,7 +1206,61 @@ class SettingsStore:
                 clean['rip_mode'] = 'burst'
             elif legacy_tac is False or legacy_tac is True:
                 clean['rip_mode'] = 'archival'
-        current = replace(self.get(), **clean)
+        extract_changed = 'rip_mode' in clean or legacy_burst is not None or legacy_tac is not None
+
+        before = self.get()
+        current, attrs = self._prepare_update(before, clean, extract_changed)
+        if current == before:
+            return before
+
+        # Force a fresh read before applying changes (migrations / external edits).
+        self._snapshot = None
+        before = self.get()
+        current, attrs = self._prepare_update(before, clean, extract_changed)
+        if current == before:
+            return before
+
+        s = self._settings
+        if s is None:
+            self._memory = current
+            return self._cache_snapshot(current)
+
+        writes: list[tuple[str, str, Any]] = []
+        for attr in attrs:
+            if attr not in SETTINGS_KEY_MAP:
+                continue
+            gkey, kind = SETTINGS_KEY_MAP[attr]
+            value = getattr(current, attr)
+            if kind == 'string':
+                value = str(value)
+                if attr == 'aac_quality' and value.startswith('cbr') and value[3:].isdigit():
+                    writes.append(('aac-bitrate', 'aac-bitrate', int(value[3:])))
+            writes.append((gkey, kind, value))
+
+        batch = _batch_settings(s) if len(writes) > 1 else s
+        try:
+            for gkey, kind, value in writes:
+                if kind == 'aac-bitrate':
+                    try:
+                        batch.set_int(gkey, value)
+                    except Exception as exc:
+                        log.debug('Could not persist aac-bitrate %r: %s', value, exc)
+                elif kind == 'string':
+                    batch.set_string(gkey, value)
+                elif kind == 'int':
+                    batch.set_int(gkey, int(value))
+                elif kind == 'bool':
+                    batch.set_boolean(gkey, bool(value))
+        finally:
+            _apply_batch(s, batch)
+        return self._cache_snapshot(current)
+
+    def _prepare_update(
+        self, before: AppSettings, requested: dict, extract_changed: bool
+    ) -> tuple[AppSettings, list[str]]:
+        """Return the normalized result of an update and the keys it writes."""
+        clean = dict(requested)
+        current = replace(before, **clean)
         if 'drive_profiles' not in clean and (
             'drive_sample_offset' in clean
             or 'drive_offset_configured' in clean
@@ -1203,7 +1276,7 @@ class SettingsStore:
         mode, burst, tac = derive_extract_flags(current.rip_mode)
         current = replace(current, rip_mode=mode, burst_mode=burst, test_and_copy=tac)
         # Always persist the triad together when any extract setting changes.
-        if 'rip_mode' in clean or legacy_burst is not None or legacy_tac is not None:
+        if extract_changed:
             clean = {
                 **clean,
                 'rip_mode': mode,
@@ -1215,7 +1288,8 @@ class SettingsStore:
         # overread flags before the snapshot is cached. Otherwise a switch
         # keeps the previous drive's hydrated values.
         if 'device' in clean or 'drive_profiles' in clean:
-            current = _hydrate_drive_profiles(self._settings, current)
+            # The caller persists these keys together in one batch.
+            current = _hydrate_drive_profiles(None, current)
             clean = {
                 **clean,
                 'device': current.device,
@@ -1229,28 +1303,19 @@ class SettingsStore:
                 'drive_overread_device': current.drive_overread_device,
             }
 
-        s = self._settings
-        if s is None:
-            self._memory = current
-            return self._cache_snapshot(current)
-
         # Only write keys that were actually changed.
-        attrs = clean.keys() if clean else SETTINGS_KEY_MAP.keys()
-        for attr in attrs:
-            if attr not in SETTINGS_KEY_MAP:
-                continue
-            gkey, kind = SETTINGS_KEY_MAP[attr]
-            value = getattr(current, attr)
-            if kind == 'string':
-                value, current = _normalize_string_setting(attr, str(value), current)
-                if attr == 'aac_quality' and value.startswith('cbr') and value[3:].isdigit():
-                    try:
-                        s.set_int('aac-bitrate', int(value[3:]))
-                    except Exception as exc:
-                        log.debug('Could not persist aac-bitrate from %r: %s', value, exc)
-                s.set_string(gkey, str(value))
-            elif kind == 'int':
-                s.set_int(gkey, int(value))
-            elif kind == 'bool':
-                s.set_boolean(gkey, bool(value))
-        return self._cache_snapshot(current)
+        attrs = list(clean) if clean else list(SETTINGS_KEY_MAP)
+        if self._settings is not None:
+            for attr in attrs:
+                if attr not in SETTINGS_KEY_MAP:
+                    continue
+                _gkey, kind = SETTINGS_KEY_MAP[attr]
+                value = getattr(current, attr)
+                if kind == 'string':
+                    text, current = _normalize_string_setting(attr, str(value), current)
+                    setattr(current, attr, text)
+                elif kind == 'int':
+                    setattr(current, attr, int(value))
+                elif kind == 'bool':
+                    setattr(current, attr, bool(value))
+        return current, attrs
