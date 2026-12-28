@@ -77,7 +77,7 @@ def _metadata_host(gate: StartupGate):
     os.environ.setdefault('GTK_A11Y', 'none')
     gi = pytest.importorskip('gi')
     gi.require_version('Gtk', '4.0')
-    from ready2rip.ui.window_metadata import MetadataActionsMixin
+    from ready2rip.ui.window_metadata import MetadataActions
 
     started: list[str] = []
     shown: list[object] = []
@@ -98,11 +98,9 @@ def _metadata_host(gate: StartupGate):
         _apply_album=lambda *_a, **_k: started.append('apply'),
         _show_picker=lambda pool: shown.append(pool),
     )
-    host._start_metadata_lookup = MetadataActionsMixin._start_metadata_lookup.__get__(host)
-    host._on_lookup_finished = MetadataActionsMixin._on_lookup_finished.__get__(host)
-    host._resume_pending_auto_lookup = MetadataActionsMixin._resume_pending_auto_lookup.__get__(
-        host
-    )
+    host._start_metadata_lookup = MetadataActions._start_metadata_lookup.__get__(host)
+    host._on_lookup_finished = MetadataActions._on_lookup_finished.__get__(host)
+    host._resume_pending_auto_lookup = MetadataActions._resume_pending_auto_lookup.__get__(host)
     return host, started, shown
 
 
@@ -142,7 +140,7 @@ def test_offset_ready_schedules_auto_rip_after_setup_dismiss(monkeypatch) -> Non
     os.environ.setdefault('GTK_A11Y', 'none')
     gi = pytest.importorskip('gi')
     gi.require_version('Gtk', '4.0')
-    from ready2rip.ui.window_drive import DriveMonitorMixin
+    from ready2rip.ui.window_drive import DriveMonitor
 
     monkeypatch.setattr('ready2rip.ui.window_drive.needs_drive_setup', lambda _store: False)
     scheduled: list[str] = []
@@ -161,7 +159,7 @@ def test_offset_ready_schedules_auto_rip_after_setup_dismiss(monkeypatch) -> Non
         _disc_identity_key=lambda *_args: 'disc',
         _maybe_schedule_auto_rip=lambda key: scheduled.append(key),
     )
-    DriveMonitorMixin._note_drive_offset_ready(host)
+    DriveMonitor._note_drive_offset_ready(host)
     assert gate.state is GateState.READY
     assert gate.pending_rip is None
     assert scheduled == ['disc']

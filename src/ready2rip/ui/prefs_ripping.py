@@ -12,25 +12,56 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gtk
 
 from ready2rip.i18n import N_, _
-from ready2rip.settings_defs import RIP_MODES, fast_first_pass_shown, normalize_rip_mode
-from ready2rip.ui.prefs_common import info_button
+from ready2rip.settings_defs import (
+    RECOVERY_TIMEOUT_MINUTES,
+    RIP_MODES,
+    normalize_recovery_timeout_minutes,
+    normalize_rip_mode,
+)
+from ready2rip.ui.prefs_common import HelpSection, info_button
 
 if TYPE_CHECKING:
     from ready2rip.ui.prefs_controller import PreferencesController
 
-# Each option is described once, in its group's header ⓘ popover: no row
-# tooltips or subtitles, and never a group description.
-VERIFY_HELP = N_(
-    '<b>Rip Mode</b>\n'
-    'Secure reads each track twice to confirm it. '
-    'Burst is the fastest and never reaches Secure OK.\n\n'
-    '<b>AccurateRip</b>\n'
-    'Checks each track against the AccurateRip database.\n\n'
-    '<b>Fast First Pass</b>\n'
-    'Accepts a single fast read when AccurateRip verifies the track. '
-    'Secure mode with AccurateRip enabled.\n\n'
-    '<b>Salvage Failed Tracks</b>\n'
-    'Allows one fast read if Secure retries fail. Secure mode only.'
+# Each option is described once, in its group's header info popover: no row
+# tooltips, no row subtitles, and never a group description.
+VERIFY_HELP = (
+    HelpSection(
+        N_('Ripping Mode'),
+        options=(
+            (
+                N_('Secure'),
+                N_(
+                    'Keeps one fast read when AccurateRip confirms it. Otherwise reads '
+                    'the track twice, compares the results, and repairs damaged sections.'
+                ),
+            ),
+            (
+                N_('Recovery'),
+                N_(
+                    'For damaged discs. Reads each track once with error correction and '
+                    'skips unreadable spots. The rip log marks heavily corrected areas.'
+                ),
+            ),
+            (
+                N_('Burst'),
+                N_('The fastest mode. Reads each track once without error correction.'),
+            ),
+        ),
+    ),
+    HelpSection(N_('AccurateRip'), N_('Checks each track against the AccurateRip database.')),
+    HelpSection(
+        N_('Always Test & Copy'),
+        N_('Reads every track twice, even when AccurateRip matches. Secure mode only.'),
+    ),
+    HelpSection(
+        N_('Stop Disc on Failed Track'),
+        N_('Cancels the remaining tracks after any track fails. Secure mode only.'),
+    ),
+    HelpSection(
+        N_('Per-Track Time Limit'),
+        N_('How long Recovery may spend on one track. Recovery mode only.'),
+    ),
 )
 EXTRAS_HELP = N_(
     '<b>Copy Image</b>\n'
@@ -51,7 +82,7 @@ def build_ripping_settings(prefs: PreferencesController, settings: Any) -> None:
     window = prefs.window
     mode = normalize_rip_mode(settings.rip_mode)
     prefs._rip_modes = [mid for mid, _label in RIP_MODES]
-    prefs._rip_mode_row = Adw.ComboRow(title=_('Rip Mode'))
+    prefs._rip_mode_row = Adw.ComboRow(title=_('Ripping Mode'))
     prefs._rip_mode_row.set_model(Gtk.StringList.new([_(label) for _mid, label in RIP_MODES]))
     prefs.select_combo(prefs._rip_mode_row, prefs._rip_modes, mode)
     prefs._rip_mode_row.connect('notify::selected', prefs._on_rip_mode_changed)
@@ -64,28 +95,38 @@ def build_ripping_settings(prefs: PreferencesController, settings: Any) -> None:
     )
     prefs.add_pref(window.verify_group, prefs._ar_row)
 
-    prefs._fast_first_pass_row = prefs.make_switch_row(
-        title=_('Fast First Pass'),
-        active=bool(getattr(settings, 'adaptive_secure', True)),
-        handler=prefs._on_adaptive_secure_toggled,
+    prefs._always_test_and_copy_row = Adw.SwitchRow(
+        active=bool(getattr(settings, 'always_test_and_copy', False)),
     )
-    prefs._fast_first_pass_row.set_visible(
-        fast_first_pass_shown(mode, bool(settings.verify_accuraterip))
-    )
-    prefs.add_pref(window.verify_group, prefs._fast_first_pass_row)
+    # ActionRow titles are Pango markup; disable it before setting a bare &.
+    prefs._always_test_and_copy_row.set_use_markup(False)
+    prefs._always_test_and_copy_row.set_title(_('Always Test & Copy'))
+    prefs._switch_keys[id(prefs._always_test_and_copy_row)] = 'always_test_and_copy'
+    prefs._always_test_and_copy_row.connect('notify::active', prefs._on_bound_switch_toggled)
+    prefs.add_pref(window.verify_group, prefs._always_test_and_copy_row)
 
-    prefs._burst_row = prefs.make_switch_row(
-        title=_('Salvage Failed Tracks'),
-        active=settings.burst_fallback,
-        store_key='burst_fallback',
+    prefs._stop_on_failed_track_row = prefs.make_switch_row(
+        title=_('Stop Disc on Failed Track'),
+        active=bool(getattr(settings, 'stop_on_failed_track', False)),
+        store_key='stop_on_failed_track',
     )
-    prefs._burst_row.set_visible(mode == 'archival')
-    prefs.add_pref(window.verify_group, prefs._burst_row)
+    prefs.add_pref(window.verify_group, prefs._stop_on_failed_track_row)
+
+    prefs._recovery_timeout_values = [minutes for minutes, _label in RECOVERY_TIMEOUT_MINUTES]
+    prefs._recovery_timeout_row = Adw.ComboRow(title=_('Per-Track Time Limit'))
+    prefs._recovery_timeout_row.set_model(
+        Gtk.StringList.new([_(label) for _minutes, label in RECOVERY_TIMEOUT_MINUTES])
+    )
+    prefs.select_combo(
+        prefs._recovery_timeout_row,
+        prefs._recovery_timeout_values,
+        normalize_recovery_timeout_minutes(getattr(settings, 'recovery_track_timeout_minutes', 20)),
+    )
+    prefs._recovery_timeout_row.connect('notify::selected', prefs._on_recovery_timeout_changed)
+    prefs.add_pref(window.verify_group, prefs._recovery_timeout_row)
 
     display = window.get_display()
-    window.verify_group.set_header_suffix(
-        info_button(display, _(VERIFY_HELP), _('About Extraction'), markup=True)
-    )
+    window.verify_group.set_header_suffix(info_button(display, VERIFY_HELP, _('About Extraction')))
     window.extras_group.set_header_suffix(
         info_button(display, _(EXTRAS_HELP), _('About Extras'), markup=True)
     )

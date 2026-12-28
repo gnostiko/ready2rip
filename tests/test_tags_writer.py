@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.paths import track_isrc
 from ready2rip.tags.writer import (
@@ -83,13 +87,60 @@ def test_id3_compilation_writes_tcmp_for_va() -> None:
     assert not tags.getall('TCMP')
 
 
-def test_id3_pcm_container_writes_compilation() -> None:
+@pytest.mark.parametrize('suffix', ['.wav', '.aiff', '.aif', '.mp3'])
+def test_id3_pcm_container_writes_compilation(tmp_path: Path, suffix: str) -> None:
     """WAV/AIFF share MP3's VA compilation flag (regression)."""
-    import inspect
+    import shutil
+    import subprocess
 
-    # MP3, WAV and AIFF all go through the one ID3 writer.
-    assert '_write_id3' in inspect.getsource(TagWriter._tag_id3_pcm_container)
-    assert '_write_id3' in inspect.getsource(TagWriter._tag_mp3)
+    pytest.importorskip('mutagen')
+    from mutagen.id3 import ID3
+
+    if shutil.which('ffmpeg') is None:
+        pytest.skip('ffmpeg not available')
+    path = tmp_path / f'01{suffix}'
+    codec = {
+        '.wav': ['-c:a', 'pcm_s16le'],
+        '.aiff': ['-c:a', 'pcm_s16be'],
+        '.aif': ['-c:a', 'pcm_s16be'],
+        '.mp3': ['-c:a', 'libmp3lame'],
+    }[suffix]
+    cmd = [
+        'ffmpeg',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        '-nostdin',
+        '-f',
+        'lavfi',
+        '-i',
+        'anullsrc=r=44100:cl=stereo',
+        '-t',
+        '0.2',
+        *codec,
+        str(path),
+    ]
+    if subprocess.run(cmd, check=False).returncode != 0 or not path.exists():
+        pytest.skip(f'ffmpeg cannot encode {suffix}')
+
+    TagWriter().write_album_tags(
+        path,
+        AlbumMetadata(title='Album', artist='Various Artists'),
+        1,
+    )
+    if suffix == '.wav':
+        from mutagen.wave import WAVE
+
+        tags = WAVE(path).tags
+    elif suffix in {'.aiff', '.aif'}:
+        from mutagen.aiff import AIFF
+
+        tags = AIFF(path).tags
+    else:
+        tags = ID3(path)
+    assert tags is not None
+    assert list(tags['TCMP'].text) == ['1']
 
 
 def test_vorbis_writes_date_barcode_isrc() -> None:

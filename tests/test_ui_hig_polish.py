@@ -203,6 +203,11 @@ def test_track_controls_expose_accessible_labels(gtk_ready) -> None:
     )
     assert window._track_artist_entries[1].ready2rip_accessible_label == 'Track 01 artist'
     assert window._track_composer_entries[1].ready2rip_accessible_label == 'Track 01 composer'
+    assert window._track_status_labels[1].ready2rip_accessible_label == 'Verify track 01'
+    assert window._track_lyrics_buttons[1].ready2rip_accessible_label == 'Lyrics for track 01'
+    assert (
+        window._track_credit_expanders[1].ready2rip_accessible_label == 'Show extras for track 01'
+    )
 
 
 def test_setup_dialog_manual_page_uses_navigation(gtk_ready, monkeypatch) -> None:

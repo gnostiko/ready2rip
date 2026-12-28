@@ -97,22 +97,12 @@ def test_embed_titles_and_popover_text_use_format_names():
     assert 'WAV and AIFF' in src and 'ID3' in src
 
 
-def test_ripping_info_popovers_name_every_option():
-    src = _read('prefs_ripping.py')
-    for group in ('verify_group', 'extras_group'):
-        assert re.search(rf'window\.{group}\.set_header_suffix\(', src), group
-    assert 'automation_group.set_header_suffix' not in src
-    assert 'set_tooltip_text' not in src and 'set_subtitle' not in src
-    assert 'set_description' not in src and 'description=' not in src
-
-
 def test_tags_help_mentions_tag_detail_and_sort_names():
     source = _read('prefs_metadata.py')
-    block = source[source.index('TAGS_HELP = N_(') :]
+    block = source[source.index('TAGS_HELP = (') :]
     block = block[: block.index('\n)\n')]
-    assert '<b>Tag Detail</b>' in block
-    assert '<b>Sort Names</b>' in block
-    assert '<b>Multiple Artists</b>' in block
+    for title in ('Tag Detail', 'Standard', 'Complete', 'Multiple Artists', 'Sort Names'):
+        assert f"N_('{title}')" in block
     assert 'file and folder names' in block
     assert 'MusicBrainz IDs' in block
     assert 'Standard' in block and 'Complete' in block

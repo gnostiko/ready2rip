@@ -80,6 +80,7 @@ from ready2rip.settings_defs import (
     normalize_lyrics_save_mode,
     normalize_mp3_quality,
     normalize_opus_bitrate,
+    normalize_recovery_timeout_minutes,
     normalize_rip_mode,
     normalize_tag_detail,
     normalize_vorbis_quality,
@@ -240,8 +241,9 @@ SETTINGS_KEY_MAP: dict[str, tuple[str, str]] = {
     'drive_overread_device': ('drive-overread-device', 'string'),
     'rip_mode': ('rip-mode', 'string'),
     'burst_mode': ('burst-mode', 'bool'),
-    'adaptive_secure': ('adaptive-secure', 'bool'),
-    'burst_fallback': ('burst-fallback', 'bool'),
+    'always_test_and_copy': ('always-test-and-copy', 'bool'),
+    'stop_on_failed_track': ('stop-on-failed-track', 'bool'),
+    'recovery_track_timeout_minutes': ('recovery-track-timeout-minutes', 'int'),
     'write_rip_log': ('write-rip-log', 'bool'),
     'write_cue_file': ('write-cue-file', 'bool'),
     'test_and_copy': ('test-and-copy', 'bool'),
@@ -259,17 +261,25 @@ SETTINGS_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
     'encode_format': normalize_encode_format,
     'flac_compression': normalize_flac_compression,
     'wavpack_compression': normalize_wavpack_level,
+    'mp3_quality': normalize_mp3_quality,
+    'aac_quality': normalize_aac_quality,
     'opus_bitrate': normalize_opus_bitrate,
     'vorbis_quality': normalize_vorbis_quality,
     'also_encode_format': normalize_also_encode_format,
     'also_encode_folder': normalize_also_encode_folder,
     'lyrics_save_mode': normalize_lyrics_save_mode,
+    'tag_detail': normalize_tag_detail,
     'artwork_max_size': normalize_artwork_max_size,
     'filename_template': migrate_filename_template,
     'album_folder_template': migrate_album_folder_template,
     'artist_style': normalize_artist_style,
     'existing_files': normalize_existing_files_policy,
+    'rip_mode': normalize_rip_mode,
+    'recovery_track_timeout_minutes': normalize_recovery_timeout_minutes,
 }
+
+# Template migrators run on read / migrate persist; writes keep the caller value.
+_STRING_WRITE_SKIP_NORMALIZERS = frozenset({'filename_template', 'album_folder_template'})
 
 
 def _get_bool(settings: Gio.Settings, key: str, default: bool) -> bool:
@@ -458,6 +468,66 @@ def _snapshot_from_gsettings(settings: Gio.Settings) -> AppSettings:
     return AppSettings(**values)
 
 
+def _persist_setting(
+    settings: Gio.Settings,
+    key: str,
+    value: str | int | bool,
+    *,
+    kind: str,
+    debug: str,
+) -> None:
+    """Write one GSettings key, logging failures at debug level."""
+    try:
+        if kind == 'string':
+            settings.set_string(key, str(value))
+        elif kind == 'int':
+            settings.set_int(key, int(value))
+        elif kind == 'bool':
+            settings.set_boolean(key, bool(value))
+        else:
+            raise ValueError(f'Unknown settings kind {kind!r} for {key}')
+    except Exception as exc:
+        log.debug('%s: %s', debug, exc)
+
+
+def _persist_if_changed(
+    settings: Gio.Settings,
+    key: str,
+    value: str | int | bool,
+    *,
+    kind: str,
+    debug: str,
+    current: str | int | bool | None = None,
+    normalize_stored: Callable[[Any], Any] | None = None,
+    read_fallback: str | int | bool | None = None,
+    force: bool = False,
+) -> None:
+    """Persist *value* when the stored GSettings key differs."""
+    try:
+        if current is None:
+            try:
+                if kind == 'string':
+                    current = settings.get_string(key)
+                elif kind == 'int':
+                    current = settings.get_int(key)
+                elif kind == 'bool':
+                    current = settings.get_boolean(key)
+                else:
+                    raise ValueError(f'Unknown settings kind {kind!r} for {key}')
+            except Exception as exc:
+                if read_fallback is None:
+                    raise
+                log.debug('Could not read %s for migration: %s', key, exc)
+                current = read_fallback
+        stored = normalize_stored(current) if normalize_stored is not None else current
+        if not force and stored == value:
+            return
+    except Exception as exc:
+        log.debug('%s: %s', debug, exc)
+        return
+    _persist_setting(settings, key, value, kind=kind, debug=debug)
+
+
 def _migrate(settings: Gio.Settings | None, snap: AppSettings) -> AppSettings:
     """Repair legacy values, align derived flags, and persist migrations."""
     if settings is not None:
@@ -467,71 +537,93 @@ def _migrate(settings: Gio.Settings | None, snap: AppSettings) -> AppSettings:
             if fixed_out == default_output_directory():
                 fixed_out = ''  # empty → follow the Music folder
             log.warning('Repaired doubled output-directory %r → %r', raw_out, fixed_out)
-            try:
-                settings.set_string('output-directory', fixed_out)
-            except Exception as exc:
-                log.debug('Could not persist repaired output-directory: %s', exc)
+            _persist_setting(
+                settings,
+                'output-directory',
+                fixed_out,
+                kind='string',
+                debug='Could not persist repaired output-directory',
+            )
             snap.output_directory = fixed_out
         raw_also = snap.also_encode_directory
         fixed_also = repair_doubled_output_directory(raw_also)
         if fixed_also != raw_also.strip():
             log.warning('Repaired doubled also-encode-directory %r → %r', raw_also, fixed_also)
-            try:
-                settings.set_string('also-encode-directory', fixed_also)
-            except Exception as exc:
-                log.debug('Could not persist repaired also-encode-directory: %s', exc)
+            _persist_setting(
+                settings,
+                'also-encode-directory',
+                fixed_also,
+                kind='string',
+                debug='Could not persist repaired also-encode-directory',
+            )
             snap.also_encode_directory = fixed_also
 
     # Keep derived extract flags aligned with rip_mode.
     snap.rip_mode, snap.burst_mode, snap.test_and_copy = derive_extract_flags(snap.rip_mode)
 
     if settings is not None:
-        try:
-            stored_mode = (settings.get_string('rip-mode') or '').strip().lower()
-        except Exception as exc:
-            log.debug('Could not read rip-mode for migration: %s', exc)
-            stored_mode = ''
-        if snap.rip_mode != stored_mode:
-            try:
-                settings.set_string('rip-mode', snap.rip_mode)
-            except Exception as exc:
-                log.debug('Could not persist migrated rip-mode: %s', exc)
-        try:
-            if settings.get_boolean('burst-mode') != snap.burst_mode:
-                settings.set_boolean('burst-mode', snap.burst_mode)
-            if settings.get_boolean('test-and-copy') != snap.test_and_copy:
-                settings.set_boolean('test-and-copy', snap.test_and_copy)
-        except Exception as exc:
-            log.debug('Could not persist derived extract flags: %s', exc)
-        try:
-            stored_folder = (settings.get_string('album-folder-template') or '').strip()
-            if snap.album_folder_template != stored_folder:
-                settings.set_string('album-folder-template', snap.album_folder_template)
-            stored_name = (settings.get_string('filename-template') or '').strip()
-            if snap.filename_template != stored_name:
-                settings.set_string('filename-template', snap.filename_template)
-        except Exception as exc:
-            log.debug('Could not persist migrated naming templates: %s', exc)
-        try:
-            stored_fmt = (settings.get_string('encode-format') or '').strip().lower()
-        except Exception as exc:
-            log.debug('Could not read encode-format for migration: %s', exc)
-            stored_fmt = ''
-        if snap.encode_format != stored_fmt:
-            try:
-                settings.set_string('encode-format', snap.encode_format)
-            except Exception as exc:
-                log.debug('Could not persist migrated encode-format: %s', exc)
+        _persist_if_changed(
+            settings,
+            'rip-mode',
+            snap.rip_mode,
+            kind='string',
+            debug='Could not persist migrated rip-mode',
+            normalize_stored=lambda raw: (raw or '').strip().lower(),
+            read_fallback='',
+        )
+        _persist_if_changed(
+            settings,
+            'burst-mode',
+            snap.burst_mode,
+            kind='bool',
+            debug='Could not persist derived extract flags',
+        )
+        _persist_if_changed(
+            settings,
+            'test-and-copy',
+            snap.test_and_copy,
+            kind='bool',
+            debug='Could not persist derived extract flags',
+        )
+        _persist_if_changed(
+            settings,
+            'album-folder-template',
+            snap.album_folder_template,
+            kind='string',
+            debug='Could not persist migrated naming templates',
+            normalize_stored=lambda raw: (raw or '').strip(),
+        )
+        _persist_if_changed(
+            settings,
+            'filename-template',
+            snap.filename_template,
+            kind='string',
+            debug='Could not persist migrated naming templates',
+            normalize_stored=lambda raw: (raw or '').strip(),
+        )
+        _persist_if_changed(
+            settings,
+            'encode-format',
+            snap.encode_format,
+            kind='string',
+            debug='Could not persist migrated encode-format',
+            normalize_stored=lambda raw: (raw or '').strip().lower(),
+            read_fallback='',
+        )
+        stored_also = ''
         try:
             stored_also = (settings.get_string('also-encode-format') or '').strip().lower()
         except Exception as exc:
             log.debug('Could not read also-encode-format for migration: %s', exc)
-            stored_also = ''
-        if stored_also == 'qaac' or snap.also_encode_format != stored_also:
-            try:
-                settings.set_string('also-encode-format', snap.also_encode_format)
-            except Exception as exc:
-                log.debug('Could not persist migrated also-encode-format: %s', exc)
+        _persist_if_changed(
+            settings,
+            'also-encode-format',
+            snap.also_encode_format,
+            kind='string',
+            debug='Could not persist migrated also-encode-format',
+            current=stored_also,
+            force=stored_also == 'qaac',
+        )
 
     # Migrate removed / odd artwork presets (lossy still caps at 800).
     prior_lossy = int(snap.artwork_max_size)
@@ -540,19 +632,23 @@ def _migrate(settings: Gio.Settings | None, snap: AppSettings) -> AppSettings:
     snap.artwork_max_size_lossless = normalize_artwork_max_size_lossless(
         snap.artwork_max_size_lossless
     )
-    if settings is not None and snap.artwork_max_size != prior_lossy:
-        try:
-            settings.set_int('artwork-max-size', int(snap.artwork_max_size))
-        except Exception as exc:
-            log.debug('Could not persist artwork-max-size: %s', exc)
-    if settings is not None and snap.artwork_max_size_lossless != prior_lossless:
-        try:
-            settings.set_int(
-                'artwork-max-size-lossless',
-                int(snap.artwork_max_size_lossless),
-            )
-        except Exception as exc:
-            log.debug('Could not persist artwork-max-size-lossless: %s', exc)
+    if settings is not None:
+        _persist_if_changed(
+            settings,
+            'artwork-max-size',
+            int(snap.artwork_max_size),
+            kind='int',
+            debug='Could not persist artwork-max-size',
+            current=prior_lossy,
+        )
+        _persist_if_changed(
+            settings,
+            'artwork-max-size-lossless',
+            int(snap.artwork_max_size_lossless),
+            kind='int',
+            debug='Could not persist artwork-max-size-lossless',
+            current=prior_lossless,
+        )
     return snap
 
 
@@ -846,9 +942,9 @@ class AppSettings:
     rip_mode: str = DEFAULT_RIP_MODE
     # Full-disc -Z extract (no secure paranoia / test & copy). Legacy/derived.
     burst_mode: bool = False
-    # Secure only: accept a fast read when AccurateRip matches. Default on.
-    adaptive_secure: bool = True
-    burst_fallback: bool = False
+    always_test_and_copy: bool = False
+    stop_on_failed_track: bool = False
+    recovery_track_timeout_minutes: int = 20
     write_rip_log: bool = True
     # Multi-file .cue sheet for secure/accurate rips.
     write_cue_file: bool = True
@@ -956,44 +1052,15 @@ def _normalize_string_setting(
     attr: str, value: str, current: AppSettings
 ) -> tuple[str, AppSettings]:
     """Normalize a string preference and mirror related fields on *current*."""
-    if attr == 'mp3_quality':
-        value = normalize_mp3_quality(value)
-        current = replace(current, mp3_quality=value)
-    elif attr == 'wavpack_compression':
-        value = normalize_wavpack_level(value)
-        current = replace(current, wavpack_compression=value)
-    elif attr == 'aac_quality':
-        value = normalize_aac_quality(value)
-        current = replace(current, aac_quality=value)
-        if value.startswith('cbr') and value[3:].isdigit():
-            current = replace(current, aac_bitrate=int(value[3:]))
-    elif attr == 'vorbis_quality':
-        value = normalize_vorbis_quality(value)
-        current = replace(current, vorbis_quality=value)
-    elif attr == 'artist_style':
-        value = normalize_artist_style(value)
-        current = replace(current, artist_style=value)
-    elif attr == 'encode_format':
-        value = normalize_encode_format(value)
-        current = replace(current, encode_format=value)
-    elif attr == 'also_encode_format':
-        value = normalize_also_encode_format(value)
-        current = replace(current, also_encode_format=value)
-    elif attr == 'also_encode_folder':
-        value = normalize_also_encode_folder(value)
-        current = replace(current, also_encode_folder=value)
-    elif attr == 'lyrics_save_mode':
-        value = normalize_lyrics_save_mode(value)
-        current = replace(current, lyrics_save_mode=value)
-    elif attr == 'tag_detail':
-        value = normalize_tag_detail(value)
-        current = replace(current, tag_detail=value)
-    elif attr == 'existing_files':
-        value = normalize_existing_files_policy(value)
-        current = replace(current, existing_files=value)
-    elif attr == 'rip_mode':
-        value = normalize_rip_mode(value)
-        current = replace(current, rip_mode=value)
+    if attr in _STRING_WRITE_SKIP_NORMALIZERS:
+        return value, current
+    normalizer = SETTINGS_NORMALIZERS.get(attr)
+    if normalizer is None:
+        return value, current
+    value = str(normalizer(value))
+    current = replace(current, **{attr: value})
+    if attr == 'aac_quality' and value.startswith('cbr') and value[3:].isdigit():
+        current = replace(current, aac_bitrate=int(value[3:]))
     return value, current
 
 

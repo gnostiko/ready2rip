@@ -8,8 +8,8 @@ libcdio-paranoia / cdparanoia emit lines like::
     ##: 6 [skip] @ 88200
     ##: 15 [finished] @ …
 
-Stage names match ``paranoia_cb_mode_t`` in the paranoia API. Sample positions
-are PCM frames (stereo sample pairs); CDDA has 588 frames per sector.
+Stage names match ``paranoia_cb_mode_t`` in the paranoia API. Positions count
+16-bit words; a CDDA sector holds 1176 of them (588 stereo frames).
 """
 
 from __future__ import annotations
@@ -19,8 +19,14 @@ from dataclasses import dataclass, field
 
 # CDDA: 44100 Hz stereo, 16-bit → 2352 bytes/sector → 588 frames/sector
 FRAMES_PER_SECTOR = 588
+# cdparanoia ``-e`` positions are in 16-bit words.
+WORDS_PER_SECTOR = 1176
 
-_STAT_LABEL_WIDTH = max(len('Error correction'), len('Read activity'))
+_STAT_LABEL_WIDTH = max(
+    len('Error correction'),
+    len('Read activity'),
+    len('Spot-check positions'),
+)
 
 
 def _stat_line(label: str, body: str) -> str:
@@ -150,24 +156,40 @@ class ParanoiaStats:
             q = 99.9
         return max(0.0, min(100.0, q))
 
-    def suspicious_msf_labels(self, *, limit: int = 12) -> list[str]:
-        """Unique MSF positions for suspicious frames."""
-        seen: set[str] = set()
+    def spot_check_timestamps(
+        self,
+        *,
+        track_start_sector: int = 0,
+        limit: int = 12,
+    ) -> list[str]:
+        """Track-relative ``MM:SS`` positions for suspicious frames.
+
+        Positions are disc-absolute 16-bit word offsets. Each second is printed once so
+        a cluster of bad sectors in the same second stays readable.
+        """
+        start = max(0, int(track_start_sector))
+        seen: set[int] = set()
         out: list[str] = []
         for frame in sorted(self.suspicious_frames):
             if frame < 0:
                 continue
-            sector = frame // FRAMES_PER_SECTOR
-            label = _msf_from_sectors(sector)
-            if label in seen:
+            rel_sector = max(0, (frame // WORDS_PER_SECTOR) - start)
+            second = rel_sector // 75
+            if second in seen:
                 continue
-            seen.add(label)
-            out.append(label)
-            if len(out) >= limit:
+            seen.add(second)
+            minutes, seconds = divmod(second, 60)
+            out.append(f'{minutes:02d}:{seconds:02d}')
+            if len(out) >= max(0, int(limit)):
                 break
         return out
 
-    def summary_lines(self, *, length_sectors: int = 0) -> list[str]:
+    def summary_lines(
+        self,
+        *,
+        length_sectors: int = 0,
+        track_start_sector: int = 0,
+    ) -> list[str]:
         """Human lines for the per-track log (error correction section)."""
         lines: list[str] = []
         q = self.quality_percent(length_sectors)
@@ -215,8 +237,9 @@ class ParanoiaStats:
                 )
             )
 
-        for pos in self.suspicious_msf_labels():
-            lines.append(f'Suspicious position  {pos}')
+        stamps = self.spot_check_timestamps(track_start_sector=track_start_sector)
+        if stamps:
+            lines.append(_stat_line('Spot-check positions', ', '.join(stamps)))
 
         if self.had_errors:
             lines.append('There were errors')
@@ -325,12 +348,3 @@ def parse_paranoia_stderr(text: str, *, exit_code: int | None = None) -> Paranoi
     if diag:
         stats.raw_excerpt = ' | '.join(diag[:6])
     return stats
-
-
-def _msf_from_sectors(sectors: int) -> str:
-    if sectors < 0:
-        sectors = 0
-    frames = sectors % 75
-    total_sec = sectors // 75
-    minutes, seconds = divmod(total_sec, 60)
-    return f'{minutes:02d}:{seconds:02d}.{frames:02d}'

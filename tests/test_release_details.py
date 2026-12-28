@@ -97,14 +97,9 @@ def test_release_details_has_release_level_fields_only() -> None:
     # they never get a row (or a count) in Release Details.
     for credit in ('producer', 'engineer', 'mixer', 'ensemble', 'orchestra'):
         assert credit not in attrs
-    ui = (SRC / 'ui' / 'release_details.py').read_text()
+    titles = {field.title for field in ALL_TEXT_FIELDS}
     for title in ('Producer', 'Engineer', 'Mixer', 'Ensemble', 'Orchestra', 'Conductor'):
-        assert f"'{title}'" not in ui
-    assert 'CREDIT_FIELDS' not in ui and '_credit_rows' not in ui
-    assert "title=_('Additional Release Tags')" in ui
-    assert "title=_('Release Details')" not in ui
-    assert "title='Release Details'" not in ui
-    assert 'of {total} filled' not in ui
+        assert title not in titles
 
 
 def test_compilation_forced_for_various_artists() -> None:

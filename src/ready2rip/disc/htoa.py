@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ready2rip.disc.probe import DiscInfo, sectors_to_mmss
-from ready2rip.util import run_tool
+from ready2rip.rip.paranoia_stats import ParanoiaStats
 
 log = logging.getLogger(__name__)
 
@@ -120,7 +120,10 @@ def extract_htoa(
     sample_offset: int = 0,
     overread=None,
     read_speed: int | None = None,
-) -> None:
+    is_cancelled=None,
+    register_proc=None,
+    unregister_proc=None,
+) -> ParanoiaStats:
     """Extract the pregap range before track 1 into *wav_path*.
 
     Uses an absolute sector span so track 1's own rip (by track number) never
@@ -134,6 +137,7 @@ def extract_htoa(
         build_paranoia_argv,
         want_force_overread,
     )
+    from ready2rip.rip.paranoia_run import run_paranoia_streaming
     from ready2rip.rip.wav_trim import trim_wav_to_expected
     from ready2rip.util import find_cdparanoia
 
@@ -173,16 +177,43 @@ def extract_htoa(
     )
     cmd.extend([span, str(wav_path)])
 
-    completed = run_tool(cmd, timeout=timeout)
-    if completed.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size < 1000:
-        detail = (completed.stderr or completed.stdout or '').strip()
-        # Drop dense progress lines for the error message.
-        diag = [ln for ln in detail.splitlines() if ln.strip() and not ln.strip().startswith('##:')]
-        detail = ' | '.join(diag[-6:]) if diag else detail
-        if len(detail) > 300:
-            detail = detail[:300] + '…'
-        raise RuntimeError(detail or f'HTOA extract failed ({span})')
+    stats = run_paranoia_streaming(
+        cmd,
+        what=f'HTOA {mode} span {span}',
+        timeout=timeout,
+        allow_nonzero=True,
+        expected_frames=max(0, int(read_end) - int(read_start)) * 1176,
+        wav_path=wav_path,
+        expected_bytes=44 + max(0, int(read_end) - int(read_start)) * 2352,
+        is_cancelled=is_cancelled,
+        register_proc=register_proc,
+        unregister_proc=unregister_proc,
+    )
+    if is_cancelled is not None and is_cancelled():
+        raise RuntimeError('Cancelled')
+    if not wav_path.is_file():
+        raise RuntimeError(f'HTOA extract failed ({span})')
     trim_wav_to_expected(wav_path, expected_bytes)
+    _assert_htoa_wav_ok(wav_path, expected_bytes, mode=mode)
+    return stats
+
+
+def _assert_htoa_wav_ok(wav_path: Path, expected_bytes: int, *, mode: str) -> None:
+    """Reject short HTOA WAVs with the same TOC rules as regular tracks."""
+    from ready2rip.rip.secure import RECOVERY_MIN_WAV_RATIO, wav_size_minimum
+
+    size = wav_path.stat().st_size
+    if size < 1000:
+        raise RuntimeError(f'HTOA extract failed: empty data ({size} bytes)')
+    min_ratio = RECOVERY_MIN_WAV_RATIO if mode == 'recovery' else 1.0
+    minimum = wav_size_minimum(int(expected_bytes), min_ratio)
+    if size < minimum:
+        got_pct = (100.0 * size / expected_bytes) if expected_bytes else 0.0
+        need = 'exact TOC length' if min_ratio >= 1.0 else f'≥{min_ratio:.1%} of TOC length'
+        raise RuntimeError(
+            f'HTOA {mode} extraction incomplete: {size} bytes < {minimum} required '
+            f'(got {got_pct:.1f}% of {expected_bytes} CDDA bytes; need {need})'
+        )
 
 
 def htoa_display_title() -> str:

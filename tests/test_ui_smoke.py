@@ -546,6 +546,12 @@ def test_release_details_read_only_until_edit(app):
     assert rd.expander.get_title() == 'Additional Release Tags'
     assert not (rd.expander.get_subtitle() or '').strip()
     assert not hasattr(rd, '_count')
+    credit_titles = {'Producer', 'Engineer', 'Mixer', 'Ensemble', 'Orchestra', 'Conductor'}
+    shown = set(rd._entries) | set(rd._views)
+    assert credit_titles.isdisjoint({title.title() for title in shown})
+    for row in (*rd._entries.values(), *rd._views.values()):
+        assert row.get_title() not in credit_titles
+
     assert not rd.editing and rd._edit_button.get_label() == 'Edit'
     assert all(not e.get_visible() for e in rd._entries.values())
     assert not rd._status_row.get_visible() and not rd._compilation.get_visible()
@@ -1071,21 +1077,44 @@ def test_embed_rows_are_named_for_formats_main_first(app):
 
 
 def test_ripping_groups_describe_options_in_info_popovers(app):
+    from ready2rip.settings_defs import RIP_MODES
+    from ready2rip.ui.prefs_metadata import TAGS_HELP
     from ready2rip.ui.prefs_ripping import EXTRAS_HELP, VERIFY_HELP
 
     win = _make_window(app)
-    for group, text in ((win.verify_group, VERIFY_HELP), (win.extras_group, EXTRAS_HELP)):
+
+    def labels(widget):
+        if isinstance(widget, Gtk.Label):
+            yield widget
+        child = widget.get_first_child()
+        while child is not None:
+            yield from labels(child)
+            child = child.get_next_sibling()
+
+    for group, sections in ((win.verify_group, VERIFY_HELP), (win.tags_group, TAGS_HELP)):
         assert not (group.get_description() or '').strip()
         button = group.get_header_suffix()
         assert isinstance(button, Gtk.MenuButton)
-        label = button.get_popover().get_child()
-        assert label.get_use_markup() and label.get_label() == text
+        shown = list(labels(button.get_popover().get_child()))
+        headings = [w.get_label() for w in shown if w.has_css_class('heading')]
+        options = [w.get_text() for w in shown if w.has_css_class('help-option-title')]
+        assert headings == [section.title for section in sections]
+        assert options == [name for section in sections for name, _detail in section.options]
+    assert [name for name, _detail in VERIFY_HELP[0].options] == [name for _id, name in RIP_MODES]
+
+    assert not (win.extras_group.get_description() or '').strip()
+    button = win.extras_group.get_header_suffix()
+    assert isinstance(button, Gtk.MenuButton)
+    label = button.get_popover().get_child()
+    assert label.get_use_markup() and label.get_label() == EXTRAS_HELP
+    verify_titles = {section.title for section in VERIFY_HELP}
     assert win.automation_group.get_header_suffix() is None
     rows = (
         win._rip_mode_row,
         win._ar_row,
-        win._fast_first_pass_row,
-        win._burst_row,
+        win._always_test_and_copy_row,
+        win._stop_on_failed_track_row,
+        win._recovery_timeout_row,
         win._copy_image_row,
         win._htoa_row,
         win._data_tracks_row,
@@ -1093,10 +1122,12 @@ def test_ripping_groups_describe_options_in_info_popovers(app):
         win._cue_row,
     )
     for row in rows:
-        # Option names are in the popover; rows carry no hint of their own.
         assert not (row.get_subtitle() or ''), row.get_title()
         assert not row.get_tooltip_text(), row.get_title()
-        assert f'<b>{row.get_title()}</b>' in VERIFY_HELP + EXTRAS_HELP, row.get_title()
+        marked = row.get_title().replace('&', '&amp;')
+        assert row.get_title() in verify_titles or f'<b>{marked}</b>' in EXTRAS_HELP, (
+            row.get_title()
+        )
     assert win.verify_group.get_title() == 'Extraction'
     assert win._htoa_row.get_title() == 'Hidden Track'
     assert 'HTOA' in EXTRAS_HELP
@@ -1111,55 +1142,54 @@ def test_ripping_groups_describe_options_in_info_popovers(app):
             child = child.get_next_sibling()
 
     walk(win.verify_group)
-    assert extraction_titles[:4] == [
-        'Rip Mode',
+    assert extraction_titles[:5] == [
+        'Ripping Mode',
         'AccurateRip',
-        'Fast First Pass',
-        'Salvage Failed Tracks',
+        'Always Test & Copy',
+        'Stop Disc on Failed Track',
+        'Per-Track Time Limit',
     ]
     mode_model = win._rip_mode_row.get_model()
-    assert mode_model.get_n_items() == 2
+    assert mode_model.get_n_items() == 3
     assert mode_model.get_string(0) == 'Secure'
-    assert mode_model.get_string(1) == 'Burst'
-    assert win._burst_row.get_title() == 'Salvage Failed Tracks'
+    assert mode_model.get_string(1) == 'Recovery'
+    assert mode_model.get_string(2) == 'Burst'
+    assert win._always_test_and_copy_row.get_visible()
+    assert win._stop_on_failed_track_row.get_visible()
+    assert not win._recovery_timeout_row.get_visible()
+    assert win._ar_row.get_visible()
+    win.store.update(rip_mode='recovery')
+    win.sync_options_from_store()
+    assert not win._always_test_and_copy_row.get_visible()
+    assert not win._stop_on_failed_track_row.get_visible()
+    assert win._recovery_timeout_row.get_visible()
+    assert win._ar_row.get_visible()
     win.store.update(rip_mode='burst')
     win.sync_options_from_store()
     assert not win._rip_mode_row.get_subtitle()
-    assert not win._burst_row.get_visible()
+    assert not win._always_test_and_copy_row.get_visible()
+    assert not win._stop_on_failed_track_row.get_visible()
+    assert not win._recovery_timeout_row.get_visible()
+    assert win._ar_row.get_visible()
     win.store.update(rip_mode='archival')
     win.sync_options_from_store()
-    assert win._burst_row.get_visible()
+    assert win._always_test_and_copy_row.get_visible()
     win.destroy()
 
 
-def test_fast_first_pass_row_visibility(app):
+def test_recovery_timeout_row_binds_the_limit(app):
     win = _make_window(app)
-    win.store.update(rip_mode='archival', verify_accuraterip=True, adaptive_secure=False)
+    win.store.update(rip_mode='recovery', recovery_track_timeout_minutes=30)
     win.sync_options_from_store()
-    row = win._fast_first_pass_row
-    assert row.get_title() == 'Fast First Pass'
-    assert not (row.get_subtitle() or '')
+    row = win._recovery_timeout_row
+    assert row.get_title() == 'Per-Track Time Limit'
     assert row.get_visible()
-    assert row.get_sensitive()
-    assert row.get_active() is False
-
-    win.store.update(rip_mode='burst')
-    win.sync_options_from_store()
-    assert not row.get_visible()
-
-    win.store.update(rip_mode='archival', verify_accuraterip=True)
-    win.sync_options_from_store()
-    assert row.get_visible()
-
-    win._ar_row.set_active(False)
-    assert win.store.get().verify_accuraterip is False
-    assert not row.get_visible()
-
-    win._ar_row.set_active(True)
-    assert row.get_visible()
-
-    row.set_active(True)
-    assert win.store.get().adaptive_secure is True
+    model = row.get_model()
+    assert model.get_string(0) == '10 Minutes'
+    assert model.get_string(3) == 'No Limit'
+    assert model.get_string(row.get_selected()) == '30 Minutes'
+    row.set_selected(3)
+    assert win.store.get().recovery_track_timeout_minutes == 0
     win.destroy()
 
 
@@ -1901,6 +1931,51 @@ def test_unchecked_track_row_text_is_dimmed(app):
     assert check.get_sensitive()
     check.set_active(True)
     assert 'dimmed' not in title.get_css_classes()
+    win.destroy()
+
+
+def test_verify_column_is_icon_only_with_status_tooltip(app):
+    from ready2rip.accuraterip import AccurateRipConfidence, AccurateRipResult
+    from ready2rip.rip.engine_types import RipResult
+    from ready2rip.rip.outcome import TrackRipStatus
+
+    win = _make_window(app)
+    _load(win)
+    result = AccurateRipResult(
+        1,
+        AccurateRipConfidence.MATCH,
+        confidence_count=8,
+        crc_v2='11223344',
+    )
+    win._verify_display = {1: result}
+    win._apply_track_badges(
+        RipResult(
+            success=True,
+            track_statuses=[
+                TrackRipStatus(
+                    number=1,
+                    category='accuraterip',
+                    label='AccurateRip Verified',
+                )
+            ],
+        )
+    )
+    icon = win._track_status_labels[1]
+    assert icon.get_visible()
+    assert icon.get_icon_name() == 'emblem-ok-symbolic'
+    tip = icon.get_tooltip_text() or ''
+    assert 'AccurateRip Verified' in tip
+    assert 'confidence 8' in tip
+    slot = icon.get_parent()
+    labels = [
+        child
+        for child in _descendants(slot)
+        if isinstance(child, Gtk.Label) and (child.get_label() or '').strip()
+    ]
+    assert labels == []
+    header = win._track_status_header
+    assert header.get_halign() == Gtk.Align.CENTER
+    assert icon.get_halign() == Gtk.Align.CENTER
     win.destroy()
 
 

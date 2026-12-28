@@ -505,6 +505,7 @@ def make_track_column_header(
     status_h = track_caption(_('Verify'), 'ready2rip-track-status', xalign=0.5)
     status_h.set_tooltip_text(_('AccurateRip result after a rip'))
     status_h.set_halign(Gtk.Align.CENTER)
+    status_h.set_hexpand(False)
     window._track_status_size.add_widget(status_h)
     window._track_status_header = status_h
     meta.append(status_h)
@@ -518,7 +519,12 @@ def make_track_column_header(
 LYRICS_ICON = 'media-view-subtitles-symbolic'
 
 
-def make_lyrics_slot(window: Ready2RipWindow, *, with_button: bool = False):
+def make_lyrics_slot(
+    window: Ready2RipWindow,
+    *,
+    with_button: bool = False,
+    number: int = 0,
+):
     """Fixed-width slot for the per-track lyrics button (empty in the header).
 
     The slot joins one size group so the icon column lines up with its header.
@@ -545,6 +551,7 @@ def make_lyrics_slot(window: Ready2RipWindow, *, with_button: bool = False):
     button.set_halign(Gtk.Align.CENTER)
     button.set_valign(Gtk.Align.CENTER)
     button.set_visible(False)
+    set_accessible_label(button, _('Lyrics for track {n}').format(n=f'{number:02d}'))
     slot.set_center_widget(button)
     return slot, button
 
@@ -625,7 +632,7 @@ def make_track_edit_row(
 
     trailing.append(make_extras_toggle(window, number))
 
-    lyrics_slot, lyrics_button = make_lyrics_slot(window, with_button=True)
+    lyrics_slot, lyrics_button = make_lyrics_slot(window, with_button=True, number=number)
     lyrics_button.set_create_popup_func(lambda btn, n=number: window._make_lyrics_popover(btn, n))
     trailing.append(lyrics_slot)
     window._track_lyrics_buttons[number] = lyrics_button
@@ -642,7 +649,7 @@ def make_track_edit_row(
 
     status_slot = Gtk.CenterBox()
     status_slot.add_css_class('ready2rip-track-status')
-    status_slot.set_halign(Gtk.Align.FILL)
+    status_slot.set_halign(Gtk.Align.CENTER)
     status_slot.set_valign(Gtk.Align.BASELINE)
     status_slot.set_hexpand(False)
     status = Gtk.Image()
@@ -651,6 +658,7 @@ def make_track_edit_row(
     status.set_valign(Gtk.Align.CENTER)
     status.set_halign(Gtk.Align.CENTER)
     status.set_visible(False)
+    set_accessible_label(status, _('Verify track {n}').format(n=f'{number:02d}'))
     status_slot.set_center_widget(status)
     window._track_status_size.add_widget(status_slot)
     trailing.append(status_slot)
@@ -747,9 +755,7 @@ def make_extras_toggle(
     toggle.set_halign(Gtk.Align.CENTER)
     toggle.set_valign(Gtk.Align.CENTER)
     toggle.set_tooltip_text(_('Show extras'))
-    toggle.update_property(
-        [Gtk.AccessibleProperty.LABEL], [_('Show extras for track {n}').format(n=f'{number:02d}')]
-    )
+    set_accessible_label(toggle, _('Show extras for track {n}').format(n=f'{number:02d}'))
     icon = Gtk.Image.new_from_icon_name('pan-down-symbolic')
     icon.add_css_class('ready2rip-track-extras-arrow')
     icon.set_pixel_size(16)
@@ -845,6 +851,7 @@ def attach_track_extras_panel(
     lyrics_button.set_child(content)
     lyrics_button.set_halign(Gtk.Align.START)
     lyrics_button.set_visible(False)
+    set_accessible_label(lyrics_button, _('Lyrics for track {n}').format(n=f'{number:02d}'))
     lyrics_button.set_create_popup_func(lambda btn, n=number: window._make_lyrics_popover(btn, n))
     grid.attach(lyrics_button, 0, 0, 2, 1)
     window._track_lyrics_extras_buttons[number] = lyrics_button
@@ -862,13 +869,11 @@ def attach_track_extras_panel(
         if isinstance(child, Gtk.Image):
             child.set_from_icon_name('pan-up-symbolic' if expanded else 'pan-down-symbolic')
         btn.set_tooltip_text(_('Hide extras') if expanded else _('Show extras'))
-        btn.update_property(
-            [Gtk.AccessibleProperty.LABEL],
-            [
-                (
-                    _('Hide extras for track {n}') if expanded else _('Show extras for track {n}')
-                ).format(n=f'{number:02d}')
-            ],
+        set_accessible_label(
+            btn,
+            (_('Hide extras for track {n}') if expanded else _('Show extras for track {n}')).format(
+                n=f'{number:02d}'
+            ),
         )
 
     if toggle is not None:

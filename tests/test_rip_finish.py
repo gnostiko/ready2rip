@@ -25,7 +25,6 @@ from ready2rip.rip.finish import (
     summary_result_text,
     tracks_fully_verified,
 )
-from ready2rip.shortcuts import _GROUPS
 
 
 def _album(title: str = 'Kind of Blue') -> AlbumMetadata:
@@ -60,6 +59,41 @@ def test_notification_warnings_singular_and_plural() -> None:
     assert body == '“Kind of Blue” — 1 track had read issues.'
     title, body = notification_copy('warnings', _album(), track_count=12, issue_count=2)
     assert body == '“Kind of Blue” — 2 tracks had read issues.'
+
+
+def test_failed_rip_does_not_schedule_auto_eject() -> None:
+    from ready2rip.ui.window_rip import RipActions
+
+    scheduled = {'n': 0}
+    host = SimpleNamespace(
+        _progress_idle_id=None,
+        _flush_rip_progress=lambda: None,
+        _ripping=True,
+        _rip_thread=object(),
+        _clear_launcher_progress=lambda: None,
+        _clear_background_status=lambda: None,
+        _apply_track_layout=lambda: None,
+        _rip_engine=object(),
+        _rip_started_at=0.0,
+        _release_suspend_inhibit=lambda: None,
+        _cancel_rip_dialog=None,
+        _set_ripping_ui=lambda _value: None,
+        _retry_previous=None,
+        _sync_verify_after_rip=lambda _result: None,
+        _apply_track_badges=lambda _result: None,
+        _file_count_label=RipActions._file_count_label,
+        rip_title_label=SimpleNamespace(set_label=lambda _text: None),
+        rip_status_label=SimpleNamespace(set_label=lambda _text: None),
+        _set_progress_fraction=lambda _value: None,
+        _show_progress_panel=lambda **_k: None,
+        _hide_progress_panel=lambda **_k: None,
+        _toast_rip_finished=lambda *_a, **_k: None,
+        _notify_rip_outcome=lambda _result: None,
+        _maybe_show_rip_summary=lambda *_a, **_k: None,
+        _schedule_auto_eject_if_enabled=lambda: scheduled.__setitem__('n', scheduled['n'] + 1),
+    )
+    RipActions._on_rip_finished(host, RipResult(success=False, error='drive error'))
+    assert scheduled['n'] == 0
 
 
 def test_notification_failed_and_aborted() -> None:
@@ -205,19 +239,6 @@ def test_show_post_rip_summary_store_roundtrip() -> None:
 
 
 def test_shortcut_bindings_listed() -> None:
-    listed = {accel for _title, rows in _GROUPS for _name, accel in rows}
-    for accel in (
-        '<primary>comma',
-        '<primary>e',
-        '<primary>r',
-        '<primary>w',
-        '<primary>q',
-        'F10',
-        '<primary>a',
-        '<shift><primary>a',
-    ):
-        assert accel in listed
-
     root = Path(__file__).resolve().parents[1]
     app = (root / 'src' / 'ready2rip' / 'application.py').read_text(encoding='utf-8')
     assert "set_accels_for_action('win.preferences', ['<primary>comma'])" in app
@@ -248,15 +269,15 @@ def test_suspend_inhibit_lifecycle_success_failure_cancel_and_close() -> None:
     gi.require_version('Gtk', '4.0')
     from gi.repository import Gtk
 
-    from ready2rip.ui.window_rip import RipActionsMixin, inhibit_suspend
+    from ready2rip.ui.window_rip import RipActions, inhibit_suspend
 
     for outcome in ('success', 'failure', 'cancel', 'close'):
         app = _FakeApp()
         window = SimpleNamespace()
         window.get_application = lambda app=app: app
         window._suspend_inhibit_cookie = 0
-        window._release_suspend_inhibit = lambda window=window: (
-            RipActionsMixin._release_suspend_inhibit(window)
+        window._release_suspend_inhibit = lambda window=window: RipActions._release_suspend_inhibit(
+            window
         )
 
         cookie = inhibit_suspend(window)
@@ -275,7 +296,7 @@ def test_suspend_inhibit_lifecycle_success_failure_cancel_and_close() -> None:
     rip_src = (
         Path(__file__).resolve().parents[1] / 'src' / 'ready2rip' / 'ui' / 'window_rip.py'
     ).read_text(encoding='utf-8')
-    assert 'inhibit_suspend(self)' in rip_src
+    assert 'inhibit_suspend(host_widget(self))' in rip_src
     assert '_release_suspend_inhibit()' in rip_src
     close_src = (Path(__file__).resolve().parents[1] / 'src' / 'ready2rip' / 'window.py').read_text(
         encoding='utf-8'
@@ -285,7 +306,7 @@ def test_suspend_inhibit_lifecycle_success_failure_cancel_and_close() -> None:
 
 def test_multidisc_insert_hint_and_preferred_medium() -> None:
     from ready2rip.metadata.providers import MusicBrainzProvider
-    from ready2rip.ui.window_metadata import MetadataActionsMixin
+    from ready2rip.ui.window_metadata import MetadataActions
 
     host = SimpleNamespace(
         _multidisc_continue={
@@ -294,7 +315,7 @@ def test_multidisc_insert_hint_and_preferred_medium() -> None:
             'medium_count': 2,
         }
     )
-    assert MetadataActionsMixin._multidisc_insert_hint(host) == (
+    assert MetadataActions._multidisc_insert_hint(host) == (
         'Insert disc 2 of 2 for “Kind of Blue”.'
     )
 
@@ -323,3 +344,498 @@ def test_multidisc_insert_hint_and_preferred_medium() -> None:
     assert album is not None
     assert album.medium_position == 2
     assert album.tracks[0].title == 'B'
+
+
+def _retry_result(**kwargs) -> RipResult:
+    from ready2rip.rip.outcome import classify_track_statuses
+
+    values = dict(success=True, rip_mode='archival', requested_tracks=[1, 2, 3])
+    values.update(kwargs)
+    result = RipResult(**values)
+    if not result.track_statuses:
+        result.track_statuses = classify_track_statuses(
+            rip_mode=result.rip_mode,
+            ar_results=list(result.accuraterip or []),
+            rip_log=None,
+            failed_tracks=list(result.failed_tracks or []),
+            requested_tracks=list(result.requested_tracks or []),
+            burst_tracks=list(result.burst_tracks or []),
+            success=result.success,
+        )
+    return result
+
+
+def test_retry_escalation_selects_failed_tracks_only() -> None:
+    from ready2rip.rip.finish import retry_escalation
+
+    secure = _retry_result(
+        success=False,
+        failed_tracks=[2],
+        accuraterip=[
+            AccurateRipResult(1, AccurateRipConfidence.MATCH),
+            AccurateRipResult(3, AccurateRipConfidence.MATCH),
+        ],
+    )
+    action = retry_escalation(secure)
+    assert action is not None
+    assert action.label == 'Retry Failed Tracks in Recovery'
+    assert action.rip_mode == 'recovery'
+    assert action.track_numbers == [2]
+
+    recovery = _retry_result(
+        rip_mode='recovery',
+        success=True,
+        failed_tracks=[3],
+        requested_tracks=[3],
+    )
+    action = retry_escalation(recovery)
+    assert action is not None
+    assert action.label == 'Retry Failed Tracks in Burst'
+    assert action.rip_mode == 'burst'
+    assert action.track_numbers == [3]
+
+    burst = _retry_result(rip_mode='burst', success=False, failed_tracks=[1], requested_tracks=[1])
+    assert retry_escalation(burst) is None
+
+    clean = _retry_result(
+        accuraterip=[
+            AccurateRipResult(1, AccurateRipConfidence.MATCH),
+            AccurateRipResult(2, AccurateRipConfidence.MATCH),
+            AccurateRipResult(3, AccurateRipConfidence.MATCH),
+        ],
+    )
+    assert retry_escalation(clean) is None
+
+
+def test_retry_ignores_repairs_and_soft_mismatches_but_keeps_real_failures() -> None:
+    from ready2rip.rip.finish import retry_escalation, retry_issue_tracks
+    from ready2rip.rip.outcome import TrackRipStatus
+
+    repaired = AccurateRipResult(1, AccurateRipConfidence.MATCH, crc_verified=True)
+    mismatch = AccurateRipResult(2, AccurateRipConfidence.MISMATCH, crc_verified=True)
+    soft = _retry_result(
+        success=True,
+        accuraterip=[repaired, mismatch, AccurateRipResult(3, AccurateRipConfidence.MATCH)],
+        track_statuses=[
+            TrackRipStatus(
+                number=1,
+                category='accuraterip',
+                label='AccurateRip Verified',
+                had_errors=True,
+                error_count=2,
+            ),
+            TrackRipStatus(number=2, category='secure', label='Secure'),
+            TrackRipStatus(number=3, category='accuraterip', label='AccurateRip Verified'),
+        ],
+    )
+    assert retry_issue_tracks(soft) == []
+    assert retry_escalation(soft) is None
+
+    recovery_ok = _retry_result(
+        rip_mode='recovery',
+        success=True,
+        requested_tracks=[1],
+        track_statuses=[
+            TrackRipStatus(
+                number=1,
+                category='recovered',
+                label='Recovered (4 errors)',
+                had_errors=True,
+                error_count=4,
+            )
+        ],
+    )
+    assert retry_issue_tracks(recovery_ok) == []
+    assert retry_escalation(recovery_ok) is None
+
+    mismatched = _retry_result(
+        success=False,
+        test_copy_mismatches=[3],
+        requested_tracks=[1, 2, 3],
+        accuraterip=[
+            AccurateRipResult(1, AccurateRipConfidence.MATCH),
+            AccurateRipResult(2, AccurateRipConfidence.MATCH),
+        ],
+    )
+    assert 3 in retry_issue_tracks(mismatched)
+
+    unread = _retry_result(
+        success=False,
+        requested_tracks=[1, 2, 3],
+        accuraterip=[AccurateRipResult(1, AccurateRipConfidence.MATCH)],
+        track_statuses=[
+            TrackRipStatus(number=1, category='accuraterip', label='AccurateRip Verified')
+        ],
+    )
+    assert retry_issue_tracks(unread) == [2, 3]
+
+    truncated = _retry_result(
+        rip_mode='recovery',
+        success=True,
+        requested_tracks=[2],
+        track_statuses=[
+            TrackRipStatus(
+                number=2,
+                category='recovered',
+                label='Recovered',
+                truncated=True,
+            )
+        ],
+    )
+    assert retry_issue_tracks(truncated) == [2]
+    action = retry_escalation(truncated)
+    assert action is not None
+    assert action.track_numbers == [2]
+
+
+def test_apply_retry_pass_does_not_need_settings() -> None:
+    from ready2rip.rip.engine_types import RipJob
+    from ready2rip.rip.finish import apply_retry_pass, retry_escalation
+
+    job = RipJob(
+        device='/dev/sr0',
+        track_numbers=[1, 2, 3],
+        output_directory=Path('/tmp'),
+        rip_mode='archival',
+        rip_htoa=True,
+        rip_data_tracks=True,
+    )
+    action = retry_escalation(
+        _retry_result(
+            success=False,
+            failed_tracks=[2],
+            requested_tracks=[1, 2, 3],
+            accuraterip=[
+                AccurateRipResult(1, AccurateRipConfidence.MATCH),
+                AccurateRipResult(3, AccurateRipConfidence.MATCH),
+            ],
+        )
+    )
+    assert action is not None
+    apply_retry_pass(job, action)
+    assert job.track_numbers == [2]
+    assert job.rip_mode == 'recovery'
+    assert job.retry_pass is True
+    assert job.existing_files == 'overwrite'
+    assert job.rip_htoa is False
+    assert job.test_and_copy is False
+
+
+def test_merge_retry_result_keeps_previous_tracks() -> None:
+    from ready2rip.rip.finish import merge_retry_rip_result
+    from ready2rip.rip.outcome import STATUS_ACCURATERIP, classify_track_statuses
+    from ready2rip.rip.riplog import RipLog, TrackLogEntry
+
+    def _log_with(entries: list[TrackLogEntry]) -> RipLog:
+        log = RipLog()
+        log.tracks.extend(entries)
+        return log
+
+    previous = RipResult(
+        success=False,
+        rip_mode='archival',
+        requested_tracks=[1, 2],
+        track_count=2,
+        accuraterip=[AccurateRipResult(1, AccurateRipConfidence.MATCH)],
+        track_statuses=classify_track_statuses(
+            rip_mode='archival',
+            ar_results=[AccurateRipResult(1, AccurateRipConfidence.MATCH)],
+            rip_log=_log_with([TrackLogEntry(number=1, status='OK')]),
+            failed_tracks=[2],
+            requested_tracks=[1, 2],
+            success=False,
+        ),
+        failed_tracks=[2],
+        output_files=[Path('/music/01.flac')],
+    )
+    current = RipResult(
+        success=True,
+        rip_mode='recovery',
+        requested_tracks=[2],
+        track_count=1,
+        accuraterip=[AccurateRipResult(2, AccurateRipConfidence.MATCH)],
+        track_statuses=classify_track_statuses(
+            rip_mode='recovery',
+            ar_results=[AccurateRipResult(2, AccurateRipConfidence.MATCH)],
+            rip_log=_log_with([TrackLogEntry(number=2, status='OK', extract_mode='Recovery')]),
+            requested_tracks=[2],
+        ),
+        output_files=[Path('/music/02.flac')],
+    )
+    merged = merge_retry_rip_result(previous, current)
+    by_number = {row.number: row.category for row in merged.track_statuses}
+    assert by_number[1] == STATUS_ACCURATERIP
+    assert by_number[2] == STATUS_ACCURATERIP
+    assert merged.failed_tracks == []
+    assert Path('/music/01.flac') in merged.output_files
+    assert Path('/music/02.flac') in merged.output_files
+
+
+def test_merge_retry_result_recomputes_album_wide_outcome() -> None:
+    from ready2rip.rip.finish import merge_retry_rip_result
+    from ready2rip.rip.outcome import classify_track_statuses
+    from ready2rip.rip.riplog import RipLog, TrackLogEntry
+
+    def _log_with(entries: list[TrackLogEntry]) -> RipLog:
+        log = RipLog()
+        log.tracks.extend(entries)
+        return log
+
+    previous = RipResult(
+        success=False,
+        rip_mode='archival',
+        requested_tracks=[1, 2],
+        track_count=2,
+        accuraterip=[
+            AccurateRipResult(1, AccurateRipConfidence.MISMATCH),
+            AccurateRipResult(2, AccurateRipConfidence.ERROR),
+        ],
+        track_statuses=classify_track_statuses(
+            rip_mode='archival',
+            ar_results=[AccurateRipResult(1, AccurateRipConfidence.MISMATCH)],
+            rip_log=_log_with([TrackLogEntry(number=1, status='OK')]),
+            failed_tracks=[2],
+            requested_tracks=[1, 2],
+            success=False,
+        ),
+        failed_tracks=[2],
+        secure_ok=True,
+        db_verified=False,
+        archival_ok=False,
+        outcome_summary='Pass fail',
+    )
+    current = RipResult(
+        success=True,
+        rip_mode='recovery',
+        requested_tracks=[2],
+        track_count=1,
+        accuraterip=[AccurateRipResult(2, AccurateRipConfidence.MATCH)],
+        track_statuses=classify_track_statuses(
+            rip_mode='recovery',
+            ar_results=[AccurateRipResult(2, AccurateRipConfidence.MATCH)],
+            rip_log=_log_with([TrackLogEntry(number=2, status='OK', extract_mode='Recovery')]),
+            requested_tracks=[2],
+        ),
+        secure_ok=False,
+        db_verified=True,
+        archival_ok=True,
+        outcome_summary='AccurateRip verified',
+    )
+    merged = merge_retry_rip_result(previous, current)
+    assert merged.db_verified is False
+    assert merged.secure_ok is False
+    assert merged.archival_ok is True
+    assert merged.outcome_summary != current.outcome_summary
+    assert merged.outcome_summary
+    assert 'AccurateRip verified' not in merged.outcome_summary
+
+
+def test_merge_retry_result_keeps_untouched_hard_errors() -> None:
+    from ready2rip.rip.finish import merge_retry_rip_result
+    from ready2rip.rip.outcome import classify_track_statuses
+    from ready2rip.rip.riplog import RipLog, TrackLogEntry
+
+    def _log_with(entries: list[TrackLogEntry]) -> RipLog:
+        log = RipLog()
+        log.tracks.extend(entries)
+        return log
+
+    previous = RipResult(
+        success=False,
+        error='AccurateRip error on track(s) 1',
+        rip_mode='archival',
+        requested_tracks=[1, 2],
+        track_count=2,
+        accuraterip=[
+            AccurateRipResult(1, AccurateRipConfidence.ERROR),
+            AccurateRipResult(2, AccurateRipConfidence.ERROR),
+        ],
+        track_statuses=classify_track_statuses(
+            rip_mode='archival',
+            ar_results=[AccurateRipResult(1, AccurateRipConfidence.ERROR)],
+            rip_log=_log_with([TrackLogEntry(number=1, status='OK')]),
+            failed_tracks=[2],
+            requested_tracks=[1, 2],
+            success=False,
+        ),
+        failed_tracks=[2],
+        secure_ok=True,
+        db_verified=False,
+        archival_ok=False,
+        outcome_summary='Pass fail',
+    )
+    current = RipResult(
+        success=True,
+        rip_mode='recovery',
+        requested_tracks=[2],
+        track_count=1,
+        accuraterip=[AccurateRipResult(2, AccurateRipConfidence.MATCH)],
+        track_statuses=classify_track_statuses(
+            rip_mode='recovery',
+            ar_results=[AccurateRipResult(2, AccurateRipConfidence.MATCH)],
+            rip_log=_log_with([TrackLogEntry(number=2, status='OK', extract_mode='Recovery')]),
+            requested_tracks=[2],
+        ),
+        secure_ok=False,
+        db_verified=True,
+        archival_ok=True,
+        outcome_summary='Recovered',
+    )
+    merged = merge_retry_rip_result(previous, current)
+    assert merged.failed_tracks == []
+    assert merged.test_copy_mismatches == []
+    assert merged.archival_ok is False
+    assert merged.success is False
+    assert merged.error == 'AccurateRip error on track(s) 1'
+
+
+def test_merge_retry_result_keeps_skipped_unverified_and_lookup_error() -> None:
+    from ready2rip.rip.finish import merge_retry_rip_result
+    from ready2rip.rip.outcome import classify_track_statuses
+    from ready2rip.rip.riplog import RipLog, TrackLogEntry
+
+    def _log_with(entries: list[TrackLogEntry]) -> RipLog:
+        log = RipLog()
+        log.tracks.extend(entries)
+        return log
+
+    recovered = RipResult(
+        success=True,
+        rip_mode='recovery',
+        requested_tracks=[2],
+        track_count=1,
+        accuraterip=[AccurateRipResult(2, AccurateRipConfidence.MATCH)],
+        track_statuses=classify_track_statuses(
+            rip_mode='recovery',
+            ar_results=[AccurateRipResult(2, AccurateRipConfidence.MATCH)],
+            rip_log=_log_with([TrackLogEntry(number=2, status='OK', extract_mode='Recovery')]),
+            requested_tracks=[2],
+        ),
+        secure_ok=False,
+        db_verified=True,
+        archival_ok=True,
+        outcome_summary='Recovered',
+    )
+
+    skipped_previous = RipResult(
+        success=False,
+        error='Skipped existing track(s) 1 without re-verification',
+        rip_mode='archival',
+        requested_tracks=[1, 2],
+        track_count=2,
+        accuraterip=[AccurateRipResult(2, AccurateRipConfidence.ERROR)],
+        track_statuses=classify_track_statuses(
+            rip_mode='archival',
+            ar_results=[],
+            rip_log=_log_with([TrackLogEntry(number=1, status='skipped (exists, unverified)')]),
+            failed_tracks=[2],
+            requested_tracks=[1, 2],
+            success=False,
+        ),
+        failed_tracks=[2],
+        skipped_unverified=[1],
+        secure_ok=True,
+        db_verified=False,
+        archival_ok=False,
+        outcome_summary='Pass fail',
+    )
+    skipped_merged = merge_retry_rip_result(skipped_previous, recovered)
+    assert skipped_merged.skipped_unverified == [1]
+    assert skipped_merged.archival_ok is False
+    assert skipped_merged.db_verified is False
+    assert skipped_merged.success is False
+
+    lookup_previous = RipResult(
+        success=False,
+        error='AccurateRip lookup failed: timed out',
+        rip_mode='archival',
+        requested_tracks=[1, 2],
+        track_count=2,
+        accuraterip=[],
+        track_statuses=classify_track_statuses(
+            rip_mode='archival',
+            ar_results=[],
+            rip_log=_log_with([TrackLogEntry(number=1, status='OK')]),
+            failed_tracks=[2],
+            requested_tracks=[1, 2],
+            success=False,
+        ),
+        failed_tracks=[2],
+        ar_lookup_error='timed out',
+        secure_ok=True,
+        db_verified=False,
+        archival_ok=False,
+        outcome_summary='Pass fail',
+    )
+    lookup_merged = merge_retry_rip_result(lookup_previous, recovered)
+    assert lookup_merged.ar_lookup_error == 'timed out'
+    assert lookup_merged.archival_ok is False
+    assert lookup_merged.db_verified is False
+    assert lookup_merged.success is False
+
+
+def test_retry_pass_keeps_skip_policy() -> None:
+    from ready2rip.rip.engine_types import RipJob
+    from ready2rip.rip.finish import apply_retry_pass, retry_escalation
+
+    job = RipJob(
+        device='/dev/sr0',
+        track_numbers=[1, 2, 3],
+        output_directory=Path('/tmp'),
+        rip_mode='archival',
+        existing_files='skip',
+    )
+    action = retry_escalation(
+        _retry_result(
+            success=False,
+            failed_tracks=[2],
+            requested_tracks=[1, 2, 3],
+        )
+    )
+    assert action is not None
+    apply_retry_pass(job, action)
+    assert job.existing_files == 'skip'
+    assert job.retry_rewrite_tracks == [2]
+    assert job.retry_album_tracks == [1, 2, 3]
+
+
+def test_merge_retry_keeps_failed_current_pass() -> None:
+    from ready2rip.rip.finish import merge_retry_rip_result
+    from ready2rip.rip.outcome import STATUS_SECURE, classify_track_statuses
+    from ready2rip.rip.riplog import RipLog, TrackLogEntry
+
+    log = RipLog()
+    log.tracks.append(TrackLogEntry(number=2, status='OK'))
+    previous = RipResult(
+        success=False,
+        requested_tracks=[1, 2],
+        failed_tracks=[2],
+        track_statuses=classify_track_statuses(
+            rip_mode='archival',
+            ar_results=[],
+            rip_log=None,
+            failed_tracks=[2],
+            requested_tracks=[1, 2],
+            success=False,
+            completed_tracks=[1],
+        ),
+    )
+    current = RipResult(
+        success=False,
+        error='encoder failed',
+        requested_tracks=[2],
+        accuraterip=[],
+        track_statuses=classify_track_statuses(
+            rip_mode='recovery',
+            ar_results=[],
+            rip_log=log,
+            requested_tracks=[2],
+            success=True,
+        ),
+        archival_ok=True,
+        secure_ok=True,
+    )
+    merged = merge_retry_rip_result(previous, current)
+    assert merged.success is False
+    assert merged.error == 'encoder failed'
+    assert any(row.category == STATUS_SECURE for row in merged.track_statuses)

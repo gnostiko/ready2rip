@@ -3,36 +3,50 @@
 
 from __future__ import annotations
 
+import gi
+
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+
+import logging
 from typing import TYPE_CHECKING
 
-from ready2rip.i18n import _, ngettext
-from ready2rip.startup_gate import GateState
-from ready2rip.ui._window_shared import (
-    LYRICS_KIND_LABELS,
-    Adw,
-    ArtworkFetcher,
-    ArtworkSourceOptions,
-    ChooseReleaseDialog,
-    FindReleaseDialog,
+from gi.repository import (
     Gio,
     GLib,
     Gtk,
-    LookupCancelled,
-    ReleaseSearchClient,
-    SearchError,
+)
+
+from ready2rip.artwork.fetch import (
+    ArtworkFetcher,
+    ArtworkSourceOptions,
     apply_artwork_to_picture,
-    disc_match_pool,
-    disc_track_lengths_s,
-    enrich_album_from_disc,
-    gap_fill_album,
-    log,
+)
+from ready2rip.disc.cdmeta import enrich_album_from_disc
+from ready2rip.i18n import _, ngettext
+from ready2rip.metadata.album_edit import gap_fill_album
+from ready2rip.metadata.lyrics import (
+    LYRICS_KIND_LABELS,
     lyrics_kind,
     lyrics_view,
-    make_toast,
-    prefill_text,
-    track_meta_for,
 )
+from ready2rip.metadata.providers import LookupCancelled
+from ready2rip.metadata.release_search import (
+    ReleaseSearchClient,
+    SearchError,
+    disc_match_pool,
+    disc_track_lengths_s,
+    prefill_text,
+)
+from ready2rip.paths import track_meta_for
+from ready2rip.startup_gate import GateState
 from ready2rip.ui.async_util import BackgroundDoneSkipped, run_in_background
+from ready2rip.ui.choose_release import ChooseReleaseDialog
+from ready2rip.ui.find_release import FindReleaseDialog
+from ready2rip.ui.toasts import make_toast
+from ready2rip.ui.window_collaborator import WindowCollaborator, host_widget
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ready2rip.artwork.fetch import ArtworkImage
@@ -40,10 +54,8 @@ if TYPE_CHECKING:
     from ready2rip.metadata.models import AlbumMetadata
     from ready2rip.metadata.release_search import ReleaseCandidate
 
-# NOTE: Composed onto Ready2RipWindow — methods use self and mixin globals.
 
-
-class MetadataActionsMixin:
+class MetadataActions(WindowCollaborator):
     def _artwork_source_options(self) -> ArtworkSourceOptions:
         s = self.store.get()
         return ArtworkSourceOptions(
@@ -102,7 +114,7 @@ class MetadataActionsMixin:
             self._find_release_dialog = None
 
         dialog.connect('closed', on_closed)
-        dialog.present(self)
+        dialog.present(host_widget(self))
 
     def _remember_disc_candidates(self, candidates: list[ReleaseCandidate]) -> None:
         self._disc_release_candidates = list(candidates)
@@ -383,7 +395,7 @@ class MetadataActionsMixin:
                 )
 
         dialog.connect('closed', on_closed)
-        dialog.present(self)
+        dialog.present(host_widget(self))
 
     def _close_release_picker(self) -> None:
         dialog = getattr(self, '_release_picker', None)
@@ -717,7 +729,13 @@ class MetadataActionsMixin:
             any_lyrics = any_lyrics or kind is not None
             shown = _(label) if label else ''
             button.set_tooltip_text(shown or None)
-            button.update_property([Gtk.AccessibleProperty.LABEL], [shown])
+            accessible = (
+                _('{kind} for track {n}').format(kind=shown, n=f'{int(number):02d}')
+                if shown
+                else _('Lyrics for track {n}').format(n=f'{int(number):02d}')
+            )
+            button.update_property([Gtk.AccessibleProperty.LABEL], [accessible])
+            button.ready2rip_accessible_label = accessible
             if kind is None and button.get_visible():
                 button.popdown()
             button.set_visible(kind is not None)
@@ -734,6 +752,9 @@ class MetadataActionsMixin:
             header.set_visible(show_column)
         for number, button in self._track_lyrics_extras_buttons.items():
             has = lyrics_kind(track_meta_for(album, number)) is not None
+            accessible = _('Lyrics for track {n}').format(n=f'{int(number):02d}')
+            button.update_property([Gtk.AccessibleProperty.LABEL], [accessible])
+            button.ready2rip_accessible_label = accessible
             if not has and button.get_visible():
                 button.popdown()
             button.set_visible(has and tight)
@@ -782,7 +803,7 @@ class MetadataActionsMixin:
                 return
             self._apply_local_artwork_path(path)
 
-        dialog.open(self, None, on_done)
+        dialog.open(host_widget(self), None, on_done)
 
     def _artwork_snapshot(self):
         """Cover state that Undo can restore."""
@@ -814,7 +835,7 @@ class MetadataActionsMixin:
 
     def _toast_artwork_undo(self, title: str, snap) -> None:
         toast = make_toast(
-            GLib.markup_escape_text(title),
+            title,
             timeout=5,
             button=_('Undo'),
             on_button=lambda: self._restore_artwork_snapshot(snap),
@@ -955,12 +976,7 @@ class MetadataActionsMixin:
     def _show_lookup_toast(self, title: str) -> None:
         """Bottom toast while metadata lookup is in flight (no auto-dismiss)."""
         self._dismiss_lookup_toast()
-        toast = Adw.Toast(title=GLib.markup_escape_text(title))
-        toast.set_timeout(0)
-        try:
-            toast.set_priority(Adw.ToastPriority.HIGH)
-        except (AttributeError, TypeError):
-            pass
+        toast = make_toast(title, timeout=0, high_priority=True)
         self._lookup_toast = toast
         self.toast_overlay.add_toast(toast)
 

@@ -17,6 +17,15 @@ from dataclasses import dataclass
 
 from ready2rip.accuraterip import AccurateRipConfidence, AccurateRipResult
 from ready2rip.i18n import N_, _
+from ready2rip.rip.outcome import (
+    STATUS_ACCURATERIP,
+    STATUS_BURST,
+    STATUS_FAILED,
+    STATUS_RECOVERED,
+    STATUS_SECURE,
+    STATUS_UNVERIFIED,
+    track_status_label,
+)
 
 # Short, sentence-case fragments (no trailing period). The middot matches
 # other compact status strings in the app.
@@ -114,3 +123,47 @@ def verify_mark(result: AccurateRipResult | None) -> VerifyMark:
         return VerifyMark(ICON_ERROR, CSS_ERROR, _(TOOLTIP_CRC_MISMATCH), True)
     tip = (result.message or '').strip() or _(TOOLTIP_AR_ERROR)
     return VerifyMark(ICON_ERROR, CSS_ERROR, tip, True)
+
+
+def status_icon_for_category(category: str) -> VerifyMark:
+    """Fallback Verify icon when a finished track has a status but no AR row."""
+    label = track_status_label(category)
+    if category in {STATUS_FAILED, STATUS_UNVERIFIED}:
+        return VerifyMark(ICON_ERROR, CSS_ERROR, label, True)
+    if category in {STATUS_RECOVERED, STATUS_BURST}:
+        return VerifyMark(ICON_WARNING, CSS_WARNING, label, True)
+    if category in {STATUS_ACCURATERIP, STATUS_SECURE}:
+        return VerifyMark(ICON_OK, CSS_OK, label, True)
+    return HIDDEN
+
+
+def verify_tooltip(
+    status_label: str,
+    result: AccurateRipResult | None,
+    *,
+    truncated: bool = False,
+) -> str:
+    """Status label plus AccurateRip confidence and CRC details when present."""
+    bits: list[str] = []
+    label = (status_label or '').strip()
+    if label:
+        bits.append(label)
+    mark = verify_mark(result)
+    detail = (mark.tooltip or '').strip()
+    if detail and detail.casefold() != label.casefold():
+        bits.append(detail)
+    if result is not None and not result.local:
+        count = int(result.confidence_count or 0)
+        if result.confidence is AccurateRipConfidence.MATCH and count > 0:
+            # Translators: {n} is the AccurateRip confidence count.
+            conf = _('confidence {n}').format(n=count)
+            if conf not in bits:
+                bits.append(conf)
+        crc = (result.crc_v2 or result.crc_v1 or '').strip()
+        if crc and result.confidence is AccurateRipConfidence.MATCH:
+            crc_bit = f'CRC {crc.upper()}'
+            if crc_bit not in bits and not any(crc.upper() in bit.upper() for bit in bits):
+                bits.append(crc_bit)
+    if truncated:
+        bits.append(_('Recovery truncated'))
+    return ' · '.join(bits)

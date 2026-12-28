@@ -74,12 +74,12 @@ def test_riplog_outcome_intentional_burst() -> None:
         secure_ok=False,
         db_verified=False,
         archival_ok=True,
-        summary='Burst mode',
+        summary='Burst (no error recovery)',
     )
     log.finish()
     text = log.render()
-    assert 'Outcome: Pass OK · Burst mode ·' in text
-    assert '(Burst mode)' not in text
+    assert 'Outcome: Pass OK · Burst (no error recovery) ·' in text
+    assert '(Burst (no error recovery))' not in text
     assert 'paranoia disabled' in text
     assert 'Secure paranoia failed' not in text
     assert 'There were errors on track(s)' not in text

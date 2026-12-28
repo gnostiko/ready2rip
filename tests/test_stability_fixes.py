@@ -170,7 +170,7 @@ def test_cancel_during_popen_stops_capture_process(monkeypatch) -> None:
         engine.cancel()
         return proc
 
-    monkeypatch.setattr('ready2rip.rip._engine_shared.subprocess.Popen', popen)
+    monkeypatch.setattr('ready2rip.rip.engine_paranoia.subprocess.Popen', popen)
     with pytest.raises(RuntimeError, match='Rip cancelled'):
         engine._run_capture_text(_SLEEPER, what='sleeper', timeout=5)
     assert started

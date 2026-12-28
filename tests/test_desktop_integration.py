@@ -21,6 +21,7 @@ def test_desktop_file_lists_audio_cd_mime_and_uri_exec() -> None:
     text = (ROOT / 'data' / 'io.github.gnostiko.ready2rip.desktop.in').read_text(encoding='utf-8')
     assert 'MimeType=x-content/audio-cdda;' in text
     assert 'Exec=ready2rip %u' in text
+    assert 'X-GNOME-UsesNotifications=true' in text
 
 
 def test_application_handles_open_and_notification_actions() -> None:
@@ -47,13 +48,16 @@ def test_rip_finished_notification_actions_and_withdrawal() -> None:
 def test_close_while_ripping_asks_before_quit() -> None:
     window = (SRC / 'window.py').read_text(encoding='utf-8')
     close = window.split('def _on_close_request', 1)[1].split('def _setup_settings_dialog', 1)[0]
-    assert 'Adw.AlertDialog' in close
+    dialogs = (SRC / 'ui' / 'dialogs.py').read_text(encoding='utf-8')
+    assert 'Adw.AlertDialog' in dialogs
+    assert 'present_confirm_dialog' in close
     assert "heading=_('Stop Ripping?')" in close
     assert "body=_('The current rip will be cancelled.')" in close
-    assert "dialog.add_response('keep', _('Keep Ripping'))" in close
-    assert "dialog.add_response('stop', _('Stop & Quit'))" in close
-    assert "set_default_response('keep')" in close
-    assert 'ResponseAppearance.DESTRUCTIVE' in close
+    assert "('keep', _('Keep Ripping'))" in close
+    assert "('stop', _('Stop & Quit'))" in close
+    assert "default_response='keep'" in close
+    assert "destructive='stop'" in close
+    assert 'ResponseAppearance.DESTRUCTIVE' in dialogs
     assert 'self._rip_engine.cancel()' in close
     assert 'self._closed = True' in close
     assert '_cancel_window_sources' in close

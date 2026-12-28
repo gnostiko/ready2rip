@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+import subprocess
 from pathlib import Path
 
 from ready2rip import config, icons
@@ -22,6 +24,15 @@ def test_hicolor_source_tree_complete() -> None:
         assert png.is_file(), f'missing {png}'
     assert (HICOLOR / 'scalable' / 'apps' / f'{APP_ID}.svg').is_file()
     assert (HICOLOR / 'symbolic' / 'apps' / f'{APP_ID}-symbolic.svg').is_file()
+
+
+def test_symbolic_icon_is_pure_vector() -> None:
+    svg = (HICOLOR / 'symbolic' / 'apps' / f'{APP_ID}-symbolic.svg').read_text(encoding='utf-8')
+    assert '<image' not in svg
+    assert 'data:image/png' not in svg
+    assert 'viewBox="0 0 16 16"' in svg
+    assert '<path' in svg
+    assert set(re.findall(r'fill="([^"]+)"', svg)) == {'#2e3436'}
 
 
 def test_hicolor_source_tree_has_only_scalable_symbolic_and_512() -> None:
@@ -51,6 +62,38 @@ def test_desktop_and_metainfo_icon_match_application_id() -> None:
     metainfo = (ROOT / 'data' / f'{APP_ID}.metainfo.xml.in').read_text(encoding='utf-8')
     # Desktop apps take the icon from the launchable desktop file.
     assert '<launchable type="desktop-id">@APPLICATION_ID@.desktop</launchable>' in metainfo
+
+
+def test_metainfo_screenshots_pin_a_commit_that_contains_the_files() -> None:
+    """Flathub mirrors the pinned raw URLs; a stale SHA drops missing images."""
+    metainfo = (ROOT / 'data' / f'{APP_ID}.metainfo.xml.in').read_text(encoding='utf-8')
+    urls = re.findall(
+        r'<image>https://raw\.githubusercontent\.com/gnostiko/ready2rip/'
+        r'([0-9a-f]{40})/data/screenshots/([^<]+)</image>',
+        metainfo,
+    )
+    assert urls, 'metainfo screenshots must use commit-pinned raw URLs'
+    assert len({sha for sha, _name in urls}) == 1
+    sha = urls[0][0]
+    shots = ROOT / 'data' / 'screenshots'
+    for _sha, name in urls:
+        path = shots / name
+        assert path.is_file(), name
+    present = subprocess.run(
+        ['git', 'cat-file', '-e', f'{sha}^{{commit}}'],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+    )
+    if present.returncode != 0:
+        return
+    for _sha, name in urls:
+        blob = subprocess.check_output(
+            ['git', 'show', f'{sha}:data/screenshots/{name}'],
+            cwd=ROOT,
+        )
+        current = (shots / name).read_bytes()
+        assert hashlib.sha256(blob).digest() == hashlib.sha256(current).digest(), name
 
 
 def test_meson_installs_all_icon_sizes() -> None:

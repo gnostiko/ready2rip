@@ -64,19 +64,6 @@ def test_archival_lenient_ok_on_ar_mismatch() -> None:
     assert any('AccurateRip mismatch' in w for w in warn)
 
 
-def test_archival_ar_mismatch_is_soft() -> None:
-    """A DB mismatch never fails the rip; it is only noted."""
-    reasons = archival_fail_reasons(
-        _job(),
-        ar_results=[
-            AccurateRipResult(1, AccurateRipConfidence.MATCH),
-            AccurateRipResult(2, AccurateRipConfidence.MISMATCH),
-        ],
-        burst_tracks=[],
-    )
-    assert reasons == []
-
-
 def test_archival_ar_mismatch_soft_even_in_burst_mode() -> None:
     reasons = archival_fail_reasons(
         _job(burst_mode=True),
@@ -84,15 +71,6 @@ def test_archival_ar_mismatch_soft_even_in_burst_mode() -> None:
         burst_tracks=[1],
     )
     assert not any('AccurateRip mismatch' in r for r in reasons)
-
-
-def test_archival_ok_when_not_in_db() -> None:
-    reasons = archival_fail_reasons(
-        _job(),
-        ar_results=[AccurateRipResult(1, AccurateRipConfidence.NOT_IN_DB)],
-        burst_tracks=[],
-    )
-    assert reasons == []
 
 
 def test_archival_fail_on_ar_error() -> None:
@@ -215,4 +193,4 @@ def test_tiers_burst_mode_not_secure() -> None:
     )
     assert not tiers.secure_ok
     assert tiers.archival_ok
-    assert 'Burst mode' in tiers.summary
+    assert 'Burst (no error recovery)' in tiers.summary

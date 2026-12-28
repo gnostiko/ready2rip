@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import gi
 
@@ -36,7 +37,6 @@ from ready2rip.metadata.models import AlbumMetadata, TrackMetadata
 from ready2rip.paths import (
     track_meta_for,
 )
-from ready2rip.rip.engine import RipEngine, RipProgress
 from ready2rip.settings import SettingsStore
 from ready2rip.startup_gate import StartupGate
 from ready2rip.tags.artists import normalize_artists
@@ -62,11 +62,16 @@ from ready2rip.ui.cover_layout import (
 from ready2rip.ui.cover_menu import cover_menu_model
 from ready2rip.ui.prefs_controller import PreferencesController
 from ready2rip.ui.toasts import make_toast
-from ready2rip.ui.window_drive import DriveMonitorMixin
-from ready2rip.ui.window_metadata import MetadataActionsMixin
-from ready2rip.ui.window_rip import RipActionsMixin
+from ready2rip.ui.window_collaborator import WindowCollaborator
+from ready2rip.ui.window_drive import DriveMonitor
+from ready2rip.ui.window_metadata import MetadataActions
+from ready2rip.ui.window_rip import RipActions
 from ready2rip.util import normalize_release_date, parse_disc_field
 from ready2rip.window_styles import install_window_styles
+
+if TYPE_CHECKING:
+    from ready2rip.rip.engine import RipEngine
+    from ready2rip.rip.engine_types import RipProgress, RipResult
 
 log = logging.getLogger(__name__)
 
@@ -135,12 +140,7 @@ def ensure_adw_template_types() -> None:
 
 
 @Gtk.Template(filename=_WINDOW_UI)
-class Ready2RipWindow(
-    RipActionsMixin,
-    DriveMonitorMixin,
-    MetadataActionsMixin,
-    Adw.ApplicationWindow,
-):
+class Ready2RipWindow(Adw.ApplicationWindow):
     __gtype_name__ = 'Ready2RipWindow'
 
     toast_overlay = Gtk.Template.Child()
@@ -194,6 +194,9 @@ class Ready2RipWindow(
 
     def __init__(self, store: SettingsStore | None = None, **kwargs) -> None:
         super().__init__(**kwargs)
+        self.rip_actions = RipActions(self)
+        self.drive_monitor = DriveMonitor(self)
+        self.metadata_actions = MetadataActions(self)
         self._suspend_inhibit_cookie = 0
         self._close_after_rip_confirm = False
         self._closed = False
@@ -212,6 +215,9 @@ class Ready2RipWindow(
         self._track_artist_labels: dict[int, Gtk.Label] = {}
         self._track_composer_labels: dict[int, Gtk.Label] = {}
         self._track_status_labels: dict[int, Gtk.Image] = {}
+        self._track_rip_statuses: dict[int, object] = {}
+        self._pending_retry = None
+        self._retry_previous: RipResult | None = None
         self._track_lyrics_buttons: dict[int, Gtk.MenuButton] = {}
         self._track_lyrics_extras_buttons: dict[int, Gtk.MenuButton] = {}
         self._track_data_rows: dict[int, Gtk.ListBoxRow] = {}
@@ -277,7 +283,7 @@ class Ready2RipWindow(
         self._rip_started_at = 0.0
         self._cancel_rip_dialog: Adw.AlertDialog | None = None
         self._suppress_meta_write = False
-        self._meta_cache = MetadataCache()
+        self._meta_cache = MetadataCache(prune_on_init=False)
         self._cache_save_id: int | None = None
         self._progress_hide_id: int | None = None
         self._bottom_bar_hide_id: int | None = None
@@ -464,6 +470,7 @@ class Ready2RipWindow(
 
     def _deferred_startup(self) -> bool:
         """Run after the first UI frame so the window appears immediately."""
+        self._meta_cache.prune_async()
         self._sync_connected_drives()
         device = self._current_device()
         self._device = device
@@ -688,15 +695,7 @@ class Ready2RipWindow(
         """Ask before closing the window while a rip is running."""
         if self._stop_ripping_close_dialog is not None:
             return
-        dialog = Adw.AlertDialog(
-            heading=_('Stop Ripping?'),
-            body=_('The current rip will be cancelled.'),
-        )
-        dialog.add_response('keep', _('Keep Ripping'))
-        dialog.add_response('stop', _('Stop & Quit'))
-        dialog.set_response_appearance('stop', Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response('keep')
-        dialog.set_close_response('keep')
+        from ready2rip.ui.dialogs import present_confirm_dialog
 
         def on_response(_dlg: Adw.AlertDialog, response: str) -> None:
             self._stop_ripping_close_dialog = None
@@ -711,9 +710,19 @@ class Ready2RipWindow(
                 release()
             self.close()
 
-        self._stop_ripping_close_dialog = dialog
-        dialog.connect('response', on_response)
-        dialog.present(self)
+        self._stop_ripping_close_dialog = present_confirm_dialog(
+            self,
+            heading=_('Stop Ripping?'),
+            body=_('The current rip will be cancelled.'),
+            responses=(
+                ('keep', _('Keep Ripping')),
+                ('stop', _('Stop & Quit')),
+            ),
+            default_response='keep',
+            close_response='keep',
+            destructive='stop',
+            on_response=on_response,
+        )
 
     def _setup_settings_dialog(self) -> None:
         """Preferences dialog: Ripping, Output and Metadata pages."""
@@ -1674,9 +1683,19 @@ class Ready2RipWindow(
         self.prefs.load()
 
     def __getattr__(self, name: str):
-        """Forward preference rows/helpers to :attr:`prefs`."""
+        """Forward collaborator methods, then preference rows/helpers to :attr:`prefs`."""
         if name == 'prefs' or name.startswith('__'):
             raise AttributeError(name)
+        for collab in (
+            self.__dict__.get('rip_actions'),
+            self.__dict__.get('drive_monitor'),
+            self.__dict__.get('metadata_actions'),
+        ):
+            if collab is None:
+                continue
+            for cls in type(collab).__mro__:
+                if name in cls.__dict__ and name not in WindowCollaborator.__dict__:
+                    return getattr(collab, name)
         prefs = self.__dict__.get('prefs')
         if prefs is not None and hasattr(prefs, name):
             return getattr(prefs, name)
@@ -1882,6 +1901,8 @@ class Ready2RipWindow(
             accuraterip=ar,
             accuraterip_offset=getattr(self, '_accuraterip_offset', None),
         )
+        # Enforce cache limits off the GTK thread after the write returns.
+        self._meta_cache.prune_async()
 
     def _rebuild_track_list(self, info: DiscInfo | None) -> None:
         from ready2rip.ui.album_edit import rebuild_track_list
@@ -2321,22 +2342,43 @@ class Ready2RipWindow(
         ar_results=None,
     ) -> None:
         """Show a compact status icon per track; the tooltip explains the mark."""
-        from ready2rip.verify_mark import VERIFY_STATUS_CSS, verify_mark
+        from ready2rip.ui.album_edit import set_accessible_label
+        from ready2rip.verify_mark import (
+            VERIFY_STATUS_CSS,
+            status_icon_for_category,
+            verify_mark,
+            verify_tooltip,
+        )
 
         ar_by = {r.track_number: r for r in (ar_results or [])}
+        statuses = getattr(self, '_track_rip_statuses', None) or {}
         display = self.get_display()
         for num, icon in self._track_status_labels.items():
-            mark = verify_mark(ar_by.get(num))
+            result = ar_by.get(num)
+            mark = verify_mark(result)
+            status = statuses.get(num)
+            if not mark.visible and status is not None:
+                mark = status_icon_for_category(getattr(status, 'category', ''))
             for css in VERIFY_STATUS_CSS:
                 icon.remove_css_class(css)
             if not mark.visible:
                 icon.set_tooltip_text('')
+                set_accessible_label(icon, _('Verify track {n}').format(n=f'{int(num):02d}'))
                 icon.set_visible(False)
                 continue
             if mark.css_class:
                 icon.add_css_class(mark.css_class)
             apply_icon(icon, mark.icon_name, display=display)
-            icon.set_tooltip_text(mark.tooltip)
+            label = getattr(status, 'label', '') if status is not None else ''
+            truncated = bool(getattr(status, 'truncated', False)) if status is not None else False
+            tip = verify_tooltip(label, result, truncated=truncated) if label else mark.tooltip
+            if truncated and _('Recovery truncated') not in tip:
+                tip = f'{tip} · {_("Recovery truncated")}' if tip else _('Recovery truncated')
+            icon.set_tooltip_text(tip)
+            set_accessible_label(
+                icon,
+                _('Track {n} verify: {status}').format(n=f'{int(num):02d}', status=tip),
+            )
             icon.set_visible(True)
         self._apply_track_layout()
 
@@ -2423,11 +2465,4 @@ class Ready2RipWindow(
         """
         # GNOME short notifications are typically ~2–5 s.
         seconds = max(2, min(int(timeout), 5))
-        # Adw.Toast titles are Pango markup — escape &, <, etc. from metadata.
-        toast = Adw.Toast(title=GLib.markup_escape_text(title))
-        toast.set_timeout(seconds)
-        try:
-            toast.set_priority(Adw.ToastPriority.NORMAL)
-        except (AttributeError, TypeError):
-            pass
-        self.toast_overlay.add_toast(toast)
+        self.toast_overlay.add_toast(make_toast(title, timeout=seconds))

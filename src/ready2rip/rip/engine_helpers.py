@@ -7,6 +7,14 @@ import logging
 from pathlib import Path
 
 from ready2rip.disc.probe import DiscInfo
+from ready2rip.tags.containers import (
+    open_flac,
+    open_id3_container,
+    open_mp3,
+    open_mp4,
+    open_ogg,
+    open_wavpack,
+)
 
 log = logging.getLogger('ready2rip.rip.engine')
 
@@ -16,26 +24,19 @@ def _retag_title(path: Path, title: str, *, track_number: int = 0) -> None:
     try:
         suffix = path.suffix.lower()
         if suffix == '.flac':
-            from mutagen.flac import FLAC
-
-            audio = FLAC(path)
+            audio = open_flac(path)
             audio['TITLE'] = [title]
             audio['TRACKNUMBER'] = [str(track_number)]
             audio.save()
         elif suffix == '.wv':
-            from mutagen.wavpack import WavPack
-
-            audio = WavPack(path)
+            audio = open_wavpack(path)
             audio['TITLE'] = [title]
             audio['TRACKNUMBER'] = [str(track_number)]
             audio.save()
         elif suffix == '.mp3':
-            from mutagen.id3 import ID3, TIT2, TRCK
-            from mutagen.mp3 import MP3
+            from mutagen.id3 import TIT2, TRCK
 
-            audio = MP3(path, ID3=ID3)
-            if audio.tags is None:
-                audio.add_tags()
+            audio = open_mp3(path)
             tags = audio.tags
             if tags is None:
                 return
@@ -43,36 +44,19 @@ def _retag_title(path: Path, title: str, *, track_number: int = 0) -> None:
             tags.add(TRCK(encoding=3, text=str(track_number)))
             audio.save()
         elif suffix in {'.m4a', '.mp4', '.aac'}:
-            from mutagen.mp4 import MP4
-
-            audio = MP4(path)
+            audio = open_mp4(path)
             audio['\xa9nam'] = [title]
             audio['trkn'] = [(track_number, 0)]
             audio.save()
         elif suffix in {'.opus', '.ogg'}:
-            from mutagen.oggopus import OggOpus
-            from mutagen.oggvorbis import OggVorbis
-
-            try:
-                audio = OggOpus(path)
-            except Exception:
-                audio = OggVorbis(path)
+            audio = open_ogg(path)
             audio['TITLE'] = [title]
             audio['TRACKNUMBER'] = [str(track_number)]
             audio.save()
         elif suffix in {'.wav', '.aiff', '.aif'}:
             from mutagen.id3 import TIT2, TRCK
 
-            if suffix == '.wav':
-                from mutagen.wave import WAVE
-
-                audio = WAVE(path)
-            else:
-                from mutagen.aiff import AIFF
-
-                audio = AIFF(path)
-            if audio.tags is None:
-                audio.add_tags()
+            audio = open_id3_container(path, container='.wav' if suffix == '.wav' else '.aiff')
             tags = audio.tags
             if tags is None:
                 return

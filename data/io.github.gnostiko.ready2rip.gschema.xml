@@ -434,14 +434,16 @@
       <choices>
         <choice value="archival"/>
         <choice value="normal"/>
+        <choice value="recovery"/>
         <choice value="burst"/>
       </choices>
       <default>'archival'</default>
       <summary>Extraction mode</summary>
       <description>
         Extract profile (not a verification outcome). Secure OK only applies
-        to a clean Secure dual-pass; Burst never reports Secure OK.
+        to a clean Secure dual-pass; Recovery and Burst never report Secure OK.
         archival (Secure) — secure paranoia (-X), abort-on-skip, test &amp; copy (default).
+        recovery — single-pass paranoia without abort-on-skip; not Secure-grade.
         burst — single-pass -Z (paranoia off); not Secure-grade.
         A stored legacy value of normal is read as archival (Secure).
         AccurateRip “DB verified” is separate from Secure OK.
@@ -460,25 +462,49 @@
 
     <key name="adaptive-secure" type="b">
       <default>true</default>
-      <summary>Fast first pass in Secure mode</summary>
+      <summary>Deprecated: Fast first pass in Secure mode</summary>
       <description>
-        On by default. With AccurateRip and a calibrated drive offset,
-        a track whose first fast read matches AccurateRip is accepted
-        without a second secure read. A mismatch or a track missing
-        from AccurateRip discards that read and runs full Secure
-        test and copy.
+        Unused. Kept so existing settings continue to load. Secure mode
+        now runs a fast first pass unless Always Test &amp; Copy is on,
+        AccurateRip is off, or the drive offset is not configured.
       </description>
     </key>
 
     <key name="burst-fallback" type="b">
       <default>false</default>
-      <summary>Burst mode fallback for scratched discs</summary>
+      <summary>Deprecated: Burst mode fallback for scratched discs</summary>
       <description>
-        Off by default for maximum secure quality. When enabled, after secure
-        test &amp; copy retries are exhausted, that track (or image) may be
-        recovered once with paranoia disabled (burst mode, -Z). Burst audio
-        is not CRC-verified and should only be used for damaged discs.
-        Ignored when Burst mode is on (the whole rip already uses -Z).
+        Unused. Kept so existing settings continue to load. Secure mode
+        no longer falls back to a burst read.
+      </description>
+    </key>
+
+    <key name="always-test-and-copy" type="b">
+      <default>false</default>
+      <summary>Always dual-pass Test and Copy in Secure mode</summary>
+      <description>
+        Off by default. When true, Secure mode skips the fast first pass
+        and runs dual-pass Test and Copy on every track, even when
+        AccurateRip matches.
+      </description>
+    </key>
+
+    <key name="stop-on-failed-track" type="b">
+      <default>false</default>
+      <summary>Stop the disc after a failed Secure track</summary>
+      <description>
+        Off by default. When true, Secure mode stops remaining tracks
+        immediately after any track fails Secure extraction or verification.
+      </description>
+    </key>
+
+    <key name="recovery-track-timeout-minutes" type="i">
+      <default>20</default>
+      <range min="0" max="120"/>
+      <summary>Recovery per-track time limit in minutes</summary>
+      <description>
+        Per-track time limit for Recovery mode. Default 20 minutes.
+        0 means no limit.
       </description>
     </key>
 

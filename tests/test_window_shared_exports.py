@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""UI mixin modules must resolve every LOAD_GLOBAL via explicit imports."""
+"""Window collaborator modules must resolve every LOAD_GLOBAL via explicit imports."""
 
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ gi = pytest.importorskip('gi')
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 
-from ready2rip.ui.window_drive import DriveMonitorMixin
-from ready2rip.ui.window_metadata import MetadataActionsMixin
-from ready2rip.ui.window_rip import RipActionsMixin
+from ready2rip.ui.window_drive import DriveMonitor
+from ready2rip.ui.window_metadata import MetadataActions
+from ready2rip.ui.window_rip import RipActions
 
-_MIXINS = (RipActionsMixin, DriveMonitorMixin, MetadataActionsMixin)
+_COLLABORATORS = (RipActions, DriveMonitor, MetadataActions)
 
 
 def _all_codes(code: types.CodeType) -> list[types.CodeType]:
@@ -52,9 +52,9 @@ def _missing_load_globals(cls: type) -> list[tuple[str, str]]:
     return found
 
 
-def test_window_mixins_have_no_missing_globals() -> None:
+def test_window_collaborators_have_no_missing_globals() -> None:
     problems = []
-    for cls in _MIXINS:
+    for cls in _COLLABORATORS:
         for method, gname in _missing_load_globals(cls):
             problems.append(f'{cls.__name__}.{method} → {gname}')
     assert problems == []

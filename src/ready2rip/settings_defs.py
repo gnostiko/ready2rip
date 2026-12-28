@@ -383,15 +383,34 @@ def normalize_existing_files_policy(value: str | None) -> str:
 
 RIP_MODES = (
     ('archival', N_('Secure')),
+    ('recovery', N_('Recovery')),
     ('burst', N_('Burst')),
 )
 RIP_MODE_IDS = frozenset(m[0] for m in RIP_MODES)
 DEFAULT_RIP_MODE = 'archival'
 
+RECOVERY_TIMEOUT_MINUTES = (
+    (10, N_('10 Minutes')),
+    (20, N_('20 Minutes')),
+    (30, N_('30 Minutes')),
+    (0, N_('No Limit')),
+)
+RECOVERY_TIMEOUT_MINUTE_IDS = frozenset(minutes for minutes, _label in RECOVERY_TIMEOUT_MINUTES)
+DEFAULT_RECOVERY_TIMEOUT_MINUTES = 20
 
-def fast_first_pass_shown(rip_mode: str | None, verify_accuraterip: bool) -> bool:
-    """Preferences row is available only for Secure with AccurateRip on."""
-    return normalize_rip_mode(rip_mode) == 'archival' and bool(verify_accuraterip)
+
+def normalize_recovery_timeout_minutes(value: object) -> int:
+    """Clamp a stored Recovery time limit to a supported choice."""
+    try:
+        minutes = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return DEFAULT_RECOVERY_TIMEOUT_MINUTES
+    if minutes in RECOVERY_TIMEOUT_MINUTE_IDS:
+        return minutes
+    if 0 < minutes <= 120:
+        # Schema allows 0–120; snap unknown values to the default choice.
+        return DEFAULT_RECOVERY_TIMEOUT_MINUTES
+    return DEFAULT_RECOVERY_TIMEOUT_MINUTES
 
 
 def normalize_rip_mode(value: str | None) -> str:
@@ -424,6 +443,7 @@ def migrate_rip_mode_from_legacy(
 def derive_extract_flags(rip_mode: str | None) -> tuple[str, bool, bool]:
     """Return ``(rip_mode, burst_mode, test_and_copy)`` for a normalized mode."""
     mode = normalize_rip_mode(rip_mode)
+    # Recovery is single-pass paranoia: not burst, and not dual-pass Test & Copy.
     return mode, mode == 'burst', mode == 'archival'
 
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Phase 5: table-driven settings, artwork splits, RipLog helpers, device helper."""
+"""Table-driven settings, artwork splits, RipLog helpers, and device helper."""
 
 from __future__ import annotations
 

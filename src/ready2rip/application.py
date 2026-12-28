@@ -14,7 +14,6 @@ gi.require_version('Adw', '1')
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from ready2rip import config
-from ready2rip.drive_setup import drive_setup_skipped_this_session, needs_drive_setup
 from ready2rip.i18n import N_, _
 from ready2rip.icons import register_application_icons
 from ready2rip.resources import METAINFO_RESOURCE, register_resources
@@ -134,6 +133,7 @@ class Application(Adw.Application):
             self._maybe_show_drive_setup(win)
 
     def _maybe_show_drive_setup(self, win) -> None:
+        from ready2rip.drive_setup import drive_setup_skipped_this_session, needs_drive_setup
         from ready2rip.window import Ready2RipWindow
 
         gate = self.startup_gate

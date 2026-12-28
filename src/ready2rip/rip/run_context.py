@@ -38,10 +38,19 @@ class RipRunContext:
     burst_tracks: list[int] = field(default_factory=list)
     test_copy_mismatches: list[int] = field(default_factory=list)
     skipped_unverified: list[int] = field(default_factory=list)
+    # Track number that caused Secure to stop the rest of the disc, or None.
+    early_stop_track: int | None = None
+    failed_tracks: list[int] = field(default_factory=list)
 
     album_dir: Path | None = None
     cover_path: Path | None = None
     htoa_ripped: bool = False
+    htoa_failed: bool = False
+    htoa_error: str = ''
+    truncated_tracks: list[int] = field(default_factory=list)
+    track_errors: dict[int, int] = field(default_factory=dict)
+    htoa_done: bool = False
+    data_done: bool = False
     primary_audio_dir: Path | None = None
     embed_art: EmbedArtworkSet = field(default_factory=EmbedArtworkSet)
 
@@ -51,11 +60,20 @@ class RipRunContext:
     expected_sizes: dict[int, int] = field(default_factory=dict)
     ar_verifier: AccurateRipVerifier | None = None
     # Disc-level Fast First Pass gate, decided after the AccurateRip lookup.
-    adaptive_secure_active: bool = False
+    fast_first_pass_active: bool = False
+    # Consecutive AccurateRip misses while Fast First Pass is active.
+    fast_pass_misses: int = 0
     disc_track_count: int = 0
     unit_index: float = 0.0
     total_units: float = 1.0
     track_output_pairs: list[tuple[int, Path]] = field(default_factory=list)
+    # Audio files this pass encoded, excluding files kept by Skip.
+    encoded_outputs: list[Path] = field(default_factory=list)
+    # Tracks whose kept primary could not be decoded for a companion encode.
+    undecodable_tracks: list[int] = field(default_factory=list)
+    track_companions: dict[int, list[Path]] = field(default_factory=dict)
+    # Retried tracks this pass did not write; any output for them is from an earlier pass.
+    carried_tracks: set[int] = field(default_factory=set)
     data_output_pairs: list[tuple[int, Path]] = field(default_factory=list)
     htoa_path: Path | None = None
     htoa_paths: list[Path] = field(default_factory=list)
@@ -77,9 +95,50 @@ class RipRunContext:
             'test_copy_mismatches': self.test_copy_mismatches,
             'log_dir': self.primary_audio_dir,
             'track_count': self._primary_track_count(),
+            'rip_mode': getattr(self.job, 'rip_mode', 'archival') or 'archival',
+            'copy_image': bool(getattr(self.job, 'copy_image', False)),
+            'requested_tracks': [int(n) for n in (self.job.track_numbers or []) if int(n) > 0],
+            'failed_tracks': list(self.failed_tracks),
+            'completed_tracks': [
+                int(number)
+                for number, _path in self.track_output_pairs
+                if int(number) > 0
+                and int(number) in (self.job.track_numbers or [])
+                and int(number) not in self.carried_tracks
+            ],
+            'truncated_tracks': list(self.truncated_tracks),
+            'track_errors': dict(self.track_errors),
+            'skipped_unverified': list(self.skipped_unverified),
+            'ar_lookup_error': (
+                self.ar_verifier.fetch_error if self.ar_verifier is not None else None
+            ),
         }
         kwargs.update(overrides)
-        return finish_result(**kwargs)
+        result = finish_result(**kwargs)
+        if not result.copy_image:
+            result.run_finished = True
+            result.encoded_outputs = list(self.encoded_outputs)
+            result.track_companions = {
+                int(number): list(paths) for number, paths in self.track_companions.items()
+            }
+            result.undecodable_tracks = list(self.undecodable_tracks)
+            if self.htoa_failed:
+                result.undecodable_tracks.append(0)
+            result.track_outputs = {
+                int(number): path
+                for number, path in self.track_output_pairs
+                if int(number) > 0 and int(number) not in self.carried_tracks
+            }
+            result.pending_htoa = (
+                self.htoa_info is not None and not self.htoa_done and not self.htoa_failed
+            )
+            disc = getattr(self.job, 'disc_info', None)
+            result.pending_data = bool(
+                getattr(self.job, 'rip_data_tracks', False)
+                and getattr(disc, 'data_tracks', None)
+                and not self.data_done
+            )
+        return result
 
     def _primary_track_count(self) -> int:
         """Primary CD audio tracks for this run, excluding HTOA and copies."""

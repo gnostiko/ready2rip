@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import threading
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -216,6 +217,9 @@ class MetadataCache:
         self.max_age = max_age
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / 'covers').mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._prune_thread: threading.Thread | None = None
+        self._prune_pending = False
         if prune_on_init:
             self.prune()
 
@@ -232,6 +236,14 @@ class MetadataCache:
         return self.root / 'covers' / f'{_safe_filename(key)}{ext}'
 
     def load(
+        self,
+        info: DiscInfo,
+        ids: DiscIdentifiers | None = None,
+    ) -> MetadataCacheLoad:
+        with self._lock:
+            return self._load_unlocked(info, ids)
+
+    def _load_unlocked(
         self,
         info: DiscInfo,
         ids: DiscIdentifiers | None = None,
@@ -322,6 +334,26 @@ class MetadataCache:
         - ``None``: delete covers and drop ``artwork_*`` (intentional clear)
         - ``ArtworkImage``: replace cover files and metadata
         """
+        with self._lock:
+            self._save_unlocked(
+                info,
+                album,
+                ids,
+                artwork,
+                accuraterip=accuraterip,
+                accuraterip_offset=accuraterip_offset,
+            )
+
+    def _save_unlocked(
+        self,
+        info: DiscInfo,
+        album: AlbumMetadata,
+        ids: DiscIdentifiers | None = None,
+        artwork: ArtworkImage | object | None = _ARTWORK_UNSET,
+        *,
+        accuraterip: list[AccurateRipResult] | None = None,
+        accuraterip_offset: int | None = None,
+    ) -> None:
         key = disc_cache_key(info, ids)
         path = self._json_path(key)
         # Preserve prior AR when this save does not refresh verify results.
@@ -387,7 +419,34 @@ class MetadataCache:
             log.debug('Saved metadata cache %s', path)
         except OSError as exc:
             log.warning('Failed to write metadata cache %s: %s', path, exc)
-        self.prune()
+
+    def prune_async(self) -> None:
+        """Prune on a daemon thread, coalescing overlapping requests."""
+        with self._lock:
+            thread = self._prune_thread
+            if thread is not None and thread.is_alive():
+                self._prune_pending = True
+                return
+            self._prune_pending = False
+            thread = threading.Thread(
+                target=self._prune_worker,
+                name='ready2rip-cache-prune',
+                daemon=True,
+            )
+            self._prune_thread = thread
+        thread.start()
+
+    def _prune_worker(self) -> None:
+        try:
+            self.prune()
+        finally:
+            restart = False
+            with self._lock:
+                restart = self._prune_pending
+                self._prune_pending = False
+                self._prune_thread = None
+            if restart:
+                self.prune_async()
 
     def prune(self) -> int:
         """Delete oldest cache entries until under the size budget.
@@ -398,6 +457,10 @@ class MetadataCache:
         Orphan cover files (no JSON) are removed whenever prune runs.
         Returns the number of disc entries removed.
         """
+        with self._lock:
+            return self._prune_unlocked()
+
+    def _prune_unlocked(self) -> int:
         covers_dir = self.root / 'covers'
         covers_dir.mkdir(parents=True, exist_ok=True)
 
@@ -417,7 +480,7 @@ class MetadataCache:
             log.info('Removed %s orphan cover(s) from metadata cache', orphans_removed)
 
         total = sum(e.size for e in entries)
-        if self.max_bytes <= 0 or total <= self.max_bytes:
+        if not self._size_over_budget(total):
             return 0
 
         now = datetime.now(UTC)
@@ -441,6 +504,9 @@ class MetadataCache:
                 self.max_bytes,
             )
         return removed
+
+    def _size_over_budget(self, total: int) -> bool:
+        return self.max_bytes > 0 and total > self.max_bytes
 
     def has_useful_metadata(self, album: AlbumMetadata | None) -> bool:
         if album is None:

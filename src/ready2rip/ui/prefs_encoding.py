@@ -20,10 +20,6 @@ from ready2rip.settings import (
     normalize_also_encode_format,
 )
 
-# Empty on purpose: the row title says enough. Copy Image still sets a
-# temporary subtitle explaining why the row is unavailable.
-PORTABLE_COPY_SUBTITLE = ''
-
 if TYPE_CHECKING:
     from ready2rip.ui.prefs_controller import PreferencesController
 
@@ -44,7 +40,6 @@ def build_encoding_settings(prefs: PreferencesController, settings: Any, ids: li
 
     prefs._also_encode_row = prefs.make_feature_expander(
         title=_('Portable Copy'),
-        subtitle=PORTABLE_COPY_SUBTITLE,
         enabled=bool(settings.also_encode),
         handler=prefs._on_also_encode_toggled,
     )

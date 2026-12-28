@@ -358,7 +358,7 @@ def _ensure_user_desktop_file() -> None:
         'Categories=AudioVideo;Audio;Music;\n'
         'StartupNotify=true\n'
         f'StartupWMClass={config.APPLICATION_ID}\n'
-        'X-GNOME-UsesNotifications=false\n'
+        'X-GNOME-UsesNotifications=true\n'
     )
     try:
         if not desktop.is_file() or desktop.read_text(encoding='utf-8') != body:

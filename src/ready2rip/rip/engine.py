@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""RipEngine: mixin composition for extract, encode, verify, and copy-image."""
+"""RipEngine: explicit collaborators for extract, encode, verify, and copy-image."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 
 from ready2rip.accuraterip import (
@@ -29,11 +30,12 @@ from ready2rip.rip.encode_dest import (
     is_lossless_extension,
     is_lossless_format,
 )
-from ready2rip.rip.engine_copy_image import CopyImageMixin
-from ready2rip.rip.engine_encode import EncodeMixin
-from ready2rip.rip.engine_extract import ExtractMixin
+from ready2rip.rip.engine_copy_image import ImageExtractor
+from ready2rip.rip.engine_encode import Encoder
+from ready2rip.rip.engine_extract import TrackExtractor
 from ready2rip.rip.engine_helpers import _expected_wav_sizes
-from ready2rip.rip.engine_paranoia import ParanoiaMixin
+from ready2rip.rip.engine_paranoia import ParanoiaRunner
+from ready2rip.rip.engine_state import EngineState, collaborator_owns
 from ready2rip.rip.engine_types import (
     EmbedArtworkSet as EmbedArtworkSet,
 )
@@ -54,10 +56,13 @@ from ready2rip.rip.engine_types import (
 )
 from ready2rip.rip.engine_types import (
     _CrcMismatch,
-    _PendingEncode,
 )
-from ready2rip.rip.engine_verify import VerifyMixin
-from ready2rip.rip.job_extract import adaptive_secure_ready, sync_job_extract_flags
+from ready2rip.rip.engine_verify import Verifier
+from ready2rip.rip.extract_htoa import HtoaExtractor
+from ready2rip.rip.extract_runner import ExtractRunner
+from ready2rip.rip.extract_tracks import TrackPass
+from ready2rip.rip.finish import _is_htoa_output
+from ready2rip.rip.job_extract import fast_first_pass_ready, sync_job_extract_flags
 from ready2rip.rip.outcome import (
     evaluate_archival,
     format_done_message,
@@ -78,31 +83,110 @@ from ready2rip.rip.riplog import (
 )
 from ready2rip.rip.run_context import RipRunContext
 from ready2rip.rip.tmpdir import rip_scratch_dir
+from ready2rip.settings_defs import normalize_rip_mode
 from ready2rip.tags.writer import TagWriter
 from ready2rip.util import find_cdparanoia, validate_device_path
 
 log = logging.getLogger(__name__)
 
 
-class RipEngine(
-    VerifyMixin,
-    CopyImageMixin,
-    ExtractMixin,
-    EncodeMixin,
-    ParanoiaMixin,
-):
+class _RipEngineMeta(type):
+    """Expose collaborator methods on the RipEngine class for existing callers."""
+
+    def __getattr__(cls, name: str):
+        if name.startswith('__'):
+            raise AttributeError(name)
+        for owner in (
+            Verifier,
+            ImageExtractor,
+            HtoaExtractor,
+            TrackPass,
+            ExtractRunner,
+            Encoder,
+            ParanoiaRunner,
+        ):
+            if collaborator_owns(owner, name):
+                return getattr(owner, name)
+        raise AttributeError(f'{cls.__name__} has no attribute {name!r}')
+
+
+class RipEngine(metaclass=_RipEngineMeta):
     """Coordinates test&copy, HTOA, AccurateRip, encode, tag, ReplayGain, art."""
 
     EXTENSIONS = ENCODE_EXTENSIONS
 
     def __init__(self) -> None:
-        self._cancelled = False
-        self._proc_lock = threading.Lock()
-        self._procs: set[subprocess.Popen] = set()
-        self._encode_pending: _PendingEncode | None = None
-        self._tags = TagWriter()
-        self._claimed_outputs: set[Path] = set()
-        self._dest_memo: dict[tuple[int, str], list] = {}
+        self.state = EngineState()
+        self.verifier = Verifier(self, self.state)
+        self.image = ImageExtractor(self, self.state)
+        self.extractor = TrackExtractor(self, self.state)
+        self.encoder = Encoder(self, self.state)
+        self.paranoia = ParanoiaRunner(self, self.state)
+
+    @property
+    def _cancelled(self) -> bool:
+        return self.state.cancelled
+
+    @_cancelled.setter
+    def _cancelled(self, value: bool) -> None:
+        self.state.cancelled = bool(value)
+
+    @property
+    def _proc_lock(self) -> threading.Lock:
+        return self.state.proc_lock
+
+    @property
+    def _procs(self) -> set[subprocess.Popen]:
+        return self.state.procs
+
+    @property
+    def _encode_pending(self):
+        return self.state.encode_pending
+
+    @_encode_pending.setter
+    def _encode_pending(self, value) -> None:
+        self.state.encode_pending = value
+
+    @property
+    def _tags(self) -> TagWriter:
+        return self.state.tags
+
+    @property
+    def _claimed_outputs(self) -> set[Path]:
+        return self.state.claimed_outputs
+
+    @_claimed_outputs.setter
+    def _claimed_outputs(self, value: set[Path]) -> None:
+        self.state.claimed_outputs = value
+
+    @property
+    def _dest_memo(self) -> dict[tuple[int, str, str, bool], list]:
+        return self.state.dest_memo
+
+    @_dest_memo.setter
+    def _dest_memo(self, value: dict[tuple[int, str, str, bool], list]) -> None:
+        self.state.dest_memo = value
+
+    def __getattr__(self, name: str):
+        """Forward collaborator methods so the public engine API stays intact."""
+        if name.startswith('__'):
+            raise AttributeError(name)
+        for collab in (
+            self.__dict__.get('verifier'),
+            self.__dict__.get('image'),
+            self.__dict__.get('extractor'),
+            self.__dict__.get('encoder'),
+            self.__dict__.get('paranoia'),
+        ):
+            if collab is None:
+                continue
+            if isinstance(collab, TrackExtractor):
+                owned = collab.owns(name)
+            else:
+                owned = collaborator_owns(collab, name)
+            if owned:
+                return getattr(collab, name)
+        raise AttributeError(f'{type(self).__name__!s} has no attribute {name!r}')
 
     def cancel(self) -> None:
         self._cancelled = True
@@ -121,7 +205,8 @@ class RipEngine(
         self._dest_memo = {}
         sync_job_extract_flags(job)
         tracks = sorted(n for n in job.track_numbers if n > 0)
-        if not tracks and not job.rip_htoa and not job.copy_image:
+        data_only_retry = bool(getattr(job, 'retry_pass', False)) and bool(job.rip_data_tracks)
+        if not tracks and not job.rip_htoa and not job.copy_image and not data_only_retry:
             return RipResult(success=False, error=_('No tracks selected'))
 
         if find_cdparanoia() is None:
@@ -184,7 +269,9 @@ class RipEngine(
                     if self._cancelled:
                         ctx.close_rg_tracker()
                         return ctx.cancelled()
-                    self._stage_data_tracks(ctx)
+                    if ctx.early_stop_track is None:
+                        self._stage_data_tracks(ctx)
+                    self._stage_retry_siblings(ctx)
                     self._stage_replaygain(ctx)
                     self._stage_cue(ctx)
             except Exception as exc:
@@ -222,9 +309,13 @@ class RipEngine(
             rip_log = RipLog()
             rip_log.configure_from_job(job)
 
+        self._reserve_album_destinations(
+            job, [*tracks, *(getattr(job, 'retry_album_tracks', None) or [])]
+        )
         first_for_paths = tracks[0] if tracks else 1
         try:
-            dests0 = self._destinations_for_track(job, first_for_paths)
+            # Setup needs the album folder even when Skip would drop track 1.
+            dests0 = self._probe_destinations_for_track(job, first_for_paths)
             self._ensure_destination_dirs(dests0)
         except OSError as exc:
             return RipResult(
@@ -330,7 +421,7 @@ class RipEngine(
             notes.append(f'Cover art saved: {cover_path}')
 
         ar_verifier: AccurateRipVerifier | None = None
-        if job.verify_accuraterip and job.disc_info is not None:
+        if job.verify_accuraterip and job.disc_info is not None and tracks:
             ar_verifier = AccurateRipVerifier(sample_offset=0)
             status = ar_verifier.prepare(job.disc_info)
             if job.sample_offset:
@@ -359,10 +450,12 @@ class RipEngine(
             ar_verifier.set_total_tracks(disc_track_count)
 
         disc_in_database = bool(ar_verifier is not None and ar_verifier.disc_in_database)
-        adaptive_active = adaptive_secure_ready(job, disc_in_database=disc_in_database)
+        fast_pass_active = fast_first_pass_ready(job, disc_in_database=disc_in_database)
+        if rip_log is not None:
+            rip_log.fast_first_pass_active = fast_pass_active
         if (
-            bool(getattr(job, 'adaptive_secure', False))
-            and not adaptive_active
+            normalize_rip_mode(job.rip_mode) == 'archival'
+            and not fast_pass_active
             and not job.copy_image
         ):
             notes.append('Fast First Pass skipped; using Secure test & copy')
@@ -391,7 +484,7 @@ class RipEngine(
             defeat_cache=defeat_cache,
             expected_sizes=expected_sizes,
             ar_verifier=ar_verifier,
-            adaptive_secure_active=adaptive_active,
+            fast_first_pass_active=fast_pass_active,
             disc_track_count=disc_track_count,
             total_units=total_units,
             htoa_info=htoa_info,
@@ -436,16 +529,34 @@ class RipEngine(
             if any('burst' in n.lower() for n in htoa_notes):
                 if 0 not in ctx.burst_tracks:
                     ctx.burst_tracks.append(0)
-        elif not htoa_ok and any('silent' in n.lower() or 'SKIPPED' in n for n in htoa_notes):
+        elif not htoa_ok and any(
+            n.startswith('HTOA pregap is digitally silent') for n in htoa_notes
+        ):
             # Digitally silent pregap — not an archival failure.
             pass
         elif not htoa_ok:
-            raise RuntimeError(
-                next(
-                    (n for n in htoa_notes if 'fail' in n.lower() or 'mismatch' in n.lower()),
-                    'HTOA extract failed',
-                )
+            if htoa_paths:
+                ctx.outputs.extend(path for path in htoa_paths if path not in ctx.outputs)
+                if ctx.rg_tracker is not None:
+                    for hp in htoa_paths:
+                        ctx.rg_tracker.submit(hp)
+                ctx.htoa_paths = list(htoa_paths)
+                ctx.htoa_path = htoa_path if htoa_path is not None else htoa_paths[0]
+                ctx.htoa_ripped = True
+            reason = next(
+                (n for n in htoa_notes if 'fail' in n.lower() or 'mismatch' in n.lower()),
+                'HTOA extract failed',
             )
+            if self._tracks_should_stop_on_failure(ctx.job):
+                raise RuntimeError(reason)
+            ctx.htoa_error = reason
+            if reason not in ctx.notes:
+                ctx.notes.append(reason)
+            if ctx.rip_log is not None and reason not in ctx.rip_log.notes:
+                ctx.rip_log.notes.append(reason)
+            ctx.unit_index += 1.0
+            return
+        ctx.htoa_done = True
         ctx.unit_index += 1.0
 
     def _stage_tracks(self, ctx: RipRunContext) -> None:
@@ -478,6 +589,151 @@ class RipEngine(
         )
         ctx.data_output_pairs = data_output_pairs
         ctx.outputs.extend(data_paths)
+        ctx.data_done = not self._cancelled and bool(album_dirs)
+
+    @staticmethod
+    def _retry_sibling_file(
+        canonical: Path,
+        previous: list[Path] | None,
+        taken: set[Path] | None = None,
+    ) -> Path | None:
+        """Find the file the previous pass wrote for *canonical*."""
+        if previous is not None:
+            prefix = f'{canonical.stem} ('
+            for path in reversed(previous):
+                if path.parent != canonical.parent or path.suffix != canonical.suffix:
+                    continue
+                if taken and path in taken:
+                    continue
+                stem = path.stem
+                versioned = (
+                    stem.startswith(prefix)
+                    and stem.endswith(')')
+                    and stem[len(prefix) : -1].isdigit()
+                )
+                if (stem == canonical.stem or versioned) and path.is_file():
+                    return path
+            return None
+        return canonical if canonical.is_file() else None
+
+    def _stage_retry_siblings(self, ctx: RipRunContext) -> None:
+        """Keep untouched album files in ReplayGain and the CUE after a track retry."""
+        job = ctx.job
+        if not bool(getattr(job, 'retry_pass', False)) or job.disc_info is None:
+            return
+        from ready2rip.disc.data import data_bin_name
+        from ready2rip.disc.htoa import htoa_display_title
+
+        recorded = getattr(job, 'retry_previous_outputs', None)
+        previous = [Path(path) for path in recorded] if recorded is not None else None
+        album_tracks = {int(n) for n in (getattr(job, 'retry_album_tracks', None) or [])}
+        have = {int(number) for number, _path in ctx.track_output_pairs}
+        ctx.carried_tracks.update(
+            int(n) for n in (job.track_numbers or []) if int(n) > 0 and int(n) not in have
+        )
+
+        def keep(path: Path) -> None:
+            if path not in ctx.outputs:
+                ctx.outputs.append(path)
+                if ctx.rg_tracker is not None:
+                    ctx.rg_tracker.submit(path)
+
+        known = {
+            int(number): Path(path)
+            for number, path in (getattr(job, 'retry_previous_tracks', None) or {}).items()
+        }
+        known_companions = {
+            int(number): [Path(path) for path in paths]
+            for number, paths in (getattr(job, 'retry_previous_companions', None) or {}).items()
+        }
+        taken = {path for _number, path in ctx.track_output_pairs} | set(known.values())
+        for paths in (*known_companions.values(), *ctx.track_companions.values()):
+            taken.update(paths)
+        for track in job.disc_info.tracks:
+            number = int(track.number)
+            if number <= 0 or number in have:
+                continue
+            if album_tracks and number not in album_tracks:
+                continue
+            dests = self._probe_destinations_for_track(job, number)
+            primary = next((dest for dest in dests if dest.primary), dests[0] if dests else None)
+            if primary is None:
+                continue
+            if known:
+                primary_path = known.get(number)
+                if primary_path is not None and not primary_path.is_file():
+                    primary_path = None
+            else:
+                primary_path = self._retry_sibling_file(primary.out_path, previous, taken)
+            if primary_path is None:
+                continue
+            taken.add(primary_path)
+            ctx.track_output_pairs.append((number, primary_path))
+            keep(primary_path)
+            if known_companions:
+                for sibling in known_companions.get(number, []):
+                    if sibling.is_file():
+                        ctx.track_companions.setdefault(number, []).append(sibling)
+                        keep(sibling)
+                continue
+            for dest in dests:
+                if dest is primary:
+                    continue
+                sibling = self._retry_sibling_file(dest.out_path, previous, taken)
+                if sibling is not None:
+                    taken.add(sibling)
+                    ctx.track_companions.setdefault(number, []).append(sibling)
+                    keep(sibling)
+        ctx.track_output_pairs.sort(key=lambda pair: int(pair[0]))
+
+        album_dirs: list[Path] = []
+        for _number, path in ctx.track_output_pairs:
+            if path.parent not in album_dirs:
+                album_dirs.append(path.parent)
+        if ctx.album_dir is not None and ctx.album_dir not in album_dirs:
+            album_dirs.append(ctx.album_dir)
+
+        if not ctx.htoa_ripped:
+            title = ''.join(c if c not in '<>:"/\\|?*' else '_' for c in htoa_display_title())
+            htoa_dests = self._probe_destinations_for_track(job, 1, filename=f'00 - {title}')
+            primary = next((dest for dest in htoa_dests if dest.primary), None)
+            htoa = self._retry_sibling_file(primary.out_path, previous) if primary else None
+            if htoa is None and previous is not None and primary is not None:
+                htoa = next(
+                    (
+                        path
+                        for path in reversed(previous)
+                        if path.parent == primary.out_path.parent
+                        and path.suffix == primary.out_path.suffix
+                        and _is_htoa_output(path)
+                        and path.is_file()
+                    ),
+                    None,
+                )
+            if htoa is not None:
+                ctx.htoa_path = htoa
+                ctx.htoa_paths = [htoa]
+                ctx.htoa_ripped = True
+                keep(htoa)
+                for dest in htoa_dests:
+                    if dest.primary:
+                        continue
+                    companion = self._retry_sibling_file(dest.out_path, previous)
+                    if companion is not None and companion not in ctx.htoa_paths:
+                        ctx.htoa_paths.append(companion)
+                        keep(companion)
+
+        if not ctx.data_output_pairs:
+            data_tracks = list(getattr(job.disc_info, 'data_tracks', None) or [])
+            for folder in album_dirs:
+                found = []
+                for track in data_tracks:
+                    path = folder / data_bin_name(int(track.number))
+                    if path.is_file() and (previous is None or path in previous):
+                        found.append((int(track.number), path))
+                if found:
+                    ctx.data_output_pairs.extend(found)
+                    break
 
     def _stage_replaygain(self, ctx: RipRunContext) -> None:
         """Album ReplayGain pass + tag writes after all encodes."""
@@ -535,6 +791,8 @@ class RipEngine(
         if ctx.htoa_ripped:
             for hp in ctx.htoa_paths or ([ctx.htoa_path] if ctx.htoa_path is not None else []):
                 htoa_by_dir[hp.parent] = hp
+            if ctx.htoa_path is not None:
+                htoa_by_dir[ctx.htoa_path.parent] = ctx.htoa_path
         wrote_cue = False
         for (cue_album_dir, cue_ext), pairs in by_group.items():
             # ALAC primary uses .m4a (AAC also-encode is never in pairs).
@@ -574,6 +832,8 @@ class RipEngine(
     ) -> RipResult:
         """Evaluate archival tiers and emit the final Done progress event."""
         job = ctx.job
+        written = {int(number) for number, _path in ctx.track_output_pairs} - ctx.carried_tracks
+        missing = [int(n) for n in ctx.tracks if int(n) > 0 and int(n) not in written]
         fail_reasons, tiers = evaluate_archival(
             job,
             ar_results=ctx.ar_results,
@@ -581,7 +841,16 @@ class RipEngine(
             notes=ctx.notes,
             skipped_unverified=ctx.skipped_unverified,
             ar_lookup_error=(ctx.ar_verifier.fetch_error if ctx.ar_verifier is not None else None),
+            early_stop_track=ctx.early_stop_track,
+            failed_tracks=sorted({*ctx.failed_tracks, *missing}),
         )
+        if ctx.htoa_failed or ctx.htoa_error:
+            htoa_reason = 'HTOA companion encode failed' if ctx.htoa_failed else ctx.htoa_error
+            fail_reasons = [*fail_reasons, htoa_reason]
+            tiers = replace(tiers, archival_ok=False, summary='Pass fail')
+        truncated = sorted({int(n) for n in ctx.truncated_tracks if int(n) > 0})
+        if truncated:
+            tiers = replace(tiers, summary=f'{tiers.summary} · Recovery truncated')
         done_msg = format_done_message(
             job=job,
             outputs=ctx.outputs,
@@ -591,8 +860,13 @@ class RipEngine(
             htoa_ripped=ctx.htoa_ripped,
             data_count=len(ctx.data_output_pairs),
             test_copy_mismatches=ctx.test_copy_mismatches,
+            # A track that failed extraction never completed Test & Copy.
+            report_test_copy=bool(ctx.test_copy_mismatches) or not ctx.failed_tracks,
         )
-
+        if truncated:
+            done_msg = _('{message} · {summary}').format(
+                message=done_msg, summary=_('Recovery truncated')
+            )
         error = '; '.join(fail_reasons) if fail_reasons else None
         result = ctx.finish(
             tiers.archival_ok,

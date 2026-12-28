@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from ready2rip.rip.secure import SECURE_RETRY_SPEEDS
+from ready2rip.rip.secure import RECOVERY_MIN_WAV_RATIO, SECURE_MIN_WAV_RATIO, SECURE_RETRY_SPEEDS
 from ready2rip.settings_defs import derive_extract_flags, normalize_rip_mode
 
 log = logging.getLogger(__name__)
@@ -16,29 +16,39 @@ if TYPE_CHECKING:
 
 
 def job_extract_mode(job: RipJob) -> str:
-    """paranoia mode token: ``burst`` or ``secure``."""
+    """paranoia mode token: ``burst``, ``recovery``, or ``secure``."""
     mode = normalize_rip_mode(job.rip_mode)
     if job.burst_mode or mode == 'burst':
         return 'burst'
+    if mode == 'recovery':
+        return 'recovery'
     return 'secure'
 
 
-def adaptive_secure_ready(job: RipJob, *, disc_in_database: bool) -> bool:
+def fast_first_pass_ready(job: RipJob, *, disc_in_database: bool) -> bool:
     """True when a track-by-track Secure rip may try a fast first pass.
 
     The fast read is skipped for the whole disc unless AccurateRip is on,
-    the drive offset is calibrated, and the disc is in the fetched response.
-    Copy Image stays on standard Secure test & copy.
+    the drive offset is calibrated, the disc is in the fetched response,
+    and Always Test & Copy is off. Copy Image stays on Secure test & copy.
     """
     return (
         normalize_rip_mode(job.rip_mode) == 'archival'
-        and bool(getattr(job, 'adaptive_secure', False))
+        and not bool(getattr(job, 'always_test_and_copy', False))
         and bool(job.verify_accuraterip)
         and bool(job.offset_configured)
         and bool(disc_in_database)
         and not bool(job.copy_image)
         and not bool(job.burst_mode)
     )
+
+
+def recovery_timeout_seconds(job: RipJob) -> int | None:
+    """Per-track Recovery deadline, or None when the limit is No Limit."""
+    minutes = int(getattr(job, 'recovery_timeout_minutes', 20) or 0)
+    if minutes <= 0:
+        return None
+    return minutes * 60
 
 
 def secure_retry_read_speed(attempt: int) -> int | None:
@@ -71,3 +81,7 @@ def sync_job_extract_flags(job: RipJob) -> None:
     job.rip_mode = mode
     job.burst_mode = burst
     job.test_and_copy = tac
+    if mode == 'recovery':
+        job.min_wav_size_ratio = RECOVERY_MIN_WAV_RATIO
+    else:
+        job.min_wav_size_ratio = SECURE_MIN_WAV_RATIO

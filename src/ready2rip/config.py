@@ -3,7 +3,7 @@
 
 APPLICATION_ID = 'io.github.gnostiko.ready2rip'
 APPLICATION_NAME = 'Ready to Rip'
-APPLICATION_VERSION = '0.7.1'
+APPLICATION_VERSION = '0.7.2'
 GETTEXT_PACKAGE = 'ready2rip'
 LOCALEDIR = ''
 PKGDATADIR = ''

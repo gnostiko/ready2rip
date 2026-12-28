@@ -1,31 +1,32 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""ParanoiaMixin methods for :class:`~ready2rip.rip.engine.RipEngine`."""
+"""ParanoiaRunner methods for :class:`~ready2rip.rip.engine.RipEngine`."""
 
 from __future__ import annotations
 
+import logging
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ready2rip.rip._engine_shared import (
-    find_cdparanoia,
-    log,
+from ready2rip.rip.engine_state import EngineCollaborator
+from ready2rip.rip.paranoia_run import (
     run_paranoia_streaming,
     stop_process,
-    subprocess,
-    subprocess_env_for,
-    wav_size_minimum,
 )
+from ready2rip.util import (
+    find_cdparanoia,
+    subprocess_env_for,
+)
+
+log = logging.getLogger('ready2rip.rip.engine')
 
 if TYPE_CHECKING:
     from ready2rip.disc.overread import OverreadCapability
     from ready2rip.rip.paranoia_stats import ParanoiaStats
 
-# NOTE: This mixin is composed onto RipEngine. Method bodies expect the full
-# RipEngine attribute/helper surface; shared names are imported from _engine_shared.
 
-
-class ParanoiaMixin:
+class ParanoiaRunner(EngineCollaborator):
     def _paranoia_cmd_base(
         self,
         binary: str,
@@ -55,7 +56,7 @@ class ParanoiaMixin:
         wav_path: Path,
         *,
         mode: str,
-        timeout: int,
+        timeout: int | None,
         allow_nonzero: bool = False,
         sample_offset: int = 0,
         overread: OverreadCapability | None = None,
@@ -97,7 +98,7 @@ class ParanoiaMixin:
         wav_path: Path,
         *,
         mode: str,
-        timeout: int,
+        timeout: int | None,
         allow_nonzero: bool = False,
         sample_offset: int = 0,
         overread: OverreadCapability | None = None,
@@ -141,34 +142,6 @@ class ParanoiaMixin:
             wav_path=wav_path,
             expected_bytes=expected_bytes,
         )
-
-    def _assert_wav_ok(
-        self,
-        wav_path: Path,
-        track_number: int,
-        *,
-        expected_bytes: int | None,
-        min_ratio: float,
-        label: str = 'secure',
-    ) -> None:
-        if not wav_path.is_file():
-            raise RuntimeError(f'{label} extraction produced no file for track {track_number}')
-        size = wav_path.stat().st_size
-        if size < 1000:
-            raise RuntimeError(f'{label} extraction produced empty data for track {track_number}')
-        if expected_bytes and expected_bytes > 0:
-            minimum = wav_size_minimum(expected_bytes, min_ratio)
-            if size < minimum:
-                got_pct = (100.0 * size / expected_bytes) if expected_bytes else 0.0
-                if float(min_ratio) >= 1.0:
-                    need = 'exact TOC length'
-                else:
-                    need = f'≥{min_ratio:.1%} of TOC length'
-                raise RuntimeError(
-                    f'{label} extraction incomplete for track {track_number}: '
-                    f'{size} bytes < {minimum} required '
-                    f'(got {got_pct:.1f}% of {expected_bytes} CDDA bytes; need {need})'
-                )
 
     def _run_paranoia(
         self,

@@ -297,7 +297,7 @@ def test_drive_polling_pauses_while_setup_is_open() -> None:
     gi = pytest.importorskip('gi')
     gi.require_version('Gtk', '4.0')
     from ready2rip.startup_gate import StartupGate
-    from ready2rip.ui.window_drive import DriveMonitorMixin
+    from ready2rip.ui.window_drive import DriveMonitor
 
     started: list[str] = []
     gate = StartupGate()
@@ -309,7 +309,7 @@ def test_drive_polling_pauses_while_setup_is_open() -> None:
     host._probe_in_flight = False
     host._poll_in_flight = False
     host._current_device = lambda: started.append('poll') or '/dev/sr0'
-    DriveMonitorMixin._poll_drive(host, force_refresh=False)
+    DriveMonitor._poll_drive(host, force_refresh=False)
     assert started == []
     assert host._poll_in_flight is False
 

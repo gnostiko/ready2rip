@@ -36,7 +36,6 @@ def test_cancel_mid_extract_is_not_a_failed_attempt(tmp_path: Path, caplog) -> N
             test_wav=tmp_path / 't.wav',
             copy_wav=tmp_path / 'c.wav',
             max_retries=3,
-            burst_fallback=False,
             extract_test=extract_test,
             extract_copy=extract_copy,
             is_cancelled=lambda: cancelled['v'],
@@ -57,7 +56,6 @@ def test_real_failure_still_logs_failed_attempt(tmp_path: Path, caplog) -> None:
             test_wav=tmp_path / 't.wav',
             copy_wav=tmp_path / 'c.wav',
             max_retries=0,
-            burst_fallback=False,
             extract_test=extract_test,
             extract_copy=lambda _w: 'secure',
             is_cancelled=lambda: False,
@@ -83,6 +81,27 @@ class _FakeMmc:
 
 def _track(length: int = 200) -> DataTrackInfo:
     return DataTrackInfo(number=1, start_sector=1000, length_sectors=length)
+
+
+def test_failed_data_read_does_not_destroy_existing_bin(tmp_path: Path, monkeypatch) -> None:
+    class FailMmc(_FakeMmc):
+        def read_raw_sectors(self, _lba: int, count: int) -> bytes:
+            raise RuntimeError('drive read failed')
+
+    existing = tmp_path / 'track01.bin'
+    existing.write_bytes(b'KEEP-EXISTING-BIN')
+    monkeypatch.setattr(data_mod, 'MmcDevice', FailMmc)
+    with pytest.raises(RuntimeError, match='drive read failed'):
+        data_mod.extract_data_tracks(
+            '/dev/sr0',
+            [_track(64)],
+            tmp_path,
+            cancelled=lambda: False,
+            test_and_copy=False,
+        )
+    assert existing.read_bytes() == b'KEEP-EXISTING-BIN'
+    leftovers = [path.name for path in tmp_path.iterdir() if path.name != 'track01.bin']
+    assert leftovers == []
 
 
 def test_data_extract_completes_when_not_cancelled(tmp_path: Path, monkeypatch) -> None:

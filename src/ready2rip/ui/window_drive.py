@@ -3,33 +3,40 @@
 
 from __future__ import annotations
 
+import gi
+
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+
+import logging
 from typing import TYPE_CHECKING
 
-from ready2rip.i18n import _, ngettext
-from ready2rip.startup_gate import RipKind
-from ready2rip.ui._window_shared import (
-    DriveSetupDialog,
+from gi.repository import GLib
+
+from ready2rip.disc.discid_util import identifiers_from_disc
+from ready2rip.disc.drive_status import (
     DriveTrayState,
-    GLib,
-    apply_icon,
     empty_tray_copy,
-    identifiers_from_disc,
-    log,
-    needs_drive_setup,
-    probe_disc,
     query_drive_status,
 )
+from ready2rip.disc.probe import probe_disc
+from ready2rip.drive_setup import needs_drive_setup
+from ready2rip.i18n import _, ngettext
+from ready2rip.icons import apply_icon
+from ready2rip.setup_dialog import DriveSetupDialog
+from ready2rip.startup_gate import RipKind
 from ready2rip.ui.async_util import run_in_background
+from ready2rip.ui.window_collaborator import WindowCollaborator, host_widget
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ready2rip.disc.discid_util import DiscIdentifiers
     from ready2rip.disc.drive_status import DriveStatus
     from ready2rip.disc.probe import DiscInfo
 
-# NOTE: Composed onto Ready2RipWindow — methods use self and mixin globals.
 
-
-class DriveMonitorMixin:
+class DriveMonitor(WindowCollaborator):
     def _start_async_probe(
         self,
         device: str,
@@ -277,6 +284,9 @@ class DriveMonitorMixin:
         description: str,
         icon_name: str | None = None,
     ) -> None:
+        clear_retry = getattr(self, '_clear_retry_state', None)
+        if callable(clear_retry):
+            clear_retry()
         self._disc = None
         self._ids = None
         self._album = None
@@ -285,6 +295,7 @@ class DriveMonitorMixin:
         self._accuraterip_results = []
         self._accuraterip_offset = None
         self._verify_display = {}
+        self._track_rip_statuses = {}
         self._clear_artwork()
         self.stack.set_visible_child_name('empty')
         self._set_rip_sensitive(False)
@@ -376,6 +387,9 @@ class DriveMonitorMixin:
         self._device = device
         self._drive_status = status
         self._last_tray_state = status.state
+        previous_disc_id = ''
+        if self._disc is not None:
+            previous_disc_id = self._disc_identity_key(self._disc, getattr(self, '_ids', None))
 
         empty = empty_tray_copy(status.state)
         if empty is not None:
@@ -397,6 +411,10 @@ class DriveMonitorMixin:
         self._clear_artwork()
 
         if info is None or not info.tracks:
+            clear_retry = getattr(self, '_clear_retry_state', None)
+            if callable(clear_retry):
+                clear_retry()
+            self._track_rip_statuses = {}
             self.stack.set_visible_child_name('empty')
             self._set_rip_sensitive(False)
             self._set_lookup_controls_sensitive(False)
@@ -434,6 +452,13 @@ class DriveMonitorMixin:
             return
 
         self._ids = ids if ids is not None else identifiers_from_disc(info)
+        current_disc_id = self._disc_identity_key(info, self._ids)
+        if previous_disc_id and current_disc_id and previous_disc_id != current_disc_id:
+            clear_retry = getattr(self, '_clear_retry_state', None)
+            if callable(clear_retry):
+                clear_retry()
+        if previous_disc_id != current_disc_id:
+            self._track_rip_statuses = {}
         self.stack.set_visible_child_name('disc')
         # Switching to the disc page focuses the first EntryRow otherwise.
         self._defer_clear_window_focus()
@@ -552,7 +577,7 @@ class DriveMonitorMixin:
                 self._start_rip()
 
         dialog.connect('closed', on_closed)
-        dialog.present(self)
+        dialog.present(host_widget(self))
 
     def set_drive_setup_open(self, is_open: bool) -> RipKind | None:
         """Block metadata lookup while the drive-setup popup is showing."""

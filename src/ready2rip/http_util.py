@@ -240,16 +240,24 @@ def http_get_json(
     max_retries: int = 0,
     retry_sleep: Callable[[float], None] | None = None,
     log_label: str = 'HTTP',
+    decode_errors: str = 'replace',
+    failures: list[BaseException] | None = None,
+    empty_body_is_error: bool = False,
 ) -> Any | None:
     """GET JSON with optional 429/503 (and transient network) retries.
 
     Returns ``None`` when the response is empty, allowlisted soft status, or
     all attempts fail (failures are logged). Raises only cancel exceptions from
-    *check_cancel* / *sleep*.
+    *check_cancel* / *sleep*. When *failures* is given, the last exception is
+    appended so callers can map it to their own error text.
     """
     sleep_fn = retry_sleep or sleep or time.sleep
     last_err: str | None = None
     attempts = max(1, int(max_retries) + 1)
+
+    def _fail(exc: BaseException) -> None:
+        if failures is not None:
+            failures.append(exc)
 
     for attempt in range(attempts):
         try:
@@ -284,15 +292,17 @@ def http_get_json(
                 sleep_fn(delay)
                 continue
             log.warning('%s request failed for %s: %s', log_label, url, exc)
+            _fail(exc)
             return None
 
-        if not resp.body.strip():
+        if not resp.body.strip() and not empty_body_is_error:
             return None
         try:
-            return json.loads(resp.body.decode('utf-8', errors='replace'))
-        except json.JSONDecodeError as exc:
+            return json.loads(resp.body.decode('utf-8', errors=decode_errors))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             last_err = str(exc)
             log.warning('%s JSON decode failed for %s: %s', log_label, url, exc)
+            _fail(exc)
             return None
 
     log.warning('%s failed after retries: %s', log_label, last_err)

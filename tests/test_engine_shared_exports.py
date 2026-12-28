@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Engine mixin modules must resolve every LOAD_GLOBAL via explicit imports."""
+"""Rip collaborator modules must resolve every LOAD_GLOBAL via explicit imports."""
 
 from __future__ import annotations
 
@@ -7,18 +7,22 @@ import builtins
 import dis
 import types
 
-from ready2rip.rip.engine_copy_image import CopyImageMixin
-from ready2rip.rip.engine_encode import EncodeMixin
-from ready2rip.rip.engine_extract import ExtractMixin
-from ready2rip.rip.engine_paranoia import ParanoiaMixin
-from ready2rip.rip.engine_verify import VerifyMixin
+from ready2rip.rip.engine_copy_image import ImageExtractor
+from ready2rip.rip.engine_encode import Encoder
+from ready2rip.rip.engine_paranoia import ParanoiaRunner
+from ready2rip.rip.engine_verify import Verifier
+from ready2rip.rip.extract_htoa import HtoaExtractor
+from ready2rip.rip.extract_runner import ExtractRunner
+from ready2rip.rip.extract_tracks import TrackPass
 
-_MIXINS = (
-    ExtractMixin,
-    ParanoiaMixin,
-    CopyImageMixin,
-    EncodeMixin,
-    VerifyMixin,
+_COLLABORATORS = (
+    HtoaExtractor,
+    TrackPass,
+    ExtractRunner,
+    ParanoiaRunner,
+    ImageExtractor,
+    Encoder,
+    Verifier,
 )
 
 
@@ -55,17 +59,17 @@ def _missing_load_globals(cls: type) -> list[tuple[str, str]]:
     return found
 
 
-def test_engine_mixins_have_no_missing_globals() -> None:
+def test_engine_collaborators_have_no_missing_globals() -> None:
     problems = []
-    for cls in _MIXINS:
+    for cls in _COLLABORATORS:
         for method, gname in _missing_load_globals(cls):
             problems.append(f'{cls.__name__}.{method} → {gname}')
     assert problems == []
 
 
-def test_encode_mixin_imports_tempfile_for_atomic_temps() -> None:
-    assert 'tempfile' in EncodeMixin._encode.__globals__
+def test_encoder_imports_tempfile_for_atomic_temps() -> None:
+    assert 'tempfile' in Encoder._encode.__globals__
 
 
-def test_extract_mixin_has_secure_min_wav_ratio_default() -> None:
-    assert 'SECURE_MIN_WAV_RATIO' in ExtractMixin._rip_track.__globals__
+def test_extract_runner_has_secure_min_wav_ratio_default() -> None:
+    assert 'SECURE_MIN_WAV_RATIO' in ExtractRunner._rip_track.__globals__

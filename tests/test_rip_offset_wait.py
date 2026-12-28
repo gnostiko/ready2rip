@@ -25,7 +25,7 @@ from ready2rip.drive_profiles import (
 )
 from ready2rip.drive_setup import reset_drive_setup_session_skip
 from ready2rip.startup_gate import RipKind, StartupGate
-from ready2rip.ui.window_rip import RipActionsMixin
+from ready2rip.ui.window_rip import RipActions
 
 DRIVE = OpticalDrive(
     device='/dev/sr0',
@@ -109,7 +109,7 @@ def test_rip_waits_for_offset_fetch_then_uses_listed_offset() -> None:
     host._continue_rip_after_drive_offsets = (
         Ready2RipWindow._continue_rip_after_drive_offsets.__get__(host)
     )
-    host._start_rip = RipActionsMixin._start_rip.__get__(host)
+    host._start_rip = RipActions._start_rip.__get__(host)
 
     host._start_rip()
     host._start_rip()

@@ -9,6 +9,7 @@ from ready2rip.rip.job_extract import job_extract_mode, sync_job_extract_flags
 from ready2rip.rip.secure import (
     burst_paranoia_flags,
     paranoia_flags_for_mode,
+    recovery_paranoia_flags,
     secure_paranoia_flags,
 )
 from ready2rip.settings_defs import (
@@ -52,9 +53,18 @@ def test_paranoia_flags_match_cdparanoia_semantics() -> None:
     assert '-Z' in burst
     assert '-X' not in burst
 
+    recovery = recovery_paranoia_flags()
+    assert '--never-skip=10' in recovery
+    assert '-o' in recovery
+    assert '4' in recovery
+    assert '-e' in recovery
+    assert '-X' not in recovery
+    assert '-Z' not in recovery
+
     assert paranoia_flags_for_mode('secure') == secure
     assert paranoia_flags_for_mode('archival') == secure  # unknown → secure
     assert paranoia_flags_for_mode('normal') == secure
+    assert paranoia_flags_for_mode('recovery') == recovery
     assert paranoia_flags_for_mode('burst') == burst
 
 
@@ -70,6 +80,7 @@ def test_paranoia_cmd_base_uses_mode_flags() -> None:
 def test_derive_extract_flags() -> None:
     assert derive_extract_flags('archival') == ('archival', False, True)
     assert derive_extract_flags('normal') == ('archival', False, True)
+    assert derive_extract_flags('recovery') == ('recovery', False, False)
     assert derive_extract_flags('burst') == ('burst', True, False)
 
 
@@ -99,18 +110,25 @@ def test_job_extract_mode_tokens() -> None:
     assert legacy.burst_mode is False
     assert job_extract_mode(legacy) == 'secure'
 
-    burst = _job(rip_mode='burst')
+    burst = _job(rip_mode='burst', min_wav_size_ratio=0.90)
     sync_job_extract_flags(burst)
     assert burst.test_and_copy is False
     assert burst.burst_mode is True
     assert job_extract_mode(burst) == 'burst'
+    assert burst.min_wav_size_ratio == 1.0
+
+    recovery = _job(rip_mode='recovery')
+    sync_job_extract_flags(recovery)
+    assert recovery.test_and_copy is False
+    assert recovery.burst_mode is False
+    assert job_extract_mode(recovery) == 'recovery'
 
 
 def test_format_extract_mode_labels() -> None:
     from pathlib import Path
 
-    from ready2rip.rip.engine_extract import ExtractMixin
     from ready2rip.rip.engine_types import _TrackExtract
+    from ready2rip.rip.extract_tracks import TrackPass
     from ready2rip.rip.paranoia_stats import ParanoiaStats
 
     def _ext(mode: str) -> _TrackExtract:
@@ -127,7 +145,7 @@ def test_format_extract_mode_labels() -> None:
             dual_pass=False,
         )
 
-    assert 'test & copy' in ExtractMixin._format_extract_mode(
+    assert 'test & copy' in TrackPass._format_extract_mode(
         _TrackExtract(
             mode='secure',
             test_crc='a',
@@ -144,7 +162,10 @@ def test_format_extract_mode_labels() -> None:
         ),
         test_and_copy=True,
     )
-    assert 'burst' in ExtractMixin._format_extract_mode(_ext('burst'), test_and_copy=False)
+    assert 'Burst (no error recovery)' in TrackPass._format_extract_mode(
+        _ext('burst'), test_and_copy=False
+    )
+    assert TrackPass._format_extract_mode(_ext('recovery'), test_and_copy=False) == 'Recovery'
 
 
 def test_apply_extract_to_log_no_self_nameerror() -> None:
@@ -152,8 +173,8 @@ def test_apply_extract_to_log_no_self_nameerror() -> None:
     from pathlib import Path
     from types import SimpleNamespace
 
-    from ready2rip.rip.engine_extract import ExtractMixin
     from ready2rip.rip.engine_types import _TrackExtract
+    from ready2rip.rip.extract_tracks import TrackPass
     from ready2rip.rip.paranoia_stats import ParanoiaStats
 
     entry = SimpleNamespace(
@@ -181,7 +202,7 @@ def test_apply_extract_to_log_no_self_nameerror() -> None:
         dual_pass=False,
         expected_wav_bytes=1000,
     )
-    ExtractMixin._apply_extract_to_log(
+    TrackPass._apply_extract_to_log(
         entry,
         extracted=extracted,
         sectors=75,
@@ -195,8 +216,8 @@ def test_apply_extract_to_log_intentional_burst_not_errors() -> None:
     from pathlib import Path
     from types import SimpleNamespace
 
-    from ready2rip.rip.engine_extract import ExtractMixin
     from ready2rip.rip.engine_types import _TrackExtract
+    from ready2rip.rip.extract_tracks import TrackPass
     from ready2rip.rip.paranoia_stats import ParanoiaStats
 
     entry = SimpleNamespace(
@@ -229,7 +250,7 @@ def test_apply_extract_to_log_intentional_burst_not_errors() -> None:
         dual_pass=False,
         expected_wav_bytes=1000,
     )
-    ExtractMixin._apply_extract_to_log(
+    TrackPass._apply_extract_to_log(
         entry,
         extracted=extracted,
         sectors=75,
@@ -243,7 +264,7 @@ def test_apply_extract_to_log_intentional_burst_not_errors() -> None:
     assert not any('Secure paranoia failed' in n for n in entry.notes)
 
     entry.notes.clear()
-    ExtractMixin._apply_extract_to_log(
+    TrackPass._apply_extract_to_log(
         entry,
         extracted=extracted,
         sectors=75,

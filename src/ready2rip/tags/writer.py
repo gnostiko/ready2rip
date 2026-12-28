@@ -28,6 +28,14 @@ from ready2rip.tags.artists import (
     split_artists,
     title_with_feat,
 )
+from ready2rip.tags.containers import (
+    open_flac,
+    open_id3_container,
+    open_mp3,
+    open_mp4,
+    open_ogg,
+    open_wavpack,
+)
 from ready2rip.tags.mb_tags import musicbrainz_tags
 from ready2rip.tags.mp4_gapless import write_aac_itunsmpb
 from ready2rip.tags.tag_table import (
@@ -71,6 +79,18 @@ _LEGACY_RG_KEYS = (
     'R128_TRACK_GAIN',
     'R128_ALBUM_GAIN',
 )
+
+
+def _write_comment_replaygain(audio, values: ReplayGainValues) -> None:
+    """Write ReplayGain comments shared by FLAC and WavPack."""
+    _scrub_vorbis_rg_keys(audio)
+    audio['REPLAYGAIN_TRACK_GAIN'] = [f'{values.track_gain_db:.2f} dB']
+    audio['REPLAYGAIN_TRACK_PEAK'] = [f'{values.track_peak:.6f}']
+    if values.album_gain_db is not None:
+        audio['REPLAYGAIN_ALBUM_GAIN'] = [f'{values.album_gain_db:.2f} dB']
+    if values.album_peak is not None:
+        audio['REPLAYGAIN_ALBUM_PEAK'] = [f'{values.album_peak:.6f}']
+    audio.save()
 
 
 def rg2_db_to_r128_q78(gain_db: float) -> int:
@@ -175,36 +195,13 @@ class TagWriter:
     def write_replaygain(self, path: Path, values: ReplayGainValues) -> None:
         suffix = path.suffix.lower()
         if suffix == '.flac':
-            from mutagen.flac import FLAC
-
-            audio = FLAC(path)
-            _scrub_vorbis_rg_keys(audio)
-            audio['REPLAYGAIN_TRACK_GAIN'] = [f'{values.track_gain_db:.2f} dB']
-            audio['REPLAYGAIN_TRACK_PEAK'] = [f'{values.track_peak:.6f}']
-            if values.album_gain_db is not None:
-                audio['REPLAYGAIN_ALBUM_GAIN'] = [f'{values.album_gain_db:.2f} dB']
-            if values.album_peak is not None:
-                audio['REPLAYGAIN_ALBUM_PEAK'] = [f'{values.album_peak:.6f}']
-            audio.save()
+            _write_comment_replaygain(open_flac(path), values)
         elif suffix == '.wv':
-            from mutagen.wavpack import WavPack
-
-            audio = WavPack(path)
-            _scrub_vorbis_rg_keys(audio)
-            audio['REPLAYGAIN_TRACK_GAIN'] = [f'{values.track_gain_db:.2f} dB']
-            audio['REPLAYGAIN_TRACK_PEAK'] = [f'{values.track_peak:.6f}']
-            if values.album_gain_db is not None:
-                audio['REPLAYGAIN_ALBUM_GAIN'] = [f'{values.album_gain_db:.2f} dB']
-            if values.album_peak is not None:
-                audio['REPLAYGAIN_ALBUM_PEAK'] = [f'{values.album_peak:.6f}']
-            audio.save()
+            _write_comment_replaygain(open_wavpack(path), values)
         elif suffix == '.mp3':
-            from mutagen.id3 import ID3, TXXX
-            from mutagen.mp3 import MP3
+            from mutagen.id3 import TXXX
 
-            audio = MP3(path, ID3=ID3)
-            if audio.tags is None:
-                audio.add_tags()
+            audio = open_mp3(path)
             assert audio.tags is not None
             _scrub_id3_rg_txxx(audio.tags)
             audio.tags.add(
@@ -239,9 +236,7 @@ class TagWriter:
                 )
             audio.save(v2_version=4)
         elif suffix in {'.m4a', '.mp4', '.aac'}:
-            from mutagen.mp4 import MP4
-
-            audio = MP4(path)
+            audio = open_mp4(path)
             _scrub_mp4_rg_keys(audio)
             audio['----:com.apple.iTunes:REPLAYGAIN_TRACK_GAIN'] = [
                 f'{values.track_gain_db:.2f} dB'.encode()
@@ -260,18 +255,14 @@ class TagWriter:
             audio.save()
         elif suffix == '.opus':
             # RFC 7845: R128_* @ −23 LUFS (Q7.8); do not keep REPLAYGAIN_*.
-            from mutagen.oggopus import OggOpus
-
-            audio = OggOpus(path)
+            audio = open_ogg(path)
             _scrub_vorbis_rg_keys(audio)
             audio['R128_TRACK_GAIN'] = [str(rg2_db_to_r128_q78(values.track_gain_db))]
             if values.album_gain_db is not None:
                 audio['R128_ALBUM_GAIN'] = [str(rg2_db_to_r128_q78(values.album_gain_db))]
             audio.save()
         elif suffix in {'.ogg'}:
-            from mutagen.oggvorbis import OggVorbis
-
-            audio = OggVorbis(path)
+            audio = open_ogg(path)
             _scrub_vorbis_rg_keys(audio)
             audio['REPLAYGAIN_TRACK_GAIN'] = [f'{values.track_gain_db:.2f} dB']
             audio['REPLAYGAIN_TRACK_PEAK'] = [f'{values.track_peak:.6f}']
@@ -300,9 +291,9 @@ class TagWriter:
             return
         suffix = path.suffix.lower()
         if suffix == '.flac':
-            from mutagen.flac import FLAC, Picture
+            from mutagen.flac import Picture
 
-            audio = FLAC(path)
+            audio = open_flac(path)
             audio.clear_pictures()
             pic = Picture()
             pic.type = 3  # front cover
@@ -317,20 +308,16 @@ class TagWriter:
             audio.save()
         elif suffix == '.wv':
             from mutagen.apev2 import APEBinaryValue
-            from mutagen.wavpack import WavPack
 
-            audio = WavPack(path)
+            audio = open_wavpack(path)
             # APEv2 cover: ``filename\\0`` + image bytes.
             payload = b'cover.jpg\x00' + image_bytes
             audio['Cover Art (front)'] = APEBinaryValue(payload)
             audio.save()
         elif suffix == '.mp3':
-            from mutagen.id3 import APIC, ID3
-            from mutagen.mp3 import MP3
+            from mutagen.id3 import APIC
 
-            audio = MP3(path, ID3=ID3)
-            if audio.tags is None:
-                audio.add_tags()
+            audio = open_mp3(path)
             assert audio.tags is not None
             audio.tags.delall('APIC')
             audio.tags.add(
@@ -344,9 +331,9 @@ class TagWriter:
             )
             audio.save()
         elif suffix in {'.m4a', '.mp4', '.aac'}:
-            from mutagen.mp4 import MP4, MP4Cover
+            from mutagen.mp4 import MP4Cover
 
-            audio = MP4(path)
+            audio = open_mp4(path)
             audio['covr'] = [MP4Cover(image_bytes, imageformat=MP4Cover.FORMAT_JPEG)]
             audio.save()
         elif suffix in {'.aiff', '.aif', '.wav'}:
@@ -355,14 +342,8 @@ class TagWriter:
             import base64
 
             from mutagen.flac import Picture
-            from mutagen.oggopus import OggOpus
 
-            try:
-                audio = OggOpus(path)
-            except Exception:
-                from mutagen.oggvorbis import OggVorbis
-
-                audio = OggVorbis(path)
+            audio = open_ogg(path)
             pic = Picture()
             pic.type = 3
             pic.mime = mime
@@ -380,21 +361,7 @@ class TagWriter:
     @staticmethod
     def _open_id3_container(path: Path, *, container: str):
         """Open WAVE or AIFF with an ID3 tag bag."""
-        from mutagen.id3 import ID3
-
-        if container == '.wav':
-            from mutagen.wave import WAVE
-
-            audio = WAVE(path)
-        else:
-            from mutagen.aiff import AIFF
-
-            audio = AIFF(path)
-        if audio.tags is None:
-            audio.add_tags()
-        if audio.tags is None or not isinstance(audio.tags, ID3):
-            raise RuntimeError(f'No ID3 tags on {path}')
-        return audio
+        return open_id3_container(path, container=container)
 
     def _write_id3_replaygain(
         self,
@@ -462,47 +429,29 @@ class TagWriter:
         self._tag_id3_pcm_container(path, values, container='.aiff')
 
     def _tag_flac(self, path: Path, values: TagValues) -> None:
-        from mutagen.flac import FLAC
-
-        audio = FLAC(path)
+        audio = open_flac(path)
         _write_vorbis(audio, values)
         audio.save()
 
     def _tag_wavpack(self, path: Path, values: TagValues) -> None:
-        from mutagen.wavpack import WavPack
-
-        audio = WavPack(path)
+        audio = open_wavpack(path)
         _write_vorbis(audio, values, Format.APE)
         audio.save()
 
     def _tag_ogg(self, path: Path, values: TagValues) -> None:
-        from mutagen.oggopus import OggOpus
-
-        try:
-            audio = OggOpus(path)
-        except Exception:
-            from mutagen.oggvorbis import OggVorbis
-
-            audio = OggVorbis(path)
+        audio = open_ogg(path)
         _write_vorbis(audio, values)
         audio.save()
 
     def _tag_mp4(self, path: Path, values: TagValues) -> None:
-        from mutagen.mp4 import MP4
-
-        audio = MP4(path)
+        audio = open_mp4(path)
         _write_mp4(audio, values)
         audio.save()
         # iTunSMPB gapless tag for AAC, derived from the file's own edit list.
         write_aac_itunsmpb(path)
 
     def _tag_mp3(self, path: Path, values: TagValues) -> None:
-        from mutagen.id3 import ID3
-        from mutagen.mp3 import MP3
-
-        audio = MP3(path, ID3=ID3)
-        if audio.tags is None:
-            audio.add_tags()
+        audio = open_mp3(path)
         assert audio.tags is not None
         _write_id3(audio.tags, values)
         # ID3v2.4 keeps multi-artist TPE1/TPE2 as separate values.

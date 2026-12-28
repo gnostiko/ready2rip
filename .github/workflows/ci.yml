@@ -80,7 +80,7 @@ jobs:
       - name: GI unit tests
         env:
           PYTHONPATH: src
-          # Headless; mixin export tests only import modules / inspect bytecode.
+          # Headless; collaborator export tests only import modules / inspect bytecode.
           GI_TYPELIB_PATH: /usr/lib/x86_64-linux-gnu/girepository-1.0
         run: |
           set -euo pipefail

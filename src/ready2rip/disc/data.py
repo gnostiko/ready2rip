@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -103,6 +104,11 @@ def data_test_path(dest_dir: Path, number: int) -> Path:
     return dest_dir / f'.{data_bin_name(number)}.test'
 
 
+def _partial_path(path: Path) -> Path:
+    """Same-directory temp file used until a data-track write succeeds."""
+    return path.with_name(f'.{path.name}.partial')
+
+
 def _data_track_label(number: int, attempt: int = 0) -> str:
     """User-facing data-track name for extract progress."""
     n = f'{int(number):02d}'
@@ -147,85 +153,100 @@ def _extract_one(
 
     attempts = 1 + max(0, int(max_retries)) if test_and_copy else 1
     last_err = ''
+    copy_path = dest_dir / f'.{path.name}.copy'
 
-    for attempt in range(attempts):
-        if cancelled is not None and cancelled():
-            raise RuntimeError('Cancelled')
-        if test_and_copy:
-            test_res = _read_to_file(
-                mmc,
-                track,
-                test_path,
-                on_progress=on_progress,
-                cancelled=cancelled,
-                phase=_data_pass_label(track.number, attempt, 'test'),
-            )
-            if flush is not None:
+    try:
+        for attempt in range(attempts):
+            if cancelled is not None and cancelled():
+                raise RuntimeError('Cancelled')
+            if test_and_copy:
+                test_res = _read_to_file(
+                    mmc,
+                    track,
+                    test_path,
+                    on_progress=on_progress,
+                    cancelled=cancelled,
+                    phase=_data_pass_label(track.number, attempt, 'test'),
+                )
+                if flush is not None:
+                    try:
+                        flush()
+                    except Exception as exc:
+                        log.debug('Data-track cache flush failed: %s', exc)
+                copy_res = _read_to_file(
+                    mmc,
+                    track,
+                    copy_path,
+                    on_progress=on_progress,
+                    cancelled=cancelled,
+                    phase=_data_pass_label(track.number, attempt, 'copy'),
+                )
                 try:
-                    flush()
-                except Exception as exc:
-                    log.debug('Data-track cache flush failed: %s', exc)
-            copy_res = _read_to_file(
+                    test_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                if test_res.crc32 and copy_res.crc32 and test_res.crc32 == copy_res.crc32:
+                    os.replace(copy_path, path)
+                    msg = (
+                        f'Data track {track.number:02d} {copy_res.track.cue_mode} '
+                        f'{length} sectors → {path.name} '
+                        f'test&copy CRC32 {copy_res.crc32}'
+                    )
+                    log.info('%s', msg)
+                    return DataExtractResult(
+                        track=copy_res.track,
+                        path=path,
+                        crc32=copy_res.crc32,
+                        test_crc=test_res.crc32,
+                        retries=test_res.retries + copy_res.retries,
+                        matched=True,
+                        message=msg,
+                    )
+                last_err = (
+                    f'Data track {track.number:02d} test/copy CRC mismatch '
+                    f'({test_res.crc32} ≠ {copy_res.crc32})'
+                )
+                log.warning('%s', last_err)
+                try:
+                    copy_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                continue
+
+            single = _read_to_file(
                 mmc,
                 track,
                 path,
                 on_progress=on_progress,
                 cancelled=cancelled,
-                phase=_data_pass_label(track.number, attempt, 'copy'),
+                phase=_data_pass_label(track.number, attempt, ''),
             )
+            msg = (
+                f'Data track {track.number:02d} {single.track.cue_mode} '
+                f'{length} sectors → {path.name} CRC32 {single.crc32}'
+            )
+            log.info('%s', msg)
+            return DataExtractResult(
+                track=single.track,
+                path=path,
+                crc32=single.crc32,
+                retries=single.retries,
+                matched=True,
+                message=msg,
+            )
+    finally:
+        for leftover in (
+            test_path,
+            copy_path,
+            _partial_path(path),
+            _partial_path(test_path),
+            _partial_path(copy_path),
+        ):
             try:
-                test_path.unlink(missing_ok=True)
+                leftover.unlink(missing_ok=True)
             except OSError:
                 pass
-            if test_res.crc32 and copy_res.crc32 and test_res.crc32 == copy_res.crc32:
-                msg = (
-                    f'Data track {track.number:02d} {copy_res.track.cue_mode} '
-                    f'{length} sectors → {path.name} '
-                    f'test&copy CRC32 {copy_res.crc32}'
-                )
-                log.info('%s', msg)
-                return DataExtractResult(
-                    track=copy_res.track,
-                    path=path,
-                    crc32=copy_res.crc32,
-                    test_crc=test_res.crc32,
-                    retries=test_res.retries + copy_res.retries,
-                    matched=True,
-                    message=msg,
-                )
-            last_err = (
-                f'Data track {track.number:02d} test/copy CRC mismatch '
-                f'({test_res.crc32} ≠ {copy_res.crc32})'
-            )
-            log.warning('%s', last_err)
-            continue
 
-        single = _read_to_file(
-            mmc,
-            track,
-            path,
-            on_progress=on_progress,
-            cancelled=cancelled,
-            phase=_data_pass_label(track.number, attempt, ''),
-        )
-        msg = (
-            f'Data track {track.number:02d} {single.track.cue_mode} '
-            f'{length} sectors → {path.name} CRC32 {single.crc32}'
-        )
-        log.info('%s', msg)
-        return DataExtractResult(
-            track=single.track,
-            path=path,
-            crc32=single.crc32,
-            retries=single.retries,
-            matched=True,
-            message=msg,
-        )
-
-    try:
-        test_path.unlink(missing_ok=True)
-    except OSError:
-        pass
     raise RuntimeError(last_err or f'Data track {track.number} extract failed')
 
 
@@ -254,42 +275,49 @@ def _read_to_file(
         on_progress(track.number, 0, length, _('{phase}…').format(phase=phase))
 
     was_cancelled = False
-    with path.open('wb') as fh:
-        offset = 0
-        while offset < length:
-            if cancelled is not None and cancelled():
-                was_cancelled = True
-                break
-            n = min(_BATCH, length - offset)
-            lba = start + offset
-            chunk = mmc.read_raw_sectors(lba, n)
-            if chunk is None or len(chunk) != _SECTOR * n:
-                chunk, extra = _read_sectors_slow(mmc, lba, n)
-                retries += extra
-            if mode == 0 and offset == 0 and len(chunk) >= _SECTOR:
-                mode = detect_sector_mode(chunk[:_SECTOR])
-            fh.write(chunk)
-            crc = zlib.crc32(chunk, crc)
-            offset += n
-            if on_progress is not None and (offset == length or offset % 512 == 0):
-                on_progress(
-                    track.number,
-                    offset,
-                    length,
-                    _('{phase}: {done}/{total} sectors').format(
-                        phase=phase, done=offset, total=length
-                    ),
-                )
+    partial = _partial_path(path)
+    try:
+        with partial.open('wb') as fh:
+            offset = 0
+            while offset < length:
+                if cancelled is not None and cancelled():
+                    was_cancelled = True
+                    break
+                n = min(_BATCH, length - offset)
+                lba = start + offset
+                chunk = mmc.read_raw_sectors(lba, n)
+                if chunk is None or len(chunk) != _SECTOR * n:
+                    chunk, extra = _read_sectors_slow(mmc, lba, n)
+                    retries += extra
+                if mode == 0 and offset == 0 and len(chunk) >= _SECTOR:
+                    mode = detect_sector_mode(chunk[:_SECTOR])
+                fh.write(chunk)
+                crc = zlib.crc32(chunk, crc)
+                offset += n
+                if on_progress is not None and (offset == length or offset % 512 == 0):
+                    on_progress(
+                        track.number,
+                        offset,
+                        length,
+                        _('{phase}: {done}/{total} sectors').format(
+                            phase=phase, done=offset, total=length
+                        ),
+                    )
 
-    if was_cancelled:
-        # The file was truncated by open('wb') and only partly written.
-        path.unlink(missing_ok=True)
-        raise RuntimeError('Cancelled')
+        if was_cancelled:
+            raise RuntimeError('Cancelled')
 
-    size = path.stat().st_size
-    expected = length * _SECTOR
-    if size != expected:
-        raise RuntimeError(f'Data track {track.number} size {size} != expected {expected}')
+        size = partial.stat().st_size
+        expected = length * _SECTOR
+        if size != expected:
+            raise RuntimeError(f'Data track {track.number} size {size} != expected {expected}')
+        os.replace(partial, path)
+    except BaseException:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     final_mode = mode if mode in (1, 2) else 1
     out_track = DataTrackInfo(
         number=track.number,

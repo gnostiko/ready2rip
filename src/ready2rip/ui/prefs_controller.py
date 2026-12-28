@@ -8,9 +8,9 @@ window. Simple SwitchRows bind through a ``(row, store_key)`` table.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import gi
 
@@ -55,6 +55,8 @@ from ready2rip.tags.artists import ARTIST_STYLES
 
 if TYPE_CHECKING:
     from ready2rip.window import Ready2RipWindow
+
+_T = TypeVar('_T')
 
 
 class PreferencesController:
@@ -354,7 +356,7 @@ class PreferencesController:
         row.set_expanded(enabled)
 
     @staticmethod
-    def select_combo(row: Adw.ComboRow, values: list[str], value: str) -> None:
+    def select_combo(row: Adw.ComboRow, values: Sequence[_T], value: _T) -> None:
         try:
             row.set_selected(values.index(value))
         except ValueError:
@@ -755,7 +757,7 @@ class PreferencesController:
         from ready2rip.settings_defs import normalize_rip_mode
 
         idx = int(row.get_selected())
-        modes = getattr(self, '_rip_modes', ['archival', 'burst'])
+        modes = getattr(self, '_rip_modes', ['archival', 'recovery', 'burst'])
         mode = normalize_rip_mode(modes[idx] if 0 <= idx < len(modes) else 'archival')
         self.store.update(rip_mode=mode)
         self._sync_rip_mode_sensitivity(mode)
@@ -785,22 +787,29 @@ class PreferencesController:
         self.store.update(verify_accuraterip=bool(row.get_active()))
         self._sync_rip_mode_sensitivity(normalize_rip_mode(self.store.get().rip_mode))
 
-    def _on_adaptive_secure_toggled(self, row: Adw.SwitchRow, *_args) -> None:
-        self.store.update(adaptive_secure=bool(row.get_active()))
+    def _on_recovery_timeout_changed(self, row: Adw.ComboRow, *_args) -> None:
+        from ready2rip.settings_defs import normalize_recovery_timeout_minutes
+
+        values = getattr(self, '_recovery_timeout_values', [10, 20, 30, 0])
+        idx = int(row.get_selected())
+        minutes = values[idx] if 0 <= idx < len(values) else 20
+        self.store.update(
+            recovery_track_timeout_minutes=normalize_recovery_timeout_minutes(minutes)
+        )
 
     def _sync_rip_mode_sensitivity(self, rip_mode: str) -> None:
-        from ready2rip.settings_defs import fast_first_pass_shown
-
-        burst_shown = rip_mode == 'archival'
-        self._burst_row.set_visible(burst_shown)
-        self._burst_row.set_sensitive(burst_shown)
-        row = getattr(self, '_fast_first_pass_row', None)
-        if row is None:
-            return
-        ar_on = bool(self._ar_row.get_active()) if getattr(self, '_ar_row', None) else False
-        show = fast_first_pass_shown(rip_mode, ar_on)
-        row.set_visible(show)
-        row.set_sensitive(show)
+        secure = rip_mode == 'archival'
+        recovery = rip_mode == 'recovery'
+        for attr, shown in (
+            ('_always_test_and_copy_row', secure),
+            ('_stop_on_failed_track_row', secure),
+            ('_recovery_timeout_row', recovery),
+        ):
+            row = getattr(self, attr, None)
+            if row is None:
+                continue
+            row.set_visible(shown)
+            row.set_sensitive(shown)
 
     def _on_auto_rip_toggled(self, row: Adw.SwitchRow, *_args) -> None:
         self.store.update(auto_rip=row.get_active())

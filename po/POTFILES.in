@@ -22,6 +22,9 @@ src/ready2rip/rip/engine_copy_image.py
 src/ready2rip/rip/engine_encode.py
 src/ready2rip/rip/engine_extract.py
 src/ready2rip/rip/engine_verify.py
+src/ready2rip/rip/extract_htoa.py
+src/ready2rip/rip/extract_runner.py
+src/ready2rip/rip/extract_tracks.py
 src/ready2rip/rip/finish.py
 src/ready2rip/rip/outcome.py
 src/ready2rip/rip/run_context.py

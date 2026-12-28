@@ -8,7 +8,6 @@ Public imports remain stable: callers may keep using
 from __future__ import annotations
 
 import io
-import json
 import logging
 import re
 import urllib.parse
@@ -36,7 +35,7 @@ from ready2rip.artwork.image_ops import (
     image_size,
     pil_rgb,
 )
-from ready2rip.http_util import USER_AGENT, HttpFetchError, http_get_bytes
+from ready2rip.http_util import USER_AGENT, HttpFetchError, http_get_bytes, http_get_json
 from ready2rip.metadata.models import AlbumMetadata
 from ready2rip.util import MAX_DOWNLOAD_BYTES
 
@@ -318,25 +317,27 @@ class ArtworkFetcher:
         )
 
     def _get_json(self, url: str) -> dict[str, Any] | None:
-        try:
-            resp = http_get_bytes(
-                url,
-                user_agent=self.user_agent,
-                timeout=self.timeout,
-                accept='application/json',
-            )
-            return json.loads(resp.body.decode('utf-8', errors='replace'))
-        except HttpFetchError as exc:
+        failures: list[BaseException] = []
+        data = http_get_json(
+            url,
+            user_agent=self.user_agent,
+            timeout=self.timeout,
+            log_label='JSON',
+            failures=failures,
+        )
+        if not failures:
+            return data
+        exc = failures[-1]
+        if isinstance(exc, HttpFetchError):
             if 'refused unsafe' in str(exc):
                 log.warning('Refusing non-http(s) JSON URL: %s', url)
             elif exc.status is not None:
                 log.debug('HTTP %s for %s', exc.status, url)
             else:
                 log.warning('JSON fetch failed (%s): %s', url, exc)
-            return None
-        except (json.JSONDecodeError, OSError, ValueError) as exc:
+        else:
             log.warning('JSON fetch failed (%s): %s', url, exc)
-            return None
+        return None
 
     def _download_image(self, url: str, *, source: str) -> ArtworkImage | None:
         try:

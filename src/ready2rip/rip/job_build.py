@@ -8,12 +8,14 @@ from typing import TYPE_CHECKING, Any
 from ready2rip.disc.overread import OverreadCapability, capability_from_settings
 from ready2rip.rip.encode_dest import normalize_encode_format
 from ready2rip.rip.engine_types import RipJob
+from ready2rip.rip.secure import RECOVERY_MIN_WAV_RATIO, SECURE_MIN_WAV_RATIO
 from ready2rip.settings_defs import (
     derive_extract_flags,
     normalize_also_encode_folder,
     normalize_also_encode_format,
     normalize_existing_files_policy,
     normalize_lyrics_save_mode,
+    normalize_recovery_timeout_minutes,
     normalize_rip_mode,
     normalize_wavpack_level,
 )
@@ -98,8 +100,12 @@ def job_from_settings(
         disc_track_count=disc.track_count if disc is not None else 0,
         rip_mode=mode,
         burst_mode=burst,
-        burst_fallback=settings.burst_fallback and mode == 'archival',
-        adaptive_secure=bool(getattr(settings, 'adaptive_secure', True)),
+        always_test_and_copy=bool(getattr(settings, 'always_test_and_copy', False)),
+        stop_on_failed_track=bool(getattr(settings, 'stop_on_failed_track', False)),
+        recovery_timeout_minutes=normalize_recovery_timeout_minutes(
+            getattr(settings, 'recovery_track_timeout_minutes', 20)
+        ),
+        min_wav_size_ratio=(RECOVERY_MIN_WAV_RATIO if mode == 'recovery' else SECURE_MIN_WAV_RATIO),
         write_rip_log=settings.write_rip_log,
         write_cue_file=settings.write_cue_file,
         test_and_copy=test_and_copy,

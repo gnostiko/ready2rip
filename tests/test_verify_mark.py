@@ -31,6 +31,7 @@ from ready2rip.verify_mark import (
     TOOLTIP_NOT_IN_DB,
     attach_crc_verified,
     verify_mark,
+    verify_tooltip,
 )
 
 
@@ -166,3 +167,24 @@ def test_cache_roundtrip_keeps_crc_verified(tmp_path: Path) -> None:
     again = cache.load(info)
     assert again.accuraterip[0].crc_verified is True
     assert again.accuraterip[0].confidence is AccurateRipConfidence.NOT_IN_DB
+
+
+def test_verify_tooltip_includes_status_confidence_and_crc() -> None:
+    result = AccurateRipResult(
+        1,
+        AccurateRipConfidence.MATCH,
+        confidence_count=12,
+        crc_v2='abcd1234',
+        matched_version='v2',
+    )
+    tip = verify_tooltip('AccurateRip Verified', result)
+    assert tip.startswith('AccurateRip Verified')
+    assert 'confidence 12' in tip
+    assert 'ABCD1234' in tip
+    mismatch = verify_tooltip(
+        'Secure',
+        AccurateRipResult(1, AccurateRipConfidence.MISMATCH, crc_verified=True),
+    )
+    assert mismatch.startswith('Secure')
+    assert 'AccurateRip mismatch' in mismatch
+    assert 'CRCs match' in mismatch

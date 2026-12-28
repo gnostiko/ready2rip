@@ -6,19 +6,21 @@
   <name>Ready to Rip</name>
   <summary>Secure CD ripper</summary>
   <description>
-    <p>Copy an audio CD into your Music folder. Review the album and track details, then rip only the tracks you want.</p>
-    <p>MusicBrainz fills in titles, artists, and other tags. Choose a different release, edit anything that looks wrong, or drop a cover onto the artwork before ripping.</p>
-    <p>Secure mode reads each track twice and can confirm the audio with AccurateRip. Fast First Pass keeps a single quick read only when that check succeeds. Finished files can include cover art, lyrics, and ReplayGain.</p>
+    <p>Ready to Rip copies audio CDs into your Music folder. Insert a disc, check the album details, and choose which tracks to rip.</p>
+    <p>Album and track information comes from MusicBrainz. Before ripping, you can pick a different release, correct any details, or replace the cover art.</p>
+    <p>There are three ripping modes. Secure verifies each track with AccurateRip or by reading it twice and comparing the results. Recovery is for scratched or damaged discs and keeps working through hard-to-read sections. Burst is the fastest mode and reads the disc once without error correction.</p>
+    <p>You can also:</p>
     <ul>
-      <li>Save FLAC, ALAC, WavPack, WAV, or AIFF, plus an optional MP3, AAC, Opus, or Ogg Vorbis copy</li>
-      <li>Download cover art and lyrics for the finished files</li>
-      <li>Save a rip log, CUE sheet, disc image, hidden track, or mixed-mode data tracks</li>
+      <li>Save lossless FLAC, ALAC, WavPack, WAV, or AIFF files, with an optional MP3, AAC, Opus, or Ogg Vorbis copy</li>
+      <li>Add cover art, lyrics, and ReplayGain to the finished files</li>
+      <li>Create rip logs, CUE sheets, and full disc images, and save hidden tracks and data tracks</li>
     </ul>
   </description>
   <launchable type="desktop-id">@APPLICATION_ID@.desktop</launchable>
   <url type="homepage">https://github.com/gnostiko/ready2rip</url>
+  <url type="help">https://github.com/gnostiko/ready2rip/blob/main/docs/README.md</url>
+  <url type="donation">https://ko-fi.com/joellalejandro</url>
   <url type="bugtracker">https://github.com/gnostiko/ready2rip/issues</url>
-  <url type="vcs-browser">https://github.com/gnostiko/ready2rip</url>
   <developer id="io.github.gnostiko">
     <name>Joell Alejandro</name>
   </developer>
@@ -31,31 +33,44 @@
   </provides>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/main.png</image>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/999004e114a00f20f3f02731084418c75ae453c9/data/screenshots/main.png</image>
       <caption>Ripping a CD</caption>
     </screenshot>
     <screenshot environment="gnome:dark">
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/track-details.png</image>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/999004e114a00f20f3f02731084418c75ae453c9/data/screenshots/track-details.png</image>
       <caption>Track credits</caption>
     </screenshot>
     <screenshot environment="gnome:dark">
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/preferences-ripping.png</image>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/999004e114a00f20f3f02731084418c75ae453c9/data/screenshots/preferences-ripping.png</image>
       <caption>Ripping preferences</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/preferences-output.png</image>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/999004e114a00f20f3f02731084418c75ae453c9/data/screenshots/preferences-output.png</image>
       <caption>Output preferences</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/preferences-metadata.png</image>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/999004e114a00f20f3f02731084418c75ae453c9/data/screenshots/preferences-metadata.png</image>
       <caption>Metadata preferences</caption>
     </screenshot>
     <screenshot environment="gnome:dark">
-      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/659e0d3940e02dd8e8a7712f492b72be9187588b/data/screenshots/main-narrow.png</image>
+      <image>https://raw.githubusercontent.com/gnostiko/ready2rip/999004e114a00f20f3f02731084418c75ae453c9/data/screenshots/main-narrow.png</image>
       <caption>Narrow layout</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.7.2" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Added Recovery mode for damaged discs, with a per-track time limit</li>
+          <li>Secure mode re-reads and repairs damaged sections when two reads disagree</li>
+          <li>Failed tracks can be retried in Recovery or Burst, and the rip log is updated with the new results</li>
+          <li>Secure mode continues past a failed track, with an option to stop the disc instead</li>
+          <li>Skip Existing checks files already on disk and fills in missing extra copies</li>
+          <li>Rip notifications can show the album cover</li>
+          <li>Misc bug fixes and UI tweaks</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.1" date="2026-12-26">
       <description>
         <ul>

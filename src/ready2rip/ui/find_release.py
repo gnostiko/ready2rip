@@ -45,6 +45,7 @@ from ready2rip.metadata.release_search import (
 )
 from ready2rip.ui.async_util import BackgroundDoneSkipped, run_in_background
 from ready2rip.ui.release_thumbs import CoverThumbLoader, make_thumb_slot
+from ready2rip.ui.toasts import make_toast
 from ready2rip.ui.widgets import loading_spinner
 
 log = logging.getLogger(__name__)
@@ -583,9 +584,7 @@ class FindReleaseDialog(Adw.Dialog):
             callback(album, cand)
 
     def _toast(self, text: str) -> None:
-        toast = Adw.Toast(title=_esc(text))
-        toast.set_timeout(5)
-        self._toasts.add_toast(toast)
+        self._toasts.add_toast(make_toast(text, timeout=5))
 
     def _on_closed(self, *_args) -> None:
         self._closed = True

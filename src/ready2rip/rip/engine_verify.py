@@ -1,28 +1,34 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""VerifyMixin methods for :class:`~ready2rip.rip.engine.RipEngine`."""
+"""Verifier methods for :class:`~ready2rip.rip.engine.RipEngine`."""
 
 from __future__ import annotations
 
+import logging
+import shutil
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ready2rip.i18n import _
-from ready2rip.rip._engine_shared import (
+from ready2rip.accuraterip import (
     AccurateRipConfidence,
     AccurateRipResult,
-    RipState,
-    analyze_pcm_for_log,
+    local_verify_ok,
+)
+from ready2rip.i18n import _
+from ready2rip.rip.engine_state import EngineCollaborator
+from ready2rip.rip.engine_types import RipState
+from ready2rip.rip.pcm_io import (
     image_track_pcm_from_view,
     load_cdda_pcm,
-    local_verify_ok,
-    log,
     open_cdda_wav_mmap,
-    replace,
-    shutil,
-    subprocess,
-    subprocess_env_for,
+)
+from ready2rip.rip.riplog import (
+    analyze_pcm_for_log,
     title_for_track,
 )
+from ready2rip.util import subprocess_env_for
+
+log = logging.getLogger('ready2rip.rip.engine')
 
 if TYPE_CHECKING:
     from ready2rip.accuraterip import AccurateRipVerifier
@@ -31,26 +37,50 @@ if TYPE_CHECKING:
     from ready2rip.rip.paranoia_stats import ParanoiaStats
     from ready2rip.rip.riplog import RipLog, TrackLogEntry
 
-# NOTE: This mixin is composed onto RipEngine. Method bodies expect the full
-# RipEngine attribute/helper surface; shared names are imported from _engine_shared.
 
-
-class VerifyMixin:
+class Verifier(EngineCollaborator):
     def _fast_first_pass_confirmed(
         self,
         ar_verifier: AccurateRipVerifier | None,
         wav_path: Path,
         track_no: int,
-    ) -> bool:
-        """True only when AccurateRip matches this fast-read WAV."""
+    ) -> AccurateRipResult | None:
+        """AccurateRip result for this fast-read WAV, or None when the check failed."""
         if ar_verifier is None or not wav_path.is_file():
-            return False
+            return None
         try:
-            result = ar_verifier.verify_wav(wav_path, track_no)
+            return ar_verifier.verify_wav(wav_path, track_no)
         except Exception:
             log.warning('Fast first pass AccurateRip check failed for track %s', track_no)
-            return False
-        return result.confidence == AccurateRipConfidence.MATCH and not bool(result.local)
+            return None
+
+    def _reuse_fast_pass_accuraterip(
+        self,
+        *,
+        track_no: int,
+        ar_result: AccurateRipResult,
+        ar_results: list[AccurateRipResult],
+        log_entry: TrackLogEntry | None,
+        idx: float,
+        report: TrackReportFn,
+    ) -> None:
+        """Apply the fast-pass AccurateRip result without hashing the PCM again."""
+        from ready2rip.verify_mark import attach_crc_verified
+
+        ar_results.append(ar_result)
+        if log_entry is not None:
+            log_entry.accuraterip = ar_result
+            attach_crc_verified(ar_result, log_entry.crc_verified)
+        else:
+            attach_crc_verified(ar_result, None)
+        report(
+            track_no,
+            RipState.VERIFYING,
+            index=idx,
+            sub=0.85,
+            message=ar_result.message,
+            verify_result=ar_result,
+        )
 
     @staticmethod
     def _record_image_verify_load_failure(
@@ -281,31 +311,39 @@ class VerifyMixin:
         outputs: list[Path],
         track_output_pairs: list[tuple[int, Path]],
         notes: list[str],
+        decoded_wav: Path | None = None,
     ) -> bool:
         """Decode an existing primary encode and run AccurateRip when possible.
 
         Returns True when the track was re-verified (or verify is off).
         """
-        probe = replace(job, existing_files='overwrite')
-        existing = self._destinations_for_track(probe, track_no)
+        existing = self._probe_destinations_for_track(job, track_no)
         if not existing:
             return not job.verify_accuraterip
         primary = next((d for d in existing if d.primary), existing[0])
         if not primary.out_path.is_file():
             return False
-        outputs.append(primary.out_path)
+        extras: list[Path] = []
+        for dest in existing:
+            if not dest.out_path.is_file():
+                continue
+            if dest.out_path not in outputs:
+                outputs.append(dest.out_path)
+            if not dest.primary:
+                extras.append(dest.out_path)
         if primary.primary:
             track_output_pairs.append((track_no, primary.out_path))
         if log_entry is not None:
             log_entry.output_path = primary.out_path
             log_entry.filename = primary.out_path.name
+            log_entry.extra_outputs = extras
 
         if ar_verifier is None:
             return True
 
-        wav = tmp_path / f'track{track_no:02d}_existing.wav'
+        wav = decoded_wav or tmp_path / f'track{track_no:02d}_existing.wav'
         try:
-            if not self._decode_existing_to_wav(primary.out_path, wav):
+            if decoded_wav is None and not self._decode_existing(primary.out_path, wav):
                 notes.append(
                     f'Could not decode existing {primary.out_path.name} '
                     f'for track {track_no} re-verify'
@@ -326,7 +364,8 @@ class VerifyMixin:
             notes.append(f'Re-verify failed for existing track {track_no}: {exc}')
             return False
         finally:
-            self._unlink_quiet(wav)
+            if decoded_wav is None:
+                self._unlink_quiet(wav)
 
     @staticmethod
     def _m4a_is_alac(path: Path) -> bool:
@@ -351,8 +390,16 @@ class VerifyMixin:
             log.debug('ALAC probe failed for %s: %s', path, exc)
             return False
 
+    def _decode_existing(self, src: Path, dest: Path) -> bool:
+        """Cancellable decode of an existing lossless file."""
+
+        def run(cmd: list[str]) -> tuple[int, str]:
+            return self._run_capture(cmd, what='decode existing file', timeout=600)
+
+        return self._decode_existing_to_wav(src, dest, run=run)
+
     @staticmethod
-    def _decode_existing_to_wav(src: Path, dest: Path) -> bool:
+    def _decode_existing_to_wav(src: Path, dest: Path, *, run=None) -> bool:
         """Decode a lossless (or WAV) file to 16-bit stereo 44.1 kHz WAV."""
         suffix = src.suffix.lower()
         if suffix == '.wav':
@@ -381,7 +428,7 @@ class VerifyMixin:
             ]
         elif suffix == '.m4a':
             # Only ALAC is archival; AAC .m4a must not count as re-verified.
-            if not VerifyMixin._m4a_is_alac(src):
+            if not Verifier._m4a_is_alac(src):
                 return False
             ffmpeg = shutil.which('ffmpeg')
             if not ffmpeg:
@@ -404,20 +451,24 @@ class VerifyMixin:
             # Lossy companions (mp3/opus/vorbis/aac) — cannot re-verify for archival.
             return False
         try:
-            completed = subprocess.run(
-                cmd,
-                check=False,
-                capture_output=True,
-                text=True,
-                stdin=subprocess.DEVNULL,
-                timeout=600,
-                env=subprocess_env_for(cmd),
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+            if run is not None:
+                code, stderr = run(cmd)
+            else:
+                completed = subprocess.run(
+                    cmd,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=600,
+                    env=subprocess_env_for(cmd),
+                )
+                code, stderr = completed.returncode, completed.stderr or completed.stdout
+        except (OSError, subprocess.TimeoutExpired, RuntimeError) as exc:
             log.debug('Decode existing failed (%s): %s', src, exc)
             return False
-        if completed.returncode != 0 or not dest.is_file() or dest.stat().st_size < 1000:
-            detail = (completed.stderr or completed.stdout or '').strip()
+        if code != 0 or not dest.is_file() or dest.stat().st_size < 1000:
+            detail = (stderr or '').strip()
             log.debug('Decode existing failed (%s): %s', src, detail[:200])
             return False
         return True

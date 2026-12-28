@@ -38,6 +38,58 @@ def test_artwork_limit_is_100_mb() -> None:
     assert MAX_DOWNLOAD_BYTES == 100 * 1024 * 1024
 
 
+def _wait_for_prune(cache: MetadataCache, timeout: float = 2.0) -> None:
+    thread = cache._prune_thread
+    if thread is not None:
+        thread.join(timeout)
+        assert not thread.is_alive()
+
+
+def test_prune_on_init_false_defers_limit_enforcement(tmp_path: Path) -> None:
+    seed = MetadataCache(tmp_path, max_bytes=50_000_000, prune_on_init=False)
+    blob = 8000
+    seed.save(
+        _disc('skip1111'),
+        AlbumMetadata(title='Old'),
+        artwork=_art(b'\xff\xd8' + b'o' * blob + b'\xff\xd9'),
+    )
+    seed.save(
+        _disc('skip2222'),
+        AlbumMetadata(title='New'),
+        artwork=_art(b'\xff\xd8' + b'n' * blob + b'\xff\xd9'),
+    )
+    _wait_for_prune(seed)
+    for path in tmp_path.glob('*.json'):
+        payload = json.loads(path.read_text(encoding='utf-8'))
+        if payload.get('album', {}).get('title') == 'Old':
+            payload['saved_at'] = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+            path.write_text(json.dumps(payload), encoding='utf-8')
+
+    deferred = MetadataCache(tmp_path, max_bytes=blob + 1500, prune_on_init=False)
+    titles = [
+        json.loads(path.read_text(encoding='utf-8'))['album']['title']
+        for path in tmp_path.glob('*.json')
+    ]
+    assert set(titles) == {'Old', 'New'}
+
+    deferred.prune_async()
+    _wait_for_prune(deferred)
+    titles = [
+        json.loads(path.read_text(encoding='utf-8'))['album']['title']
+        for path in tmp_path.glob('*.json')
+    ]
+    assert 'New' in titles
+    assert 'Old' not in titles
+
+    eager = MetadataCache(tmp_path, max_bytes=blob + 1500, prune_on_init=True)
+    titles = [
+        json.loads(path.read_text(encoding='utf-8'))['album']['title']
+        for path in tmp_path.glob('*.json')
+    ]
+    assert titles == ['New']
+    assert eager.max_bytes == blob + 1500
+
+
 def test_prune_noop_under_budget(tmp_path: Path) -> None:
     cache = MetadataCache(tmp_path, max_bytes=10_000_000, prune_on_init=False)
     cache.save(

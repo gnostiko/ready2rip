@@ -21,7 +21,7 @@ from ready2rip.settings import (
     normalize_tag_detail,
 )
 from ready2rip.tags.artists import ARTIST_STYLES, normalize_artist_style
-from ready2rip.ui.prefs_common import info_button
+from ready2rip.ui.prefs_common import HelpSection, info_button
 
 if TYPE_CHECKING:
     from ready2rip.ui.prefs_controller import PreferencesController
@@ -63,19 +63,36 @@ LYRICS_HELP = N_(
     'Lyrics are saved with the Archive Format only. Sidecar files are .lrc (synced) '
     'or .txt, next to each track.'
 )
-TAGS_HELP = N_(
-    '<b>Tag Detail</b>\n'
-    'Standard covers what most players use. Complete adds MusicBrainz IDs, '
-    'detailed credits and release details.\n\n'
-    '<b>Multiple Artists</b>\n'
-    'Separate Tags writes each artist as its own ARTIST value. Semicolon, '
-    'feat. in Artist, and feat. in Title write one artist string and also '
-    'ARTISTS / ALBUMARTISTS. Tags and file and folder names follow the same layout.\n\n'
-    '<b>Sort Names</b>\n'
-    'Files artists by surname (“Mayer, John”) without changing how they are shown. '
-    'Works at both Tag Detail levels.\n\n'
-    '<b>ReplayGain</b> and <b>Ripper Tag</b> have their own switches. Lyrics are '
-    'controlled under Lyrics.'
+TAGS_HELP = (
+    HelpSection(
+        N_('Tag Detail'),
+        options=(
+            (N_('Standard'), N_('The tags most players use.')),
+            (
+                N_('Complete'),
+                N_('Adds MusicBrainz IDs, detailed credits, and release details.'),
+            ),
+        ),
+    ),
+    HelpSection(
+        N_('Multiple Artists'),
+        N_('Applies to tags and to file and folder names.'),
+        options=(
+            (N_('Separate Tags'), N_('Each artist is written as its own value.')),
+            (N_('Semicolon ;'), N_('One list of artists, such as “A; B; C”.')),
+            (N_('feat. in Artist'), N_('One credit, such as “A feat. B & C”.')),
+            (N_('feat. in Title'), N_('Guest artists are added to the track title.')),
+        ),
+    ),
+    HelpSection(
+        N_('Sort Names'),
+        N_(
+            'Files artists by surname (“Mayer, John”) without changing how they are shown. '
+            'Works at both Tag Detail levels.'
+        ),
+    ),
+    HelpSection(N_('ReplayGain'), N_('Stores loudness values so tracks play at an even volume.')),
+    HelpSection(N_('Ripper Tag'), N_('Records the app name and version in each file.')),
 )
 
 
@@ -171,9 +188,7 @@ def build_metadata_rows(prefs: PreferencesController, settings: Any) -> None:
     prefs.add_pref(prefs.window.lyrics_group, prefs._fetch_lyrics_row)
 
     # Tags: Tag Detail, Multiple Artists, Sort Names, ReplayGain, Ripper Tag.
-    prefs.window.tags_group.set_header_suffix(
-        info_button(display, _(TAGS_HELP), _('About Tags'), markup=True)
-    )
+    prefs.window.tags_group.set_header_suffix(info_button(display, TAGS_HELP, _('About Tags')))
     prefs._tag_details = [mid for mid, _label in TAG_DETAILS]
     prefs._tag_detail_row = Adw.ComboRow(title=_('Tag Detail'))
     prefs._tag_detail_row.set_model(Gtk.StringList.new([_(label) for _mid, label in TAG_DETAILS]))

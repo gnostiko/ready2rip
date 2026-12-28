@@ -29,6 +29,12 @@ SECURE_MIN_WAV_RATIO = 1.0
 # Extra full test+copy cycles after a CRC mismatch (total attempts = 1 + N).
 SECURE_TEST_COPY_RETRIES = 3
 
+# Recovery: fewer never-skip retries, shorter overlap search, no abort-on-skip.
+RECOVERY_NEVER_SKIP = 10
+RECOVERY_MIN_OVERLAP = 4
+RECOVERY_MIN_WAV_RATIO = 0.90
+RECOVERY_RETRY_SPEEDS = (8, 4)
+
 
 def wav_size_minimum(expected_bytes: int, min_ratio: float) -> int:
     """Smallest acceptable WAV size for a TOC-expected *expected_bytes*.
@@ -58,13 +64,25 @@ def secure_paranoia_flags() -> list[str]:
 
 
 def burst_paranoia_flags() -> list[str]:
-    """Insecure -Z pass (optional recovery only)."""
+    """Insecure -Z pass."""
     return ['-Z', '-e']
 
 
+def recovery_paranoia_flags() -> list[str]:
+    """cdparanoia argv flags for a Recovery pass (no abort-on-skip)."""
+    return [
+        f'--never-skip={RECOVERY_NEVER_SKIP}',
+        '-o',
+        str(RECOVERY_MIN_OVERLAP),
+        '-e',
+    ]
+
+
 def paranoia_flags_for_mode(mode: str) -> list[str]:
-    """Flags for extract *mode*: ``secure`` or ``burst``."""
+    """Flags for extract *mode*: ``secure``, ``recovery``, or ``burst``."""
     key = (mode or '').strip().lower()
     if key == 'burst':
         return burst_paranoia_flags()
+    if key == 'recovery':
+        return recovery_paranoia_flags()
     return secure_paranoia_flags()

@@ -40,8 +40,6 @@ def _settings(**overrides: object) -> SimpleNamespace:
         'drive_sample_offset': 0,
         'drive_offset_configured': False,
         'rip_mode': 'archival',
-        'adaptive_secure': True,
-        'burst_fallback': False,
         'write_rip_log': True,
         'write_cue_file': True,
         'rip_htoa': True,
@@ -69,20 +67,30 @@ def _settings(**overrides: object) -> SimpleNamespace:
 
 
 def test_job_from_settings_derives_extract_flags() -> None:
-    settings = _settings(rip_mode='normal', burst_fallback=True)
+    settings = _settings(rip_mode='normal')
     job = job_from_settings(settings, track_numbers=[1, 2])
     assert job.rip_mode == 'archival'
     assert job.burst_mode is False
     assert job.test_and_copy is True
-    # Legacy Normal upgrades to Secure, so fallback can apply.
-    assert job.burst_fallback is True
+    assert not hasattr(job, 'burst_fallback')
+    assert not hasattr(job, 'adaptive_secure')
 
-
-def test_job_from_settings_archival_burst_fallback() -> None:
-    settings = _settings(rip_mode='archival', burst_fallback=True)
-    job = job_from_settings(settings, track_numbers=[1])
-    assert job.test_and_copy is True
-    assert job.burst_fallback is True
+    flagged = job_from_settings(
+        _settings(
+            rip_mode='archival',
+            always_test_and_copy=True,
+            stop_on_failed_track=True,
+            recovery_track_timeout_minutes=30,
+        ),
+        track_numbers=[1],
+    )
+    assert flagged.always_test_and_copy is True
+    assert flagged.stop_on_failed_track is True
+    assert flagged.recovery_timeout_minutes == 30
+    recovery = job_from_settings(_settings(rip_mode='recovery'), track_numbers=[1])
+    assert recovery.rip_mode == 'recovery'
+    assert recovery.test_and_copy is False
+    assert recovery.burst_mode is False
 
 
 def test_job_from_settings_also_custom_folder() -> None:

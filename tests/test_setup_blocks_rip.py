@@ -15,7 +15,7 @@ gi = pytest.importorskip('gi')
 gi.require_version('Gtk', '4.0')
 
 from ready2rip.startup_gate import GateState, RipKind, StartupGate
-from ready2rip.ui.window_drive import DriveMonitorMixin
+from ready2rip.ui.window_drive import DriveMonitor
 
 
 def test_auto_rip_does_not_start_while_drive_setup_is_open() -> None:
@@ -37,7 +37,7 @@ def test_auto_rip_does_not_start_while_drive_setup_is_open() -> None:
         _start_rip=lambda: started.append('rip'),
         _disc_identity_key=lambda *_args: 'disc',
     )
-    DriveMonitorMixin._maybe_schedule_auto_rip(host, 'disc')
+    DriveMonitor._maybe_schedule_auto_rip(host, 'disc')
     assert started == []
     assert gate.pending_rip is RipKind.AUTO
     assert gate.state is GateState.SETUP_OPEN
@@ -56,7 +56,7 @@ def test_auto_rip_does_not_start_while_drive_setup_is_open() -> None:
     try:
         gate.close_setup(saved=True)
         gate.pending_rip = None
-        DriveMonitorMixin._maybe_schedule_auto_rip(host, 'disc')
+        DriveMonitor._maybe_schedule_auto_rip(host, 'disc')
         gate.open_setup()
         assert start is not None
         start()

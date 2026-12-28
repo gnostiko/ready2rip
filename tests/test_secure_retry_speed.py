@@ -28,7 +28,6 @@ def _job(**overrides: object) -> RipJob:
         'rip_mode': 'archival',
         'burst_mode': False,
         'test_and_copy': True,
-        'adaptive_secure': False,
         'test_copy_max_retries': 3,
     }
     values.update(overrides)
@@ -73,7 +72,7 @@ def test_secure_track_retries_step_down_read_speed(tmp_path: Path) -> None:
         idx=0.0,
         report=lambda *_args, **_kwargs: None,
         notes=notes,
-        adaptive_secure=False,
+        fast_first_pass=False,
     )
     assert extracted.matched is True
     # Attempt 0: test + copy. Retry 1: test + copy. Retry 2: test + copy.
@@ -130,7 +129,7 @@ def test_burst_and_fast_first_pass_keep_default_speed(tmp_path: Path) -> None:
     speeds.clear()
     modes.clear()
     fast = engine._extract_track_secure(
-        job=_job(adaptive_secure=True, verify_accuraterip=True, offset_configured=True),
+        job=_job(verify_accuraterip=True, offset_configured=True),
         track_no=1,
         test_wav=tmp_path / 'fast_test.wav',
         copy_wav=tmp_path / 'fast_copy.wav',
@@ -141,7 +140,7 @@ def test_burst_and_fast_first_pass_keep_default_speed(tmp_path: Path) -> None:
         report=lambda *_args, **_kwargs: None,
         notes=[],
         ar_verifier=_Verifier(),
-        adaptive_secure=True,
+        fast_first_pass=True,
     )
     assert fast.mode == 'fast-first-pass'
     assert modes == ['burst']

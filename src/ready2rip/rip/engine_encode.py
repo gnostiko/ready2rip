@@ -1,62 +1,73 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""EncodeMixin methods for :class:`~ready2rip.rip.engine.RipEngine`."""
+"""Encoder methods for :class:`~ready2rip.rip.engine.RipEngine`."""
 
 from __future__ import annotations
 
+import logging
+import os
+import tempfile
 from collections.abc import Callable
+from concurrent.futures import (
+    ThreadPoolExecutor,
+    as_completed,
+)
+from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ready2rip.i18n import _
-from ready2rip.rip._engine_shared import (
+from ready2rip.metadata.lyrics import write_lyrics_sidecar
+from ready2rip.metadata.models import AlbumMetadata
+from ready2rip.paths import (
+    build_output_paths,
+    claim_output_path,
+    track_meta_for,
+)
+from ready2rip.rip.artwork_prep import prepare_artwork as _prepare_artwork
+from ready2rip.rip.encode import (
     VERIFIED_LOSSLESS_FORMATS,
-    AlbumMetadata,
-    EncodeDest,
-    Path,
-    ProgressPulse,
-    ThreadPoolExecutor,
-    _prepare_artwork,
-    _retag_title,
     aac_encode_argv,
     aiff_encode_argv,
     alac_encode_argv,
-    apply_existing_files_policy,
-    artist_style_for_container,
-    as_completed,
-    audio_dir_for_format,
-    build_output_paths,
-    claim_output_path,
-    encode_format_list,
     encoder_tag_for_format,
     flac_encode_argv,
-    is_lossless_format,
-    log,
-    lyrics_mode_writes_sidecar,
-    lyrics_mode_writes_tags,
     missing_encoder_message,
     mp3_encode_argv,
     opus_ffmpeg_argv,
-    os,
     parse_pcm_md5,
     pcm_md5_argv,
-    place_wav_output,
-    replace,
-    ripper_tag_value,
-    tempfile,
-    track_meta_for,
     vorbis_encode_argv,
-    wav_pcm_md5,
     wavpack_ffmpeg_argv,
-    write_lyrics_sidecar,
 )
+from ready2rip.rip.encode_dest import (
+    audio_dir_for_format,
+    encode_format_list,
+    is_lossless_format,
+)
+from ready2rip.rip.engine_helpers import _retag_title
+from ready2rip.rip.engine_state import EngineCollaborator
+from ready2rip.rip.pcm_io import wav_pcm_md5
+from ready2rip.rip.plan import (
+    EncodeDest,
+    apply_existing_files_policy,
+    place_wav_output,
+)
+from ready2rip.rip.progress_pulse import ProgressPulse
+from ready2rip.settings_defs import (
+    lyrics_mode_writes_sidecar,
+    lyrics_mode_writes_tags,
+    normalize_existing_files_policy,
+)
+from ready2rip.tags.artists import artist_style_for_container
+from ready2rip.tags.writer import ripper_tag_value
+
+log = logging.getLogger('ready2rip.rip.engine')
 
 if TYPE_CHECKING:
     from ready2rip.rip.engine_types import EmbedArtworkSet, RipJob
 
-# NOTE: This mixin is composed onto RipEngine. Method bodies expect the full
-# RipEngine attribute/helper surface; shared names are imported from _engine_shared.
 
-
-class EncodeMixin:
+class Encoder(EngineCollaborator):
     def _missing_encoder(self, fmt: str) -> str | None:
         """Error text when ffmpeg cannot encode *fmt* (checked before a rip starts)."""
         return missing_encoder_message(fmt)
@@ -67,13 +78,22 @@ class EncodeMixin:
         track_number: int,
         *,
         filename: str | None = None,
+        claim: bool = True,
     ) -> list[EncodeDest]:
         """Resolve album folder + output path(s) for primary (+ optional also)."""
-        memo_key = (int(track_number), filename or '')
+        policy = job.existing_files
+        memo_key = (
+            int(track_number),
+            filename or '',
+            normalize_existing_files_policy(policy),
+            bool(claim),
+        )
         memo = getattr(self, '_dest_memo', None)
         if isinstance(memo, dict) and memo_key in memo:
             return memo[memo_key]
-        claimed = getattr(self, '_claimed_outputs', None)
+        claimed = getattr(self, '_claimed_outputs', None) if claim else None
+        identity_key = (int(track_number), filename or '', 'identity', True)
+        identity = memo.get(identity_key) if isinstance(memo, dict) else None
         formats = encode_format_list(
             job.encode_format,
             also_encode=job.also_encode,
@@ -156,7 +176,9 @@ class EncodeMixin:
                 out_path = audio_dir / out_name
             else:
                 out_path = audio_dir / templated.name
-            if isinstance(claimed, set):
+            if identity is not None and i < len(identity):
+                out_path = identity[i].out_path
+            elif isinstance(claimed, set):
                 out_path = claim_output_path(out_path, claimed)
             dests.append(
                 EncodeDest(
@@ -168,10 +190,73 @@ class EncodeMixin:
                     primary=i == 0,
                 )
             )
-        dests = apply_existing_files_policy(dests, job.existing_files)
+        if claim and isinstance(claimed, set) and isinstance(memo, dict) and identity is None:
+            # Keep this track's name reserved even when Skip drops the destination.
+            memo[identity_key] = list(dests)
+        owned = [dest.out_path for dest in dests]
+        rewritable: set[Path] = set()
+        if (
+            bool(claim)
+            and not filename
+            and bool(getattr(job, 'retry_pass', False))
+            and normalize_existing_files_policy(policy) == 'skip'
+            and int(track_number) in (getattr(job, 'retry_rewrite_tracks', None) or [])
+        ):
+            rewritable = {
+                Path(path) for path in (getattr(job, 'retry_encoded_outputs', None) or [])
+            }
+        if rewritable:
+            # Replace only what the earlier pass wrote; keep files it skipped.
+            dests = [
+                dest
+                for dest in dests
+                if dest.out_path in rewritable or apply_existing_files_policy([dest], policy)
+            ]
+        else:
+            dests = apply_existing_files_policy(dests, policy)
+        if isinstance(claimed, set) and normalize_existing_files_policy(policy) == 'version':
+            reserved: list[EncodeDest] = []
+            for dest, own in zip(dests, owned, strict=True):
+                out_path = dest.out_path
+                if out_path != own:
+                    n = 2
+                    while out_path in claimed or out_path.exists():
+                        out_path = own.with_name(f'{own.stem} ({n}){own.suffix}')
+                        n += 1
+                    claimed.add(out_path)
+                reserved.append(replace(dest, out_path=out_path))
+            dests = reserved
         if isinstance(memo, dict):
             memo[memo_key] = dests
         return dests
+
+    def _reserve_album_destinations(self, job: RipJob, tracks: list[int]) -> None:
+        """Assign stable, disambiguated names for every track of this album."""
+        names = replace(job, existing_files='overwrite', retry_pass=False)
+        for number in sorted({int(n) for n in tracks if int(n) > 0}):
+            self._destinations_for_track(names, number)
+            # Only the name is reserved; the policy result is resolved when needed.
+            self._dest_memo.pop((number, '', 'overwrite', True), None)
+
+    def _probe_destinations_for_track(
+        self,
+        job: RipJob,
+        track_number: int,
+        *,
+        filename: str | None = None,
+    ) -> list[EncodeDest]:
+        """Overwrite paths for this track without claiming or applying Skip."""
+        memo = getattr(self, '_dest_memo', None)
+        if isinstance(memo, dict):
+            identity = memo.get((int(track_number), filename or '', 'identity', True))
+            if identity is not None:
+                return list(identity)
+        return self._destinations_for_track(
+            replace(job, existing_files='overwrite'),
+            track_number,
+            filename=filename,
+            claim=False,
+        )
 
     def planned_audio_paths(self, job: RipJob) -> list[Path]:
         """Templated audio destinations (overwrite paths) for conflict checks."""
@@ -192,7 +277,7 @@ class EncodeMixin:
                 seen.add(key)
                 paths.append(dest.out_path)
             return paths
-        for track_no in probe.track_numbers:
+        for track_no in sorted(int(n) for n in probe.track_numbers):
             for dest in self._destinations_for_track(probe, int(track_no)):
                 key = dest.out_path
                 try:

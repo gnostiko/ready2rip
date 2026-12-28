@@ -175,9 +175,6 @@ def test_riplog_catalog_isrc_elapsed_and_read_flags() -> None:
     assert 'retries add -S 8, 4' in text
     assert 'salvage failed tracks' not in text
 
-    log.burst_fallback = True
-    assert 'salvage failed tracks' in log.render()
-
 
 def test_riplog_relative_filename_falls_back_on_other_root() -> None:
     log = RipLog()
@@ -300,7 +297,6 @@ def test_riplog_fast_first_pass_read_command() -> None:
     kept.read_binary_version = '10.2'
     kept.sample_offset = 6
     kept.offset_configured = True
-    kept.adaptive_secure = True
     entry = TrackLogEntry(number=1, title='One')
     entry.extract_mode = 'fast first pass (AccurateRip verified)'
     kept.tracks.append(entry)
@@ -315,7 +311,6 @@ def test_riplog_fast_first_pass_read_command() -> None:
     mixed.read_binary_version = '10.2'
     mixed.sample_offset = 6
     mixed.offset_configured = True
-    mixed.adaptive_secure = True
     first = TrackLogEntry(number=1, title='One')
     first.extract_mode = 'fast first pass (AccurateRip verified)'
     second = TrackLogEntry(number=2, title='Two')
@@ -348,7 +343,15 @@ def test_riplog_notes_are_not_duplicated(tmp_path) -> None:
     root = Path(__file__).resolve().parents[1] / 'src' / 'ready2rip' / 'rip'
     engine = (root / 'engine.py').read_text(encoding='utf-8')
     copy_image = (root / 'engine_copy_image.py').read_text(encoding='utf-8')
-    extract = (root / 'engine_extract.py').read_text(encoding='utf-8')
+    extract = ''.join(
+        (root / name).read_text(encoding='utf-8')
+        for name in (
+            'engine_extract.py',
+            'extract_htoa.py',
+            'extract_runner.py',
+            'extract_tracks.py',
+        )
+    )
     assert 'Cover art saved before rip' not in engine
     assert engine.count('Cover art saved:') == 1
     assert 'CUE sheet (multi-file)' not in engine
@@ -410,3 +413,246 @@ def test_riplog_finished_with_errors_normalized() -> None:
     log.finish()
     text = log.render()
     assert 'Copy finished with errors' in text
+
+
+def test_riplog_header_reports_actual_fast_first_pass_state() -> None:
+    from ready2rip.rip.engine_types import RipJob
+
+    def _job(**overrides: object) -> RipJob:
+        values: dict[str, object] = {
+            'device': '/dev/sr0',
+            'track_numbers': [1],
+            'output_directory': Path('/tmp'),
+            'rip_mode': 'archival',
+            'burst_mode': False,
+            'test_and_copy': True,
+            'always_test_and_copy': False,
+            'verify_accuraterip': True,
+            'offset_configured': True,
+            'copy_image': False,
+        }
+        values.update(overrides)
+        return RipJob(**values)  # type: ignore[arg-type]
+
+    verified = RipLog()
+    verified.configure_from_job(_job())
+    verified.fast_first_pass_active = True
+    kept = TrackLogEntry(number=1, title='One')
+    kept.extract_mode = 'fast first pass (AccurateRip verified)'
+    verified.tracks.append(kept)
+    verified_text = verified.render()
+    assert 'fast first pass on' in verified_text
+
+    unverified = RipLog()
+    unverified.configure_from_job(_job())
+    unverified.fast_first_pass_active = False
+    secure = TrackLogEntry(number=1, title='One')
+    secure.extract_mode = 'secure (test & copy)'
+    unverified.tracks.append(secure)
+    unverified_text = unverified.render()
+    assert 'fast first pass on' not in unverified_text
+    assert 'Read: ' in unverified_text
+
+    always = RipLog()
+    always.configure_from_job(_job(always_test_and_copy=True))
+    always.fast_first_pass_active = False
+    always.tracks.append(TrackLogEntry(number=1, title='One'))
+    always_text = always.render()
+    assert 'fast first pass on' not in always_text
+    assert 'always test & copy' in always_text
+
+    disabled = RipLog()
+    disabled.configure_from_job(_job())
+    disabled.fast_first_pass_active = True
+    disabled.fast_first_pass_disabled = True
+    disabled.tracks.append(TrackLogEntry(number=1, title='One'))
+    disabled_text = disabled.render()
+    assert 'fast first pass disabled after AccurateRip misses' in disabled_text
+    assert 'fast first pass on' not in disabled_text
+
+
+def test_merge_retry_rip_log_keeps_untouched_tracks(tmp_path: Path) -> None:
+    from ready2rip.rip.logcrc import log_checksum, strip_existing_checksum
+    from ready2rip.rip.riplog import merge_retry_rip_log
+
+    disc = DiscInfo(
+        device='/dev/sr0',
+        tracks=[
+            TrackInfo(number=1, start_sector=0, length_sectors=1000),
+            TrackInfo(number=7, start_sector=7000, length_sectors=1000),
+        ],
+    )
+    prior = RipLog()
+    prior.album = AlbumMetadata(title='Album', artist='Artist')
+    prior.disc = disc
+    first = TrackLogEntry(number=1, title='Secure One', status='OK')
+    first.copy_crc = 'abcd1234'
+    first.extract_mode = 'secure (test & copy)'
+    seventh = TrackLogEntry(number=7, title='Bad Seven', status='FAILED')
+    prior.tracks.extend([first, seventh])
+    prior.finish()
+    prior_path = prior.write(tmp_path)
+    prior_text = prior_path.read_text(encoding='utf-8')
+    assert 'Track  1' in prior_text
+    assert 'abcd1234' in prior_text.upper() or 'ABCD1234' in prior_text
+
+    retry = RipLog()
+    retry.retry_pass = True
+    retry.rip_mode = 'recovery'
+    retry.album = prior.album
+    retry.disc = disc
+    again = TrackLogEntry(number=7, title='Bad Seven', status='OK')
+    again.extract_mode = 'Recovery'
+    again.copy_crc = 'ffff0000'
+    retry.tracks.append(again)
+    retry.finish()
+    merged_path = retry.write(tmp_path)
+    assert merged_path == prior_path
+    text = merged_path.read_text(encoding='utf-8')
+    assert 'Track  1' in text
+    assert 'ABCD1234' in text.upper()
+    assert 'Retry Pass (Recovery)' in text
+    assert 'Track  7' in text
+    assert 'FFFF0000' in text.upper()
+    body = strip_existing_checksum(text)
+    digest = log_checksum(body if body.endswith('\n') else body + '\n')
+    assert f'==== Log checksum {digest} ====' in text
+    assert body.count('End of status report') == 1
+    assert body.rstrip().endswith('End of status report')
+    assert '==== Log checksum ' in merge_retry_rip_log(prior_text, retry)
+
+
+def test_sector_repaired_logs_report_consensus_not_crc_equality() -> None:
+    from ready2rip.rip.engine_types import _TrackExtract
+    from ready2rip.rip.extract_tracks import TrackPass
+    from ready2rip.rip.paranoia_stats import ParanoiaStats
+
+    track = TrackLogEntry(number=1, title='One')
+    extracted = _TrackExtract(
+        mode='secure',
+        test_crc='aaaaaaaa',
+        copy_crc='bbbbbbbb',
+        peak=None,
+        elapsed=1.0,
+        stats=ParanoiaStats(),
+        matched=True,
+        copy_wav=Path('/tmp/track01_copy.wav'),
+        test_wav=Path('/tmp/track01_test.wav'),
+        dual_pass=True,
+        test_mode='secure',
+        copy_mode='secure',
+        sector_repaired=True,
+    )
+    TrackPass._apply_extract_to_log(
+        track,
+        extracted=extracted,
+        sectors=75,
+        expected_bytes=None,
+        test_and_copy=True,
+    )
+    log = RipLog()
+    log.tracks.append(track)
+    text = log.render()
+    assert track.sector_repaired is True
+    assert 'Test CRC AAAAAAAA / Repaired Copy CRC BBBBBBBB — verified by sector repair' in text
+    assert 'Verified by sector repair' in text
+    assert track.crc_verified is False
+    assert 'CRCs matched' not in text
+    assert 'Test and copy CRCs match' not in text
+    assert 'Test & copy CRC matched on all dual-pass tracks' not in text
+    assert 'Test & copy CRC MISMATCH' not in text
+
+    image = RipLog()
+    image.image_extract_mode = 'secure (test & copy)'
+    image.image_test_crc = 'cccccccc'
+    image.image_copy_crc = 'dddddddd'
+    image.image_crc_matched = False
+    image.image_sector_repaired = True
+    image.notes.append(
+        'Image Test CRC CCCCCCCC / Repaired Copy CRC DDDDDDDD — verified by sector repair'
+    )
+    image_text = image.render()
+    assert 'Image Test CRC CCCCCCCC / Repaired Copy CRC DDDDDDDD — verified by sector repair' in (
+        image_text
+    )
+    assert 'Verified by sector repair' in image_text
+    assert 'CRCs matched' not in image_text
+    assert 'Test and Copy CRCs differ' not in image_text
+
+
+def test_merge_retry_rip_log_drops_unqualified_initial_fail() -> None:
+    from ready2rip.rip.riplog import merge_retry_rip_log
+
+    prior = RipLog()
+    prior.album = AlbumMetadata(title='Album', artist='Artist')
+    prior.disc = _disc()
+    failed = TrackLogEntry(number=1, title='One', status='FAILED')
+    prior.tracks.append(failed)
+    prior.set_outcome(
+        secure_ok=False,
+        db_verified=False,
+        archival_ok=False,
+        summary='Pass fail',
+    )
+    prior.finish(error='Secure extraction failed on track(s) 1')
+    prior_text = prior.render()
+    assert 'Outcome: Pass FAIL' in prior_text
+
+    retry = RipLog()
+    retry.retry_pass = True
+    retry.rip_mode = 'recovery'
+    retry.album = prior.album
+    retry.disc = prior.disc
+    recovered = TrackLogEntry(number=1, title='One', status='OK')
+    recovered.extract_mode = 'Recovery'
+    retry.tracks.append(recovered)
+    retry.set_outcome(
+        secure_ok=False,
+        db_verified=False,
+        archival_ok=True,
+        summary='Recovered',
+    )
+    retry.finish()
+    merged = merge_retry_rip_log(prior_text, retry)
+    assert 'Initial pass outcome: Pass FAIL' in merged
+    outcome_lines = [line for line in merged.splitlines() if line.startswith('Outcome:')]
+    assert outcome_lines
+    assert all('Pass FAIL' not in line for line in outcome_lines)
+    assert any('Pass OK' in line for line in outcome_lines)
+    assert merged.rstrip().split('==== Log checksum')[0].rstrip().endswith('End of status report')
+
+
+def test_rewrite_merged_log_keeps_recovery_corrections(tmp_path: Path) -> None:
+    from ready2rip.rip.engine_types import RipResult
+    from ready2rip.rip.outcome import STATUS_RECOVERED, TrackRipStatus
+    from ready2rip.rip.riplog_merge import rewrite_merged_log_outcome
+
+    path = tmp_path / 'album.log'
+    path.write_text(
+        'Outcome: Pass FAIL · Recovery · DB checks off\n'
+        'Extraction completed with corrections and/or CRC issues (see per-track details)\n'
+        '\n'
+        'End of status report\n',
+        encoding='utf-8',
+    )
+    result = RipResult(
+        success=True,
+        archival_ok=True,
+        secure_ok=False,
+        db_verified=False,
+        rip_mode='recovery',
+        track_statuses=[
+            TrackRipStatus(
+                number=1,
+                category=STATUS_RECOVERED,
+                label='Recovered',
+                had_errors=True,
+            )
+        ],
+    )
+    rewrite_merged_log_outcome(path, result)
+    text = path.read_text(encoding='utf-8')
+    assert 'No errors occurred' not in text
+    assert 'corrections' in text
+    assert 'Recovery' in text
+    assert 'DB checks off' in text

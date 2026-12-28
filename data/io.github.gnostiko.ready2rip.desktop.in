@@ -10,3 +10,4 @@ MimeType=x-content/audio-cdda;
 Keywords=CD;Rip;Audio;Music;Secure;AccurateRip;MusicBrainz;Linux;
 StartupNotify=true
 StartupWMClass=@APPLICATION_ID@
+X-GNOME-UsesNotifications=true
