@@ -1936,6 +1936,7 @@ def test_unchecked_track_row_text_is_dimmed(app):
 
 def test_verify_column_is_icon_only_with_status_tooltip(app):
     from ready2rip.accuraterip import AccurateRipConfidence, AccurateRipResult
+    from ready2rip.icons import resolve_icon_name
     from ready2rip.rip.engine_types import RipResult
     from ready2rip.rip.outcome import TrackRipStatus
 
@@ -1962,7 +1963,7 @@ def test_verify_column_is_icon_only_with_status_tooltip(app):
     )
     icon = win._track_status_labels[1]
     assert icon.get_visible()
-    assert icon.get_icon_name() == 'emblem-ok-symbolic'
+    assert icon.get_icon_name() == resolve_icon_name('emblem-ok-symbolic', win.get_display())
     tip = icon.get_tooltip_text() or ''
     assert 'AccurateRip Verified' in tip
     assert 'confidence 8' in tip

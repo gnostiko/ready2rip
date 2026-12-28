@@ -16,6 +16,11 @@ from ready2rip.rip.engine import RipEngine, RipJob
 from ready2rip.rip.paranoia_stats import ParanoiaStats
 
 
+@pytest.fixture(autouse=True)
+def _encoders_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr('ready2rip.rip.engine_encode.missing_encoder_message', lambda _fmt: None)
+
+
 def _album() -> AlbumMetadata:
     return AlbumMetadata(
         title='Skip Album',
